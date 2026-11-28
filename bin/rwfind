@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""rwfind: look up REAL RimWorld 1.6 / ExtraMod API and defs. Never guess a name; ask this first.
+
+  rwfind Type              file, base chain, public/protected members (capped)
+  rwfind Type.part         only members whose name contains 'part' (also searches base classes)
+  rwfind -s 'text'         grep game C# + ExtraMod source, 30 hits max (file:line:text)
+  rwfind -d defName        show the Def XML (Core, DLCs, ExtraMod) for a defName
+  rwfind -t tagName        show 5 real usages of an XML tag (learn the correct shape)
+  rwfind -f 'substr'       list type names containing substr
+
+  rwfind --context MOD     loaded folders, assemblies, source roots and entry files
+  rwfind --in MOD -s TERM  find existing C# and XML usage in one installed mod or checkout
+  rwfind --in MOD -d NAME  find a Def or abstract parent in that mod's loaded XML
+  rwfind --dll DLL TYPE [MEMBER]  inspect a fully qualified type in an actual assembly
+  rwfind --signature DLL TYPE MEMBER [--params TYPE ...]  exact PE metadata, including private methods
+
+MOD is a packageId or a path to a folder with About/About.xml. Set
+RIMWORLD_MODSCONFIG to point at an alternate ModsConfig.xml.
+
+Decompiled game source lives in rimkit/decomp/Assembly-CSharp (or RIMWORLD_DECOMP).
+"""
+import fcntl, glob, hashlib, os, re, subprocess, sys
+from pathlib import Path
+
+from lxml import etree
+from rwprofile import Profile, read_xml
+
+HOME = os.path.expanduser("~")
+STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
+GAME = f"{STEAMAPPS}/common/RimWorld"
+KIT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+DECOMP = os.environ.get("RIMWORLD_DECOMP", f"{KIT}/decomp/Assembly-CSharp")
+ExtraMod_SRC = f"{GAME}/Mods/extra/1.6/Source"
+CS_ROOTS = [DECOMP, ExtraMod_SRC]
+DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs") + [f"{GAME}/Mods/extra/1.6/Defs"]
+CAP = 90
+
+def rg(*a):
+    p = subprocess.run(["rg", "--no-heading", "-n", *a], capture_output=True, text=True)
+    return p.stdout.splitlines()
+
+DECL = r"^\s*(?:public |internal |protected |private )*(?:static |abstract |sealed |partial |unsafe )*(class|struct|enum|interface) %s\b"
+
+def find_type(name):
+    hits = []
+    for root in CS_ROOTS:
+        for l in rg("-g", "*.cs", "-e", DECL % re.escape(name), root):
+            f, n, txt = l.split(":", 2)
+            if re.match(r"^\s{0,1}\S", txt.replace("\t", " ", 1)) or True:
+                hits.append((f, int(n), txt.strip()))
+    # prefer top-level declarations (no leading tab)
+    top = [h for h in hits if not re.match(r"^\s", h[2]) or True]
+    return hits
+
+def member_lines(path, start, end=None):
+    out = []
+    lines = open(path, errors="ignore").read().splitlines()
+    for i in range(start, len(lines)):
+        l = lines[i]
+        if i > start and re.match(r"^(public|internal|class|struct|enum|interface|abstract|sealed|static)\b", l): break
+        m = re.match(r"^\t(public|protected|internal protected|protected internal)\s+(.*)$", l)
+        if not m: continue
+        s = m.group(0).strip()
+        if "(" in s:  # method/ctor/property-with-call: keep through the closing paren, defaults included
+            s = re.split(r"\)\s*(?:\{|=>|where |:)", s + " {")[0].rstrip(" ;{")
+            if s.count("(") > s.count(")"): s += ")"
+        else:
+            s = re.split(r"\s*(\{|=>| = )", s)[0].rstrip(";").strip()
+        if s: out.append((i + 1, s))
+    return out
+
+def decl_info(txt):
+    m = re.search(r"(?:class|struct|interface)\s+\w+(?:<[^>]*>)?\s*:\s*([^{]+)", txt)
+    base = m.group(1).strip() if m else ""
+    return [b.strip() for b in base.split(",")] if base else []
+
+def chain(name, seen=None):
+    seen = seen or set(); out = []
+    cur = name
+    while cur and cur not in seen:
+        seen.add(cur)
+        h = find_type(cur.split("<")[0])
+        if not h: break
+        bases = decl_info(h[0][2])
+        out.append((cur, h[0]))
+        cur = bases[0] if bases and not bases[0].startswith("I") else (bases[1] if len(bases) > 1 else None)
+    return out
+
+def cmd_type(arg):
+    name, _, part = arg.partition(".")
+    ch = chain(name)
+    if not ch:
+        names = fuzzy(name)
+        print(f"NOT FOUND: type '{name}' in the configured C# source trees." + (f" Similar: {', '.join(names[:10])}" if names else ""))
+        sys.exit(1)
+    top = ch[0][1]
+    ns = ""
+    for l in open(top[0], errors="ignore"):
+        m = re.match(r"namespace ([\w.]+)", l)
+        if m: ns = m.group(1); break
+    print(f"{ns}.{name}  ({top[0].replace(HOME, '~')}:{top[1]})")
+    print("decl: " + top[2])
+    print("chain: " + " > ".join(c[0] for c in ch))
+    shown = 0
+    for tname, (f, ln, _) in (ch if part else ch[:1]):
+        ms = member_lines(f, ln - 1)
+        if part: ms = [m for m in ms if part.lower() in m[1].lower()]
+        if not ms: continue
+        print(f"-- {tname}")
+        for n, s in ms:
+            print(f"{n}: {s}"); shown += 1
+            if shown >= CAP:
+                print(f"... capped at {CAP}. Narrow with: rwfind {name}.<part>"); return
+    if part and shown == 0: print(f"no member containing '{part}' in {name} or its bases")
+
+def fuzzy(sub):
+    names = set()
+    for root in CS_ROOTS:
+        for l in rg("-i", "-o", "-g", "*.cs", "-e", r"(?:class|struct|enum|interface) \w*%s\w*" % re.escape(sub), root):
+            names.add(l.split()[-1])
+    return sorted(names, key=len)
+
+def cmd_search(text):
+    n = 0
+    for root in CS_ROOTS:
+        for l in rg("-F", "-g", "*.cs", text, root):
+            f, ln, t = l.split(":", 2)
+            print(f"{f.replace(HOME, '~')}:{ln}:{t.strip()[:150]}"); n += 1
+            if n >= 30: print("... capped at 30"); return
+    if n == 0: print("no hits")
+
+def cmd_def(name):
+    n = 0
+    for r in DEF_ROOTS:
+        for l in rg("-l", "-F", f"<defName>{name}</defName>", r):
+            lines = open(l, errors="ignore").read().splitlines()
+            i = next(k for k, x in enumerate(lines) if f"<defName>{name}</defName>" in x)
+            a = i
+            while a > 0 and not re.match(r"^(\t| {1,2})<(?!!--)\w+[\s>]", lines[a]): a -= 1
+            tag = re.match(r"^\s*<(\w+)", lines[a]).group(1)
+            b = i
+            while b < len(lines) - 1 and not re.match(r"^(\t| {1,2})</%s>" % tag, lines[b]): b += 1
+            m = type("M", (), {"group": lambda self, _: "\n".join(lines[a:b + 1])})()
+            print(f"# {l.replace(HOME, '~')}")
+            print(m.group(0)[:2500] if m else "(open the file)"); n += 1
+            if n >= 2: return
+    if n == 0: print(f"NOT FOUND: no def with defName '{name}'")
+
+def cmd_tag(tag):
+    n = 0
+    for r in DEF_ROOTS:
+        for l in rg("-F", "-m", "1", f"<{tag}", r):
+            f, ln, t = l.split(":", 2)
+            print(f"{f.replace(HOME, '~')}:{ln}: {t.strip()[:150]}"); n += 1
+            if n >= 5: return
+    if n == 0: print(f"NOT FOUND: tag <{tag}> is not used in any game or ExtraMod def")
+
+
+def source_dirs(mod, folders):
+    return list(dict.fromkeys(
+        p for folder in [mod.path, *folders]
+        for name in ("Source", "src", "Sources") if (p := folder / name).is_dir()
+    ))
+
+
+def scoped(args):
+    if args[0] == "--context" and len(args) != 2:
+        raise ValueError("use --context MOD")
+    profile = Profile()
+    mod = profile.resolve(args[1])
+    folders = mod.folders(profile.release, profile.active | {mod.id})
+    active = profile.active | {mod.id}
+    defs = mod.files("Defs", "*.xml", profile.release, active)
+    patches = mod.files("Patches", "*.xml", profile.release, active)
+    sources = source_dirs(mod, folders)
+    if args[0] == "--context":
+        print(f"{mod.id} | {profile.build} | {'active packageId' if mod.id in profile.active else 'inactive packageId'}")
+        print(f"profile: {profile.config}")
+        print(f"root: {mod.path}")
+        print("load folders (highest priority first): " + ", ".join(str(p.relative_to(mod.path)) for p in folders))
+        print("dependencies: " + (", ".join(mod.about.xpath("./modDependencies/li/packageId/text()")) or "(none declared)"))
+        print(f"Defs: {len(defs)} files; Patches: {len(patches)} files")
+        for path in mod.files("Assemblies", "*.dll", profile.release, active)[:8]:
+            print(f"DLL: {path}")
+        dependency_dlls = []
+        for pid in mod.metadata("modDependencies", profile.version, "li/packageId/text()"):
+            copies = profile.installed.get(pid, ())
+            if len(copies) == 1:
+                dependency_dlls.extend((pid, path) for path in
+                                       copies[0].files("Assemblies", "*.dll", profile.release, active)[:4])
+        for pid, path in dependency_dlls[:8]:
+            print(f"dependency DLL ({pid}): {path}")
+        for path in sources:
+            print(f"source: {path}")
+        for name in ("AGENTS.md", "README.md", "About/About.xml", "LoadFolders.xml"):
+            if (path := mod.path / name).is_file():
+                print(f"read: {path}")
+        return
+    if len(args) < 4 or args[2] not in ("-s", "-d"):
+        raise ValueError("use --in MOD -s TERM or --in MOD -d NAME")
+    term = " ".join(args[3:])
+    if args[2] == "-s":
+        paths = [*sources, *defs, *patches]
+        if paths:
+            proc = subprocess.Popen(["rg", "--no-heading", "--with-filename", "-n", "-F", "-g", "!obj", "-g", "!bin",
+                                     "-g", "*.{cs,xml}", "--", term, *map(str, paths)],
+                                    stdout=subprocess.PIPE, text=True)
+            with proc.stdout:
+                for number, line in enumerate(proc.stdout):
+                    if number == 30:
+                        print("... capped at 30; narrow the search.")
+                        break
+                    print(line.rstrip()[:300])
+            proc.wait()
+            if proc.returncode in (0, -13):
+                return
+        raise ValueError(f"no matching C# or XML in {mod.path} for {term!r}")
+    found = 0
+    for path in defs:
+        for node in read_xml(path):
+            if not isinstance(node.tag, str) or term not in (node.get("Name"), node.findtext("defName")):
+                continue
+            print(f"# {path}:{node.sourceline}")
+            print(etree.tostring(node, encoding="unicode", with_tail=False)[:2000])
+            found += 1
+            if found >= 4:
+                return
+    if not found:
+        raise ValueError(f"no Def or Name {term!r} in selected folders of {mod.id}")
+
+
+def assembly_type(args):
+    if not 3 <= len(args) <= 4:
+        raise ValueError("use --dll DLL Namespace.Type [Member]")
+    dll = Path(args[1]).expanduser().resolve(strict=True)
+    game_managed = Path(GAME) / "RimWorldLinux_Data/Managed"
+    refs = dll.parent if dll.parent == game_managed else game_managed
+    ilspy = Path(HOME) / ".dotnet/tools/ilspycmd"
+    result = subprocess.run([str(ilspy), "--disable-updatecheck", "-r", str(refs), "-t", args[2], str(dll)],
+                            capture_output=True, text=True, timeout=90,
+                            env={**os.environ, "DOTNET_ROOT": f"{HOME}/.dotnet", "DOTNET_ROLL_FORWARD": "Major"})
+    if result.returncode:
+        raise ValueError((result.stderr or result.stdout).strip()[:1000])
+    digest = hashlib.sha256(dll.read_bytes()).hexdigest()
+    print(f"# {dll} | {args[2]} | ILSpy C#")
+    print(f"sha256: {digest}")
+    lines = result.stdout.splitlines()
+    if len(args) == 4:
+        pattern = re.compile(r"\b" + re.escape(args[3]) + r"\b")
+        indices = [i for i, line in enumerate(lines) if pattern.search(line)]
+        if not indices:
+            raise ValueError(f"{args[3]!r} not shown in that type; verify the declaring type")
+        for i in indices[:24]:
+            print(f"{i + 1}: {lines[i].strip()}")
+    else:
+        print("\n".join(lines[:100]))
+        if len(lines) > 100:
+            print("... capped at 100 lines; supply a member name to filter.")
+
+def assembly_signature(args):
+    if len(args) < 4 or (len(args) > 4 and args[4] != "--params"):
+        raise ValueError("use --signature DLL Namespace.Type Member [--params TYPE ...]")
+    dll = Path(args[1]).expanduser().resolve(strict=True)
+    helper = Path(KIT) / "metadata"
+    project = helper / "Signatures.csproj"
+    binary = helper / "bin/Release/net8.0/Signatures.dll"
+    dotnet = Path(HOME) / ".dotnet/dotnet"
+    (helper / "obj").mkdir(exist_ok=True)
+    with (helper / "obj/.rwfind.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not binary.is_file() or binary.stat().st_mtime_ns < max(
+            path.stat().st_mtime_ns for path in (project, helper / "Program.cs")
+        ):
+            build = subprocess.run([str(dotnet), "build", str(project), "-c", "Release", "-v", "q", "--nologo"],
+                                   capture_output=True, text=True, timeout=90)
+            if build.returncode:
+                raise ValueError((build.stderr or build.stdout).strip()[:1000])
+        query = subprocess.run([str(dotnet), str(binary), str(dll), *args[2:]],
+                               capture_output=True, text=True, timeout=30)
+    if query.returncode:
+        raise ValueError(query.stderr.strip()[:1000] or "no matching method declared in that type")
+    print(f"# {dll} | {args[2]} | PE metadata")
+    print(f"sha256: {hashlib.sha256(dll.read_bytes()).hexdigest()}")
+    print(query.stdout, end="")
+
+
+def main():
+    a = sys.argv[1:]
+    if not a: print(__doc__); sys.exit(2)
+    if a in (["--help"], ["-h"]):
+        print(__doc__)
+        return
+    if a[0] in ("--context", "--in", "--dll", "--signature"):
+        try:
+            if len(a) < 2:
+                raise ValueError(f"{a[0]} requires a target")
+            if a[0] == "--dll":
+                assembly_type(a)
+            elif a[0] == "--signature":
+                assembly_signature(a)
+            else:
+                scoped(a)
+        except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
+            sys.exit(f"FAIL {exc}")
+        return
+    if a[0] not in ("-d", "-t") and not os.path.isdir(DECOMP):
+        print(f"Game C# cache missing: {DECOMP}. See docs/decompilation.md or set RIMWORLD_DECOMP.", file=sys.stderr)
+    if a[0] == "-s" and len(a) > 1: cmd_search(" ".join(a[1:]))
+    elif a[0] == "-d" and len(a) > 1: cmd_def(a[1])
+    elif a[0] == "-t" and len(a) > 1: cmd_tag(a[1])
+    elif a[0] == "-f" and len(a) > 1: print("\n".join(fuzzy(a[1])[:40]))
+    else: cmd_type(a[0])
+
+main()

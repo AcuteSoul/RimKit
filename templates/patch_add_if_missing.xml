@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Idempotent add: only add when the node does not exist yet. Conditional: xpath = test, match = run if found, nomatch = run if not. -->
+<Patch>
+  <Operation Class="PatchOperationConditional">
+    <xpath>/Defs/ThingDef[defName="Steel"]/statBases/Flammability</xpath>
+    <nomatch Class="PatchOperationAdd">
+      <xpath>/Defs/ThingDef[defName="Steel"]/statBases</xpath>
+      <value>
+        <Flammability>0</Flammability>
+      </value>
+    </nomatch>
+  </Operation>
+</Patch>

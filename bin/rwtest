@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Run RimWorld in an isolated profile and check startup or a Pickle scenario.
+
+  rwtest MODDIR [--dry] [--max 240] [--idle 25] [--window] [--with ID,ID]
+                [--ready LOG_TEXT] [--keep] [--pickle FILTER --expect SCENARIO]
+
+Uses the user's load order as a tie breaker. RIMWORLD_MODSCONFIG can select an
+alternate base profile. Each run has its own save folder, ModsConfig and log.
+The default startup check looks for a stable log and a live process; supply
+--ready to require a known log marker. It does not prove gameplay.
+Pickle runs in a window and needs installed Pickle and its dependencies.
+"""
+import argparse
+import fcntl
+import heapq
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
+
+from lxml import etree
+from rwprofile import GAME, Profile, package_ids
+
+
+RWLOG = Path(__file__).resolve().with_name("rwlog")
+LINK_PREFIX = "_rwtest_"
+HARMONY = "brrainz.harmony"
+CORE = "ludeon.rimworld"
+PICKLE = "rimworks.pickle"
+
+
+def dependencies(mod, version):
+    return mod.metadata("modDependencies", version, "li/packageId/text()")
+
+
+def test_order(profile, target, extras):
+    selected = {target.id: target}
+    todo = [CORE, HARMONY, target.id, *extras]
+    seen = set()
+    for pid in todo:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if pid not in selected:
+            selected[pid] = profile.resolve(pid)
+        todo.extend(dependencies(selected[pid], profile.version))
+
+    order = [p for p in profile.order if p in selected]
+    order.extend(p for p in selected if p not in order)
+    ranks = {pid: i for i, pid in enumerate(order)}
+    graph = TopologicalSorter()
+    for pid in order:
+        mod = selected[pid]
+        graph.add(pid, *dependencies(mod, profile.version))
+        for field in ("loadAfter", "forceLoadAfter"):
+            graph.add(pid, *(p for p in mod.metadata(field, profile.version, "li/text()") if p in selected))
+        for field in ("loadBefore", "forceLoadBefore"):
+            for p in mod.metadata(field, profile.version, "li/text()"):
+                if p in selected:
+                    graph.add(p, pid)
+    graph.prepare()
+    ready = []
+    result = []
+    while graph.is_active():
+        for pid in graph.get_ready():
+            heapq.heappush(ready, (ranks[pid], pid))
+        _, pid = heapq.heappop(ready)
+        result.append(pid)
+        graph.done(pid)
+    return result
+
+
+def write_config(directory, profile, order):
+    config = directory / "Config"
+    config.mkdir()
+    root = etree.Element("ModsConfigData")
+    etree.SubElement(root, "version").text = profile.build
+    active = etree.SubElement(root, "activeMods")
+    known = etree.SubElement(root, "knownExpansions")
+    for pid in order:
+        etree.SubElement(active, "li").text = pid
+        if pid.startswith(CORE + "."):
+            etree.SubElement(known, "li").text = pid
+    etree.ElementTree(root).write(str(config / "ModsConfig.xml"), xml_declaration=True, encoding="utf-8")
+
+
+def stop_game(proc):
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+    except ProcessLookupError:
+        proc.wait()
+
+
+def observe(proc, log, args):
+    start = time.monotonic()
+    last_change = start
+    last_size = 0
+    while True:
+        if (code := proc.poll()) is not None:
+            return "exit", code
+        now = time.monotonic()
+        if now - start >= args.max:
+            return "timeout", None
+        size = log.stat().st_size if log.exists() else 0
+        if size != last_size:
+            last_size, last_change = size, now
+        if args.pickle is None and size > 20000 and now - last_change >= args.idle:
+            return "idle", None
+        time.sleep(0.5)
+
+
+def pickle_verdict(path, expected):
+    try:
+        report = json.loads(path.read_text())
+        outcomes = {s["name"]: s["outcome"] for s in report["scenarios"]}
+        if report["exitReason"] == "passed" and report["failed"] == 0 and outcomes.get(expected) == "Passed":
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return "Pickle report missing or invalid"
+    return f"Pickle did not pass expected scenario {expected!r}"
+
+
+def run(directory, mod, needs_link, args):
+    log = directory / "Player.log"
+    link = None
+    cmd = [str(GAME / "RimWorldLinux"), f"-savedatafolder={directory}", "-logFile", str(log)]
+    if args.pickle is not None:
+        reports = directory / "pickle"
+        cmd.extend([f"-pickle-run={args.pickle}", f"-pickle-report-dir={reports}", "-pickle-no-http"])
+    if args.window or args.pickle is not None:
+        cmd.extend(["-screen-fullscreen", "0", "-screen-width", "800", "-screen-height", "600"])
+    else:
+        cmd.extend(["-batchmode", "-nographics"])
+    env = {**os.environ, "SteamAppId": "294100", "SteamGameId": "294100", "LC_ALL": "C"}
+    proc = None
+    try:
+        if needs_link:
+            path = GAME / "Mods" / (LINK_PREFIX + mod.id)
+            path.symlink_to(mod.path, target_is_directory=True)
+            link = path
+        proc = subprocess.Popen(cmd, cwd=GAME, env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        why, code = observe(proc, log, args)
+    finally:
+        try:
+            if proc is not None:
+                stop_game(proc)
+        finally:
+            if link is not None:
+                link.unlink(missing_ok=True)
+
+    print(f"stopped: {why}" + (f" (code {code})" if code is not None else ""))
+    failures = []
+    if why == "timeout" or (why == "exit" and code != 0):
+        failures.append("game exited unsuccessfully or exceeded the time limit")
+    if args.pickle is None and why != "idle":
+        failures.append("game did not reach the startup observation window")
+    if args.pickle is not None and (problem := pickle_verdict(reports / "summary.json", args.expect)):
+        failures.append(problem)
+    if not log.is_file():
+        failures.append("no Player.log produced")
+    else:
+        triage = subprocess.run([sys.executable, str(RWLOG), str(log), "--json"],
+                                capture_output=True, text=True)
+        try:
+            groups = json.loads(triage.stdout)["groups"] if triage.returncode == 0 else None
+        except (ValueError, KeyError, TypeError):
+            groups = None
+        if groups is None:
+            failures.append("Player.log triage failed")
+        else:
+            print(f"Player.log: {len(groups)} error groups")
+            for group in groups[:10]:
+                print(f"{group['id']} [{group['cat']}] {group['head'][:160]}")
+            if groups:
+                failures.append("Player.log contains error groups")
+        if args.ready:
+            game_log = log.read_text(errors="replace")
+            failures.extend(f"missing readiness marker {text!r}" for text in args.ready if text not in game_log)
+    if failures:
+        for problem in failures:
+            print(f"FAIL {problem}")
+    elif args.pickle is not None:
+        print(f"OK Pickle scenario {args.expect!r}")
+    else:
+        print("OK startup smoke" + (" (required markers observed)" if args.ready else " (log stability only)"))
+    if failures or args.keep or args.pickle is not None:
+        print(f"artifacts: {directory}")
+    else:
+        shutil.rmtree(directory)
+    return 1 if failures else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("moddir")
+    ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--max", type=int, default=240)
+    ap.add_argument("--idle", type=int, default=25)
+    ap.add_argument("--window", action="store_true")
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--with", dest="extra", default="")
+    ap.add_argument("--ready", action="append", default=[])
+    ap.add_argument("--pickle")
+    ap.add_argument("--expect")
+    args = ap.parse_args()
+    if (args.pickle is None) != (args.expect is None):
+        ap.error("--pickle and --expect must be supplied together")
+    if args.max <= 0 or args.idle <= 0:
+        ap.error("--max and --idle must be positive")
+
+    try:
+        profile = Profile()
+        mod = profile.resolve(str(Path(args.moddir).resolve()))
+        copies = profile.installed.get(mod.id, [])
+        if len(copies) > 1 or (copies and copies[0].path.resolve() != mod.path):
+            raise ValueError(f"packageId {mod.id} already installed at {', '.join(str(m.path) for m in copies)}")
+        extras = package_ids(args.extra.split(","))
+        if args.pickle is not None:
+            extras = (*extras, PICKLE)
+        order = test_order(profile, mod, extras)
+        print(f"mod {mod.id} | load order: {', '.join(order)}")
+        if args.dry:
+            print(f"DRY order: {order}")
+            print(f"DRY link needed: {not copies}")
+            return 0
+        cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rwtest"
+        cache.mkdir(parents=True, exist_ok=True)
+        with (cache / ".process.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("another rwtest run is using this cache") from exc
+            if subprocess.run(["pgrep", "-x", "RimWorldLinux"], capture_output=True).returncode == 0:
+                raise ValueError("RimWorld is running. Close it before starting an isolated test.")
+            directory = Path(tempfile.mkdtemp(prefix="run-", dir=cache))
+            write_config(directory, profile, order)
+            print(f"running: {directory}", flush=True)
+            return run(directory, mod, not copies, args)
+    except (OSError, ValueError, CycleError, etree.XMLSyntaxError) as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""rwlog: compact RimWorld Player.log triage for small models. Read-only, stdlib only.
+
+  rwlog [LOG]                  summary + top groups (default: real Player.log, current session)
+  rwlog --prev                 previous session log (Player-prev.log)
+  rwlog LOG --show G3          full evidence of group G3 (first occurrence)
+  rwlog LOG --grep Prisoner    only groups whose text mentions this (case-insensitive)
+  rwlog --diff OLD NEW         groups new / gone / more frequent between two logs
+  rwlog LOG --all              include known noise groups
+  rwlog LOG --json             machine-readable output
+
+Ideas taken from RimWorldForge (storm collapse, Harmony wrapper de-mangling, phases) and
+RimDiag (event grouping, normalisation, category -> next check, impact ranking).
+A clean log is NOT proof the mod works. Always test in game.
+"""
+import argparse, hashlib, json, os, re, sys
+
+HOME = os.path.expanduser("~")
+LOGDIR = f"{HOME}/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios"
+
+HEAD = re.compile(
+    r"(?:\b[\w.]*Exception\b|^Error\b|^\[?(?:ERROR|FATAL)\b|\bConfig error\b|Could not (?:resolve|load|find|instantiate)|"
+    r"Failed to (?:load|apply|initialize|find)|Patch operation .*failed|XML error|Duplicate (?:mod|package|def)|"
+    r"duplicate packageId|jobs in one tick|\[Def Error\]|Exception (?:ticking|loading|in))", re.I)
+STACK = re.compile(r"^\s*(?:at |\(wrapper|\(Filename:|--->|--- End of|\[Ref |UnityEngine\.|Verse\.Log:|[\w.`+<>]+:[\w.`+<>]+\s*\()")
+RIMLOGGING_ERROR = re.compile(r"^<color=[^>]+>\[[^\]]+\] \[(ERROR|FATAL)\] [^<]*</color>")
+WRAP = re.compile(r"\(wrapper dynamic-method\)[^:]*:(?P<m>[A-Za-z0-9_.`+]+?)_Patch\d+")
+
+# (regex, category, next check). First match wins. Hints point at rimkit tools, not at guesses.
+RULES = [
+    (r"jobs in one tick", "job_loop", "A job fails instantly and is reissued every tick. Compare the JobDriver fail conditions with what the giver puts in targetA/B/Queue."),
+    (r"MissingMethodException|MissingFieldException", "api_signature", "Member missing in this game version. `rwfind` the exact member."),
+    (r"TypeLoadException|Could not find (?:a )?(?:type|class)|Could not load type", "type_missing", "Class not found. Check namespace in `rwfind`; for a mod type check it is loaded and ordered before this mod."),
+    (r"Could not resolve cross-reference|Failed to find a named object", "cross_ref", "A defName reference does not exist. `rwfind` the def; check loadAfter / patch order."),
+    (r"Failed to find a node with the given xpath|Patch operation .*failed|XML patch", "xpath", "xpath matched nothing. Run `rwcheck patch`; mind <success> and mod load order."),
+    (r"XML error|XML format error|doesn't correspond to any field", "xml_field", "Wrong tag for this class. Find a vanilla def of the same class."),
+    (r"Config error in|\[Def Error\]", "def_config", "Def validation failed. Read the message tail; often follows a type_missing or cross_ref above."),
+    (r"Exception loading def", "def_load", "Def could not be built. Usually missing type or bad value; see the inner message."),
+    (r"HarmonyException|Patching exception|InvalidProgramException|Could not find method for patch|expected \d+ patched", "harmony", "Patch failed to apply. Check signature and param names with `rwfind`; see harmony_postfix template."),
+    (r"Exception (?:ticking|in .*Tick)|Error.*Tick", "tick_exception", "Runs every tick: fix first, this spams. Find the first stack block."),
+    (r"OnGUI|Exception drawing", "gui_exception", "UI draw path. Repeats every frame."),
+    (r"TypeInitializationException|Error while instantiating a mod|static constructor", "init", "Mod constructor / static init failed. Read the innermost exception."),
+    (r"NullReferenceException", "null_ref", "Find first frame inside our mod; guard the null or fix the order of init."),
+    (r"duplicate (?:mod|package)|Duplicate def", "duplicate", "Two copies of same packageId/defName. Remove one."),
+    (r"Could not load (?:UnityEngine\.)?[Tt]exture|Failed to load texture", "texture", "texPath wrong or file missing under Textures/."),
+]
+# Known harmless in this setup (verified on this machine). Collapsed unless --all.
+NOISE = [
+    (r"(?m)^<color=[^>]+>\[[^\]]+\] \[WARN\] \[Vanilla\] </color>Could not find think node with key -?\d+$",
+     "a saved job refers to a previous think tree; Verse discards the job giver"),
+    (r"FMOD error: Unsupported file or audio format", "empty audio clip (vanilla/mod audio, harmless)"),
+    (r"ThreadAbortException: Thread was being aborted|^Exception thrown from thread=", "thread abort at shutdown"),
+    (r"shader .* is not supported on this GPU|Cannot create FMOD|FMOD failed to initialize|No audio device", "headless (-nographics) has no GPU/audio, harmless"),
+    (r"GlobalTextureAtlasManager\.TryInsertStatic", "texture atlas needs a GPU; headless artifact, harmless"),
+    (r"Fallback handler could not load library", "Mono startup message, harmless"),
+    (r"breakpad exception handler|steamnetworkingsockets|minidump|assert_\d+_\d+\.dmp", "Steam breakpad at exit, harmless"),
+]
+PHASE = {"xpath": "patching", "xml_field": "def_parse", "def_config": "def_parse", "def_load": "def_parse", "cross_ref": "def_resolve",
+         "type_missing": "def_parse", "harmony": "mod_init", "init": "mod_init", "api_signature": "mod_init",
+         "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
+
+def norm(s):
+    s = WRAP.sub(lambda m: m.group("m"), s)
+    s = re.sub(r"\[Ref [0-9A-Fa-f]+\]", "[Ref]", s)
+    s = re.sub(r"0x[0-9A-Fa-f]{4,}", "0x#", s)
+    s = re.sub(r"\bthread=\d+", "thread=#", s)
+    s = re.sub(r"\b\d+\b", "#", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+def category(text):
+    for pat, cat, hint in RULES:
+        if re.search(pat, text, re.I): return cat, hint
+    return "other", "Read the evidence. Do not guess a culprit from one stack frame."
+
+def noise(text):
+    for pat, why in NOISE:
+        if re.search(pat, text, re.I): return why
+    return None
+
+def score(cat, text):
+    base = {"init": 90, "harmony": 90, "type_missing": 80, "tick_exception": 80, "job_loop": 75, "api_signature": 80,
+            "cross_ref": 60, "xpath": 60, "def_config": 55, "xml_field": 55, "def_load": 55, "null_ref": 50}.get(cat, 30)
+    if re.search(r"Game\.\.ctor|InitNewGame|GenerateWorld|FinalizeInit|LoadedModManager", text): base = max(base, 95)
+    return base
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8", errors="replace").splitlines()
+
+def parse(lines):
+    """Group error events. Returns (groups dict, session_start_line)."""
+    lines = [RIMLOGGING_ERROR.sub(r"[\1] ", line) for line in lines]
+    start = 0
+    for i, l in enumerate(lines):
+        if l.startswith("Initialize engine version"): start = i
+    groups, order = {}, []
+    i = start
+    n = len(lines)
+    while i < n:
+        l = lines[i]
+        if l.strip() and not STACK.match(l) and HEAD.search(l):
+            j = i + 1
+            while j < n and j - i < 80 and lines[j].strip() and not (HEAD.search(lines[j]) and not STACK.match(lines[j])):
+                j += 1
+            if j < n and lines[j].startswith("(Filename:"): j += 1
+            ev = lines[i:j]
+            text = "\n".join(ev)
+            fp = hashlib.sha1(norm(l).encode()).hexdigest()[:8]
+            g = groups.get(fp)
+            if g is None:
+                cat, hint = category(text)
+                g = groups[fp] = {"id": None, "fp": fp, "count": 0, "line": i + 1, "head": l.strip()[:200], "cat": cat, "hint": hint,
+                                  "noise": noise(text), "evidence": ev, "score": score(cat, text),
+                                  "patched": sorted({m.group("m") for m in WRAP.finditer(text)})}
+                order.append(fp)
+            g["count"] += 1
+            i = max(j, i + 1)
+        else:
+            i += 1
+    return groups, order, start
+
+def frames(ev, k=4):
+    out = []
+    for l in ev[1:]:
+        s = l.strip()
+        if s.startswith("(Filename"): continue
+        s = WRAP.sub(lambda m: m.group("m"), s)
+        out.append(s[:150])
+        if len(out) >= k: break
+    return out
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("log", nargs="?"); ap.add_argument("--prev", action="store_true")
+    ap.add_argument("--show"); ap.add_argument("--grep"); ap.add_argument("--all", action="store_true")
+    ap.add_argument("--json", action="store_true"); ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"))
+    a = ap.parse_args()
+
+    if a.diff:
+        g1, _, _ = parse(read(a.diff[0])); g2, _, _ = parse(read(a.diff[1]))
+        new = [g for f, g in g2.items() if f not in g1 and (a.all or not g["noise"])]
+        gone = [g for f, g in g1.items() if f not in g2 and (a.all or not g["noise"])]
+        more = [(g1[f], g) for f, g in g2.items() if f in g1 and g["count"] > g1[f]["count"] * 2 and g["count"] >= 5]
+        print(f"NEW {len(new)}  GONE {len(gone)}  MORE {len(more)}")
+        for g in sorted(new, key=lambda g: -g["score"])[:a.top]: print(f"+ x{g['count']} [{g['cat']}] {g['head'][:140]}")
+        for g in gone[:a.top]: print(f"- x{g['count']} [{g['cat']}] {g['head'][:140]}")
+        for o, g in more[:a.top]: print(f"~ x{o['count']}->x{g['count']} [{g['cat']}] {g['head'][:120]}")
+        return
+
+    path = a.log or f"{LOGDIR}/{'Player-prev.log' if a.prev else 'Player.log'}"
+    if not os.path.isfile(path): print(f"FAIL no log: {path}"); sys.exit(2)
+    lines = read(path)
+    groups, order, start = parse(lines)
+    gl = [groups[f] for f in order]
+    gl.sort(key=lambda g: (-g["score"], g["line"]))
+    for k, g in enumerate(gl, 1): g["id"] = f"G{k}"
+    if a.grep:
+        gl = [g for g in gl if a.grep.lower() in "\n".join(g["evidence"]).lower()]
+    real = [g for g in gl if not g["noise"]]
+    nz = [g for g in gl if g["noise"]]
+
+    if a.show:
+        g = next((x for x in gl if x["id"].lower() == a.show.lower()), None)
+        if not g: print(f"FAIL no group {a.show}"); sys.exit(2)
+        print(f"{g['id']} x{g['count']} line {g['line']} [{g['cat']}]\nNEXT: {g['hint']}\n---")
+        print("\n".join(g["evidence"])); return
+
+    if a.json:
+        print(json.dumps({"log": path, "session_start_line": start + 1, "groups": [{k: v for k, v in g.items() if k != "evidence"} | {"frames": frames(g["evidence"])} for g in (gl if a.all else real)]}, ensure_ascii=False, indent=1)); return
+
+    tot = sum(g["count"] for g in real)
+    print(f"{os.path.basename(path)}: session from line {start+1}, {len(lines)} lines | {len(real)} error groups ({tot} events), {len(nz)} noise groups hidden")
+    cats = {}
+    for g in real: cats[g["cat"]] = cats.get(g["cat"], 0) + g["count"]
+    if cats: print("by category: " + ", ".join(f"{c}={n}" for c, n in sorted(cats.items(), key=lambda x: -x[1])))
+    storms = [g for g in real if g["count"] >= 25]
+    if storms: print(f"STORMS: {', '.join(g['id'] for g in storms)} repeat >=25x. First block holds the original stack.")
+    for g in (gl if a.all else real)[:a.top]:
+        tag = f" (noise: {g['noise']})" if g["noise"] else ""
+        print(f"\n{g['id']} x{g['count']} L{g['line']} [{g['cat']}/{PHASE.get(g['cat'], 'other')}]{tag}\n  {g['head']}")
+        if g["patched"]: print(f"  harmony-patched: {', '.join(g['patched'])}")
+        for f in frames(g["evidence"]): print(f"    {f}")
+        print(f"  NEXT: {g['hint']}")
+    if len(real) > a.top: print(f"\n... {len(real)-a.top} more. --top N or --grep WORD.")
+    if not real: print("No errors in this session. Not proof the mod works: test in game.")
+
+if __name__ == "__main__":
+    main()

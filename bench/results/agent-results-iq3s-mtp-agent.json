@@ -1,0 +1,192 @@
+[
+ {
+  "task": "xml_thingdef",
+  "pass": 1,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK defs",
+    "wall_s": 326,
+    "timeout": false
+   },
+   {
+    "ok": false,
+    "why": "no file written",
+    "wall_s": 480,
+    "timeout": true
+   }
+  ]
+ },
+ {
+  "task": "xml_patch_stack",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK patch (1 operation(s), xpaths match)",
+    "wall_s": 141,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK patch (1 operation(s), xpaths match)",
+    "wall_s": 114,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "xml_patch_research",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK patch (1 operation(s), xpaths match)",
+    "wall_s": 102,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK patch (1 operation(s), xpaths match)",
+    "wall_s": 87,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "xml_patch_add",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK patch (1 operation(s), xpaths match)",
+    "wall_s": 128,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK patch (1 operation(s), xpaths match)",
+    "wall_s": 198,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "cs_harmony",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 110,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 84,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "cs_comp",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 151,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 168,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "cs_gamecomp",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 185,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 132,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "cs_statpart",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 91,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 98,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "cs_settings",
+  "pass": 2,
+  "n": 2,
+  "samples": [
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 113,
+    "timeout": false
+   },
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 92,
+    "timeout": false
+   }
+  ]
+ },
+ {
+  "task": "cs_extra",
+  "pass": 1,
+  "n": 2,
+  "samples": [
+   {
+    "ok": false,
+    "why": "no file written",
+    "wall_s": 480,
+    "timeout": true
+   },
+   {
+    "ok": true,
+    "why": "OK compiled",
+    "wall_s": 288,
+    "timeout": false
+   }
+  ]
+ }
+]

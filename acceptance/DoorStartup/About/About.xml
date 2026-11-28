@@ -1,0 +1,11 @@
+<ModMetaData>
+  <name>RimKit Door Tests</name>
+  <author>local</author>
+  <packageId>local.rimkit.doorstartup</packageId>
+  <description>Startup, movement, and save/reload checks for PrisonerDoorsAlways in an isolated test profile.</description>
+  <supportedVersions><li>1.6</li></supportedVersions>
+  <modDependencies>
+    <li><packageId>local.prisonerdoorsalways</packageId><displayName>Prisoner Doors Always (local)</displayName></li>
+    <li><packageId>rimworks.pickle</packageId><displayName>Pickle</displayName></li>
+  </modDependencies>
+</ModMetaData>

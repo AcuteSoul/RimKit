@@ -1,0 +1,52 @@
+# ТУТ ПРОХОДИТ РАЗРАБОТКА МОДОВ 21+ ВСЕ ЭТО ВЫМЫШЛЕННОЕ И МОЖЕТ ИМЕТЬ ДОВОЛЬНО ЖЕСТКИЕ ТЕМЫ КАК И САМА ИГРА!
+
+# RimWorld 1.6 / ExtraMod modding: rules for small local models
+
+You do not remember the RimWorld API. Names you "recall" are usually wrong. Look everything up.
+
+## Before editing existing code
+Read [ownership map](docs/architecture.md) and the mod's guide. Capture
+caller, owner, nearest example and invariant with file:line evidence before
+writing. Match the type to the DLL selected by the test profile.
+
+## Tools (run in shell)
+- `rwfind --context MOD` shows loaded folders, DLLs, sources and entry docs.
+- `rwfind --in MOD -s TERM` searches the selected mod's source and XML. `-d NAME` in this scope also finds an abstract Def by `Name`.
+- `rwfind --dll DLL TYPE MEMBER` returns bounded ILSpy C# and the input hash.
+- `rwfind --signature DLL TYPE MEMBER [--params TYPE ...]` reads exact PE signatures and SHA-256, including private overloads. Quote a parameter such as `'out System.Int32'`.
+- `RIMWORLD_MODSCONFIG` sets the shared base profile. Use `rwcheck --profile PATH patch FILE` when targeting an installed mod's Def.
+- `rwfind Type` / `rwfind Type.part`  quick lookup of public/protected members. A miss can mean a private member, an incomplete cache, or a type in another DLL. Use `rwfind -s` and inspect the target assembly.
+- `rwfind -d defName`  real Def XML.   `rwfind -t tag`  real usages of an XML tag.
+- `rwfind -s 'text'`  grep game C# and ExtraMod source.   `rwfind -f part`  find type names.
+- `rwcheck cs file.cs [--extra]`  compile against the real game DLLs.
+- `rwcheck def file.xml`  `rwcheck patch file.xml`  check defs / patches against game data.
+- `rwcheck mod ModDir`  About.xml, LoadFolders, duplicate defNames, texPaths. Run before `rwtest`.
+- `rwtest ModDir`  load the mod in an isolated headless game (own savedata, own log), then triage. Needs RimWorld closed. Checks a startup smoke; add `--ready TEXT` for an explicit marker. For named assertions use `--pickle FILTER --expect NAME`.
+- `rwlog [LOG]`  group errors in Player.log with category and NEXT step. `--show G1` full stack, `--diff OLD NEW`, `--grep Word`. Clean log is not proof it works.
+- Game source: `decomp/Assembly-CSharp/` or `RIMWORLD_DECOMP`. Match it to the installed DLL. See [decompilation and lookup](docs/decompilation.md). ExtraMod source: `Mods/extra/1.6/Source/` in the game install.
+- Working templates that compile: `templates/`. For ExtraMod use `templates/extra_racegroup.xml`.
+
+## Loop (always)
+1. Find a similar thing: template, `rwfind -d`, or an existing mod. Copy its shape.
+2. Look up every type, method, field and XML tag you will use. Do not write one from memory.
+3. Write the file. Run `rwcheck`. Fix the first error only, re-run. Never claim done before `OK`.
+4. If the same error appears twice, stop guessing: `rwfind -s` for how the game itself does it.
+
+## Hard rules
+- C# files start with `using Verse; using RimWorld;` (add `using UnityEngine;` for Rect/Mathf, `using HarmonyLib;` for Harmony).
+- Patch files: root `<Patch>`, children `<Operation Class="PatchOperationReplace">` etc. xpath `/Defs/ThingDef[defName="X"]/...`.
+- Defs files: root `<Defs>`. New defs need a unique `defName` with a mod prefix (`MyMod_Thing`).
+- A value inherited via `ParentName` is not in the child def. XML patches run BEFORE inheritance: patch the abstract parent `[@Name="Parent"]` or add to the child. Check with `rwfind -d`.
+- Harmony: locate the target with `rwfind Type.Method` or `rwfind -s`, then read its declaration and callers. Confirm the exact overload. Named patch arguments must match the original unless mapped explicitly.
+- Saved data: `Scribe_Values.Look(ref field, "uniqueKey", default)` inside `ExposeData`/`PostExposeData`.
+- Do not tick-loop over all pawns/defs. Use `CompTickRare`, cached lists, or events.
+- Use the mod project’s TargetFramework (net472 or net48): no modern C# runtime APIs.
+- Do not edit Core, Workshop mods, or other mods. Work inside the mod folder. Never delete files you did not create.
+
+## ExtraMod
+- Source: `Mods/extra/1.6/Source/`; defs: `Mods/extra/1.6/Defs/`. Races are set up with `extra.RaceGroupDef` (see `rimkit/templates/extra_racegroup.xml`).
+- Use `rwcheck cs file.cs --extra` when the code references ExtraMod types. Look up ExtraMod types with `rwfind` like game types.
+- Read the actual ExtraMod code before changing behavior. Anatomy, availability and job choice are separate layers.
+
+## Report
+End with: files changed, result of `rwcheck` (paste the line), what was NOT tested in game.

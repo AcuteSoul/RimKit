@@ -1,0 +1,146 @@
+"""Regression tests using a tiny fixture profile and a fake game executable."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+BIN = Path(__file__).resolve().parents[1] / "bin"
+
+
+class ToolTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.game = self.root / "steam/common/RimWorld"
+        self.add_mod("ludeon.rimworld", "Data/Core")
+        self.add_mod("brrainz.harmony", "Mods/Harmony")
+        self.target = self.add_mod("local.target", "Mods/Target")
+        self.dep = self.add_mod("local.dependency", "Mods/Dependency")
+        self.add_mod("rimworks.pickle", "Mods/Pickle")
+        cfg = self.root / "ModsConfig.xml"
+        cfg.write_text("""
+<ModsConfigData><version>1.6.4871 rev598</version><activeMods>
+  <li>brrainz.harmony</li><li>ludeon.rimworld</li><li>local.target</li>
+</activeMods></ModsConfigData>
+""")
+        pgrep = self.root / "pgrep"
+        pgrep.write_text("#!/bin/sh\nexit 1\n")
+        pgrep.chmod(0o700)
+        self.env = {
+            **os.environ, "RIMWORLD_STEAMAPPS": str(self.root / "steam"), "RIMWORLD_MODSCONFIG": str(cfg),
+            "XDG_CACHE_HOME": str(self.root / "cache"), "PATH": f"{self.root}:{os.environ['PATH']}",
+        }
+
+    def add_mod(self, pid, relative):
+        mod = self.game / relative
+        (mod / "About").mkdir(parents=True)
+        (mod / "About/About.xml").write_text(f"<ModMetaData><packageId>{pid}</packageId></ModMetaData>")
+        return mod
+
+    def tool(self, name, *args, **env):
+        return subprocess.run([str(BIN / name), *map(str, args)], env={**self.env, **env},
+                              text=True, capture_output=True, timeout=20)
+
+    def fake_game(self):
+        binary = self.game / "RimWorldLinux"
+        binary.write_text("""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv
+log = Path(args[args.index("-logFile") + 1])
+log.write_text("ready marker\\n" + "quiet filler\\n" * 1800)
+mode = os.environ["FAKE_MODE"]
+if mode == "clean-idle":
+    time.sleep(15)
+elif mode == "rimlogging-error":
+    with log.open("a") as f:
+        f.write("<color=#B2B2B2>[2026-11-22 09:16:35.659] [ERROR] [Vanilla] </color>Mod did not load any content\\n")
+    time.sleep(15)
+elif mode == "early-crash":
+    sys.exit(17)
+elif mode in ("pickle-passed", "pickle-wrong-scenario"):
+    out = Path(next(a.split("=", 1)[1] for a in args if a.startswith("-pickle-report-dir=")))
+    out.mkdir()
+    name = "Door policy" if mode == "pickle-passed" else "Unrelated"
+    (out / "summary.json").write_text(json.dumps({
+        "exitReason": "passed", "failed": 0, "scenarios": [{"name": name, "outcome": "Passed"}]
+    }))
+""")
+        binary.chmod(0o700)
+
+    def test_profile_lookup_uses_selected_folders(self):
+        (self.target / "LoadFolders.xml").write_text("""
+<loadFolders><v1.6><li>Base</li><li IfModActive="local.dependency">Extra</li></v1.6></loadFolders>
+""")
+        for folder, name in (("Base", "Existing"), ("Extra", "Inactive")):
+            path = self.target / folder / "Defs"
+            path.mkdir(parents=True)
+            (path / "Thing.xml").write_text(f"<Defs><ThingDef Name='{name}' Abstract='True'/></Defs>")
+        found = self.tool("rwfind", "--in", "local.target", "-d", "Existing")
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertIn("Base/Defs/Thing.xml", found.stdout)
+        missing = self.tool("rwfind", "--in", "local.target", "-d", "Inactive")
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+
+    def test_sequence_checks_nested_xpath_and_earlier_add(self):
+        defs = self.target / "Defs"
+        defs.mkdir()
+        (defs / "Thing.xml").write_text("<Defs><ThingDef><defName>Target</defName></ThingDef></Defs>")
+        patch = self.root / "Patch.xml"
+        patch.write_text("""
+<Patch><Operation Class="PatchOperationSequence"><operations>
+  <li Class="PatchOperationAdd"><xpath>/Defs/ThingDef[defName='Target']</xpath><value><stackLimit>20</stackLimit></value></li>
+  <li Class="PatchOperationReplace"><xpath>/Defs/ThingDef[defName='Target']/stackLimit</xpath><value><stackLimit>30</stackLimit></value></li>
+</operations></Operation></Patch>
+""")
+        good = self.tool("rwcheck", "patch", patch)
+        self.assertEqual(good.returncode, 0, good.stdout)
+        patch.write_text(patch.read_text().replace("/stackLimit</xpath>", "/missing</xpath>"))
+        bad = self.tool("rwcheck", "patch", patch)
+        self.assertEqual(bad.returncode, 1, bad.stdout)
+        self.assertIn("XPath matches nothing", bad.stdout)
+
+    def test_rwtest_keeps_inactive_extra(self):
+        result = self.tool("rwtest", self.target, "--dry", "--with", "local.dependency")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("'local.dependency'", result.stdout)
+
+    def test_clean_log_cannot_hide_early_process_failure(self):
+        self.fake_game()
+        result = self.tool("rwtest", self.target, FAKE_MODE="early-crash")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("code 17", result.stdout)
+        self.assertIn("0 error groups", result.stdout)
+
+    def test_startup_requires_configured_marker(self):
+        self.fake_game()
+        args = ("rwtest", self.target, "--idle", 1, "--max", 5, "--ready")
+        result = self.tool(*args, "ready marker", FAKE_MODE="clean-idle")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = self.tool(*args, "other marker", FAKE_MODE="clean-idle")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("missing readiness marker", result.stdout)
+
+    def test_rimlogging_error_rejects_stable_startup_log(self):
+        self.fake_game()
+        result = self.tool("rwtest", self.target, "--idle", 1, "--max", 5, FAKE_MODE="rimlogging-error")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Mod did not load any content", result.stdout)
+
+    def test_pickle_requires_the_named_passing_scenario(self):
+        self.fake_game()
+        args = ("rwtest", self.target, "--pickle", "door", "--expect", "Door policy")
+        result = self.tool(*args, FAKE_MODE="pickle-passed")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for mode in ("pickle-wrong-scenario", "pickle-no-report"):
+            result = self.tool(*args, FAKE_MODE=mode)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("FAIL Pickle", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

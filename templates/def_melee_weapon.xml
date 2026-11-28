@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- New craftable melee weapon. Copy structure from a real one: rwfind -d MeleeWeapon_Knife
+     ParentName must be a real abstract def: BaseMeleeWeapon_Sharp_Quality / BaseMeleeWeapon_Blunt_Quality.
+     In 1.6 the recipe is the <recipeMaker> block inside the ThingDef; no separate RecipeDef needed. -->
+<Defs>
+  <ThingDef ParentName="BaseMeleeWeapon_Sharp_Quality">
+    <defName>MyMod_ObsidianKnife</defName>
+    <label>obsidian knife</label>
+    <description>A razor-sharp knife of volcanic glass.</description>
+    <techLevel>Neolithic</techLevel>
+    <graphicData>
+      <texPath>Things/Item/Equipment/WeaponMelee/Knife</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+    </graphicData>
+    <weaponTags><li>NeolithicMeleeBasic</li></weaponTags>
+    <costStuffCount>20</costStuffCount>
+    <stuffCategories><li>Metallic</li></stuffCategories>
+    <statBases>
+      <WorkToMake>2000</WorkToMake>
+      <Mass>0.4</Mass>
+    </statBases>
+    <tools>
+      <li>
+        <label>blade</label>
+        <capacities><li>Cut</li></capacities>
+        <power>14</power>
+        <cooldownTime>1.4</cooldownTime>
+      </li>
+    </tools>
+    <recipeMaker>
+      <recipeUsers><li>CraftingSpot</li></recipeUsers>
+      <displayPriority>320</displayPriority>
+    </recipeMaker>
+  </ThingDef>
+</Defs>

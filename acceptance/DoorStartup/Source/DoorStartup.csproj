@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputPath>../Pickle/Assemblies/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="RimWorks.Pickle"><HintPath>$(PickleAssembly)</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(Managed)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(Managed)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="PrisonerWorkManager"><HintPath>$(Steam)/common/RimWorld/Mods/PrisonerWorkManager/1.6/Assemblies/PrisonerWorkManager.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="RequirePickleAssembly" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(PickleAssembly)' == '' or !Exists('$(PickleAssembly)')" Text="Set PickleAssembly to the installed 1.6/Assemblies/RimWorks.Pickle.dll." />
+  </Target>
+</Project>

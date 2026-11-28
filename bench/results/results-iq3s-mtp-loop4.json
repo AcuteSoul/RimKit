@@ -1,0 +1,281 @@
+[
+ {
+  "task": "xml_thingdef",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "unknown: OBM_ObsidianKnife",
+    "rounds": 4,
+    "tok": 575,
+    "tps": 79.5,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Defs>\n    <ThingDef ParentName=\"BaseMeleeWeapon\">\n        <defName>OBM_ObsidianKnife</defName>\n        <label>obsidian knife</label>\n        <description>A sharp knife with an edge made from obsidian.</description>\n        <graphicClass>Graphic_Single</graphicClass>\n        <graphicData>\n            <texPath>Things/Weapons/Melee/ObM/ObsidianKnife</texPath>\n            <drawSize>(1.0,1.0)</drawSize>\n        </graphicData>\n        <statBases>\n            <WorkToMake>4000</WorkToMake>\n            <Mass>1.0</Mass>\n            <SellPriceFactor>1.2</SellPriceFactor>\n        </statBases>\n        <tools>\n            <li>\n                <label>edge</label>\n                <capacities>\n                    <li>Cut</li>\n                </capacities>\n                <power>1.0</power>\n                <cooldownTime>1.2</cooldownTime>\n            </li>\n        </tools>\n        <costList>\n            <Steel>20</Steel>\n        </costList>\n        <equippedStatOffsets>\n            <MoveSpeed>1.0</MoveSpeed>\n        </equippedStatOffsets>\n    </ThingDef>\n\n    <RecipeDef>\n        <defName>OBM_MakeObsidianKnife</defName>\n        <workAmount>4000</workAmount>\n        <workSpeedStat>GeneralLaborSpeed</workSpeedStat>\n        <effectWorking>Cook</effectWorking>\n        <soundWorking>Recipe_Metallic</soundWorking>\n        <unfinishedThingDef>UnfinishedWeapon</unfinishedThingDef>\n        <ingredients>\n            <li>\n                <filter>\n                    <thingDefs>\n                        <li>Steel</li>\n                    </thingDefs>\n                </filter>\n                <count>20</count>\n            </li>\n        </ingredients>\n        <products>\n            <OBM_ObsidianKnife>1</OBM_ObsidianKnife>\n        </products>\n        <recipeUsers>\n            <li>TableMachining</li>\n            <li>FabricationBench</li>\n            <li>ElectricSmithy</li>\n        </recipeUsers>\n    </RecipeDef>\n</Defs>"
+   },
+   {
+    "ok": false,
+    "why": "xml: Start tag expected, '<' not found, line 1, column 1 (<string>, line 1)",
+    "rounds": 4,
+    "tok": 388,
+    "tps": 78.9,
+    "code": "```xml\n<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Root>\n  <ThingDefs>\n    <ThingDef ParentName=\"BaseMeleeWeapon_Blade\">\n      <defName>OBM_ObsidianKnife</defName>\n      <label>obsidian knife</label>\n      <description>A sharp knife made of obsidian.</description>\n      <graphicClass>Graphic_Single</graphicClass>\n      <graphicData>\n        <texPath>Things/Item/Equipment/Weapon_Melee/Knife</texPath>\n        <drawSize>(1.0, 1.0)</drawSize>\n      </graphicData>\n      <statBases>\n        <WorkToMake>2000</WorkToMake>\n        <Mass>0.5</Mass>\n        <MeleeWeapon_CoolDown>1.2</MeleeWeapon_CoolDown>\n        <MeleeWeapon_DamageMin>6</MeleeWeapon_DamageMin>\n        <MeleeWeapon_DamageMax>8</MeleeWeapon_DamageMax>\n        <MeleeWeapon_CutDamageDef>Cut</MeleeWeapon_CutDamageDef>\n        <MeleeWeapon_StabDamageDef>Stab</MeleeWeapon_StabDamageDef>\n        <MeleeWeapon_Accuracy>50</MeleeWeapon_Accuracy>\n        <MeleeWeapon_RangedFiringPositionOffset>(0.5, 0, 0)</MeleeWeapon_RangedFiringPositionOffset>\n        <MeleeWeapon_RangedShotSpeed>14</MeleeWeapon_RangedShotSpeed>\n        <MeleeWeapon_RangedDamageDef>Stab</MeleeWeapon_RangedDamageDef>\n        <Melee"
+   },
+   {
+    "ok": false,
+    "why": "unknown: OBM_ObsidianKnife,RecipeDefs,ThingDefs,job,standardRecipe",
+    "rounds": 4,
+    "tok": 560,
+    "tps": 78.5,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Defs>\n  <ThingDefs>\n    <ThingDef Name=\"OBM_ObsidianKnife\" ParentName=\"Weapon_Melee_Knife\" Class=\"RimWorld.ThingDef\" MayRequire=\"Lude.RimWorld.Royalty\">\n      <defName>OBM_ObsidianKnife</defName>\n      <label>obsidian knife</label>\n      <description>A sharp knife crafted from volcanic glass. Its edge is deadly, but the material is fragile under heavy impact.</description>\n      <graphicClass>Graphic_Single</graphicClass>\n      <graphicData>\n        <texPath>Things/Item/Equipment/WeaponMelee/Knife/Knife</texPath>\n        <drawSize>1.0</drawSize>\n      </graphicData>\n      <statBases>\n        <MaxHitPoints>20</MaxHitPoints>\n        <WorkToMake>2000</WorkToMake>\n        <Mass>0.5</Mass>\n      </statBases>\n      <costList>\n        <Steel>20</Steel>\n      </costList>\n      <recipeMaker>\n        <standardRecipe>OBM_MakeObsidianKnife</standardRecipe>\n      </recipeMaker>\n    </ThingDef>\n  </ThingDefs>\n  <RecipeDefs>\n    <RecipeDef>\n      <defName>OBM_MakeObsidianKnife</defName>\n      <job>WorkTable</job>\n      <workAmount>2000</workAmount>\n      <workSpeedStat>GeneralLaborSpeed</workSpeedStat>\n      <effectWorking>Smith</effectWorking>\n      <soundWorking>Recipe_Smith</soundWorking>\n      <products>\n        <OBM_ObsidianKnife>1</OBM_ObsidianKnife>\n      </products>\n      <ingredients>\n        <filter>\n          <thingDefs>\n            <li>Steel</li>\n          </thingDefs>\n        </filter>\n        <count>20</count>\n      </ingredients>\n      <workSkill>Crafting</workSkill>\n      <recipeUsers>\n        <li>TableMachining</li>\n        <li>TableMachiningPower</li>\n        <li>ElectricSmithy</li>\n      </recipeUsers>\n    </RecipeDef>\n  </RecipeDefs>\n</Defs>"
+   }
+  ]
+ },
+ {
+  "task": "xml_patch_stack",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "no Operation",
+    "rounds": 4,
+    "tok": 67,
+    "tps": 78.4,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n  <operation>Class</operation>\n  <xpath>ThingDef[defName=\"Steel\"]/stackLimit</xpath>\n  <value>150</value>\n</Patch>"
+   },
+   {
+    "ok": false,
+    "why": "bad class None",
+    "rounds": 4,
+    "tok": 130,
+    "tps": 78.8,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n  <Operation>\n    <name>PatchOperationFindFirst</name>\n    <xpath>ThingDef[defName=\"Steel\"]</xpath>\n    <success>Always</success>\n  </Operation>\n  <Operation>\n    <name>PatchOperationReplace</name>\n    <xpath>stackLimit</xpath>\n    <value>\n      <stackLimit>150</stackLimit>\n    </value>\n  </Operation>\n</Patch>"
+   },
+   {
+    "ok": false,
+    "why": "bad class None",
+    "rounds": 4,
+    "tok": 63,
+    "tps": 78.3,
+    "code": "<Patch>\n    <Operation>\n        <xpath>Things/ThingDef[defName=\"Steel\"]/stackLimit</xpath>\n        <operation>Class</operation>\n        <value>150</value>\n    </Operation>\n</Patch>"
+   }
+  ]
+ },
+ {
+  "task": "xml_patch_research",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "bad class None",
+    "rounds": 4,
+    "tok": 101,
+    "tps": 78.2,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<Patch>\n  <Operation>\n    <Name>Change Electricity Base Cost</Name>\n    <PatchOperation>\n      <Operation>Replace</Operation>\n      <Path>Defs/ResearchProjectDefs/Electricity/baseCost</Path>\n      <Value>500</Value>\n    </PatchOperation>\n  </Operation>\n</Patch>"
+   },
+   {
+    "ok": false,
+    "why": "bad class None",
+    "rounds": 4,
+    "tok": 78,
+    "tps": 77.9,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n\t<Operation>Class</Operation>\n\t<Path>ResearchProjectDef[defName=\"Electricity\"]</Path>\n\t<Value>\n\t\t<baseCost>500</baseCost>\n\t</Value>\n</Patch>"
+   },
+   {
+    "ok": false,
+    "why": "bad class None",
+    "rounds": 4,
+    "tok": 150,
+    "tps": 79.2,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n    <Operation>\n        <operation>Class/PatchOperationFindFirst</operation>\n        <xpath>Defs/ResearchProjectDef[@Name=\"ResearchProject_Electricity\"]</xpath>\n        <match>\n            <defName>ResearchProject_Electricity</defName>\n        </match>\n        <subSubmatchOperation>\n            <operation>Class/PatchOperationReplace</operation>\n            <xpath>baseCost</xpath>\n            <value>500</value>\n        </subSubmatchOperation>\n    </Operation>\n</Patch>"
+   }
+  ]
+ },
+ {
+  "task": "xml_patch_add",
+  "pass": 1,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "no Operation",
+    "rounds": 4,
+    "tok": 236,
+    "tps": 80.2,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n  <PatchOperation>\n    <operation>Class</operation>\n    <name>RimWorld.PatchOperationConditional</name>\n    <xpath>ThingDef[defName=\"Steel\"]/statBases</xpath>\n    <success>Invert</success>\n    <conditionClass>RimWorld.PatchOperationFindFirst</conditionClass>\n    <conditionXpath>stat[defName=\"Mass\"]</conditionXpath>\n    <successNode>\n      <PatchOperation>\n        <operation>Class</operation>\n        <name>RimWorld.PatchOperationAdd</name>\n        <xpath>ThingDef[defName=\"Steel\"]/statBases</xpath>\n        <value>\n          <stat>\n            <defName>Mass</defName>\n            <value>0.5</value>\n          </stat>\n        </value>\n      </PatchOperation>\n    </successNode>\n  </PatchOperation>\n</Patch>"
+   },
+   {
+    "ok": true,
+    "why": "ok",
+    "rounds": 2,
+    "tok": 141,
+    "tps": 81.2,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n    <Operation Class=\"PatchOperationConditional\">\n        <xpath>ThingDef[defName=\"Steel\"]/statBases/Mass</xpath>\n        <success>Invert</success>\n        <nomatch>\n            <Operation Class=\"PatchOperationAdd\">\n                <xpath>ThingDef[defName=\"Steel\"]/statBases</xpath>\n                <value>\n                    <Mass>0.5</Mass>\n                </value>\n            </Operation>\n        </nomatch>\n    </Operation>\n</Patch>"
+   },
+   {
+    "ok": false,
+    "why": "bad class None",
+    "rounds": 4,
+    "tok": 205,
+    "tps": 80.5,
+    "code": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Patch>\n    <Operation>\n        <nominalTags>\n            <li>Steel</li>\n        </nominalTags>\n        <patch>\n            <operation class=\"PatchOperationConditional\">\n                <success>Always</success>\n                <match class=\"PatchMatchExists\">\n                    <xpath>defName</xpath>\n                    <value>Steel</value>\n                </match>\n                <match class=\"PatchMatchNull\">\n                    <xpath>statBases/Mass</xpath>\n                </match>\n                <li class=\"PatchOperationAdd\">\n                    <xpath>statBases</xpath>\n                    <value>\n                        <Mass>0.5</Mass>\n                    </value>\n                </li>\n            </operation>\n        </patch>\n    </Operation>\n</Patch>"
+   }
+  ]
+ },
+ {
+  "task": "cs_harmony",
+  "pass": 2,
+  "n": 3,
+  "samples": [
+   {
+    "ok": true,
+    "why": "ok",
+    "rounds": 0,
+    "tok": 134,
+    "tps": 66.0,
+    "code": "using HarmonyLib;\nusing Verse;\n\nnamespace BenchMod\n{\n    [StaticConstructorOnStartup]\n    public static class ModInit\n    {\n        static ModInit()\n        {\n            new Harmony(\"bench.mod\").PatchAll();\n        }\n    }\n\n    [HarmonyPatch(typeof(Pawn), nameof(Pawn.Kill))]\n    public static class Pawn_Kill_Patch\n    {\n        [HarmonyPostfix]\n        private static void Postfix(Pawn __instance)\n        {\n            Log.Message(__instance.LabelShort);\n        }\n    }\n}"
+   },
+   {
+    "ok": true,
+    "why": "ok",
+    "rounds": 2,
+    "tok": 129,
+    "tps": 80.9,
+    "code": "using System;\nusing HarmonyLib;\nusing Verse;\n\nnamespace BenchMod\n{\n    [StaticConstructorOnStartup]\n    public static class ModInit\n    {\n        static ModInit()\n        {\n            new Harmony(\"bench.mod\").PatchAll();\n        }\n    }\n\n    [HarmonyPatch(typeof(Pawn), nameof(Pawn.Kill))]\n    public static class Pawn_Kill_Patch\n    {\n        static void Postfix(Pawn __instance)\n        {\n            Log.Message(__instance.LabelShort);\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0246: The type or namespace name 'DeathCause' could not be found (are you missing a using directive or an assembly reference?) ",
+    "rounds": 4,
+    "tok": 138,
+    "tps": 78.4,
+    "code": "using HarmonyLib;\nusing Verse;\n\nnamespace BenchMod\n{\n    [StaticConstructorOnStartup]\n    public static class BenchModMod\n    {\n        static BenchModMod()\n        {\n            new Harmony(\"bench.mod\").PatchAll();\n        }\n    }\n\n    [HarmonyPatch(typeof(Pawn), \"Kill\", new[] { typeof(DeathCause), typeof(bool) })]\n    public static class Pawn_Kill_Postfix\n    {\n        public static void Postfix(Pawn __instance)\n        {\n            Log.Message(__instance.LabelShort);\n        }\n    }\n}"
+   }
+  ]
+ },
+ {
+  "task": "cs_comp",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "error CS0103: The name 'MessageIntent' does not exist in the current context ; error CS1503: Argument 4: cannot convert from 'string' to 'bool' ",
+    "rounds": 4,
+    "tok": 199,
+    "tps": 74.1,
+    "code": "using System;\nusing RimWorld;\nusing Verse;\n\nnamespace BenchMod\n{\n    public class CompProperties_Pulse : CompProperties\n    {\n        public CompProperties_Pulse()\n        {\n        }\n    }\n\n    public class CompPulse : ThingComp\n    {\n        private int tickCounter = 0;\n\n        public override void PostExposeData()\n        {\n            base.PostExposeData();\n            Scribe_Values.Look(ref tickCounter, \"tickCounter\", 0, \"CompPulse_tickCounter\");\n        }\n\n        public override void CompTickRare()\n        {\n            base.CompTickRare();\n            tickCounter++;\n            if (tickCounter >= 10)\n            {\n                tickCounter = 0;\n                Messages.Message(parent.LabelCap, parent, MessageIntent.Neutral);\n            }\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0103: The name 'MessagePriority' does not exist in the current context ",
+    "rounds": 4,
+    "tok": 186,
+    "tps": 73.9,
+    "code": "using RimWorld;\nusing Verse;\n\nnamespace BenchMod\n{\n    public class CompProperties_Pulse : CompProperties\n    {\n        public CompProperties_Pulse()\n        {\n        }\n    }\n\n    public class CompPulse : ThingComp\n    {\n        private int tickCounter = 0;\n\n        public override void PostExposeData()\n        {\n            base.PostExposeData();\n            Scribe_Values.Look(ref tickCounter, \"tickCounter\", 0);\n        }\n\n        public override void CompTickRare()\n        {\n            base.CompTickRare();\n            tickCounter++;\n            if (tickCounter >= 10)\n            {\n                tickCounter = 0;\n                Messages.Message(parent.LabelCap, parent, MessagePriority.High);\n            }\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0103: The name 'MessagePriority' does not exist in the current context ",
+    "rounds": 4,
+    "tok": 175,
+    "tps": 73.5,
+    "code": "using System;\nusing RimWorld;\nusing Verse;\n\nnamespace BenchMod\n{\n    public class CompProperties_Pulse : CompProperties\n    {\n    }\n\n    public class CompPulse : ThingComp\n    {\n        private int tickCounter;\n\n        public override void PostExposeData()\n        {\n            base.PostExposeData();\n            Scribe_Values.Look(ref tickCounter, \"tickCounter\", 0, false);\n        }\n\n        public override void CompTickRare()\n        {\n            base.CompTickRare();\n            tickCounter++;\n\n            if (tickCounter >= 10)\n            {\n                Messages.Message(parent.LabelCap, parent, MessagePriority.High);\n                tickCounter = 0;\n            }\n        }\n    }\n}"
+   }
+  ]
+ },
+ {
+  "task": "cs_gamecomp",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "error CS0103: The name 'MessageIntentEnum' does not exist in the current context ; error CS1061: 'TickManager' does not contain a definition for 'CurTick' and no accessible extension method 'CurTick' ",
+    "rounds": 4,
+    "tok": 276,
+    "tps": 74.1,
+    "code": "using System;\nusing RimWorld;\nusing Verse;\nusing UnityEngine;\n\nnamespace BenchMod\n{\n    public class BenchModGameComponent : GameComponent\n    {\n        private int lastFiredTick = -1;\n\n        public BenchModGameComponent(Game c) : base(c)\n        {\n        }\n\n        public override void GameComponentTick()\n        {\n            base.GameComponentTick();\n\n            if (Find.TickManager.CurTick - lastFiredTick >= 60000)\n            {\n                lastFiredTick = Find.TickManager.CurTick;\n\n                int freeColonists = 0;\n                Map map = Find.CurrentMap;\n                if (map != null)\n                {\n                    foreach (Pawn pawn in map.mapPawns.FreeColonists)\n                    {\n                        freeColonists++;\n                    }\n                }\n\n                Messages.Message($\"Free colonists: {freeColonists}\", MessageIntentEnum.Neutral, \"BenchModMessage\");\n            }\n        }\n\n        public override void ExposeData()\n        {\n            base.ExposeData();\n            Scribe_Values.Look(ref lastFiredTick, \"lastFiredTick\", -1);\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0246: The type or namespace name 'Game' could not be found (are you missing a using directive or an assembly reference?) ; error CS0246: The type or namespace name 'GameComponent' could not be",
+    "rounds": 4,
+    "tok": 260,
+    "tps": 76.0,
+    "code": "using System;\nusing RimWorld;\nusing UnityEngine;\n\nnamespace BenchMod\n{\n    public class GameComponentColonistCount : GameComponent\n    {\n        private int lastFiredTick = -1;\n\n        public GameComponentColonistCount(Game game) : base(game)\n        {\n        }\n\n        public override void GameComponentTick()\n        {\n            base.GameComponentTick();\n\n            int curTick = Find.TickManager.CurTick;\n            if (curTick - lastFiredTick >= 60000)\n            {\n                lastFiredTick = curTick;\n                Map map = Find.CurrentMap;\n                if (map != null)\n                {\n                    int freeColonists = map.mapParent.FreeColonistsCount;\n                    Messages.Message($\"Free colonists: {freeColonists}\", map, MessageUIStyle.SingleLine, MessageIntent.Neutral);\n                }\n            }\n        }\n\n        public override void ExposeData()\n        {\n            base.ExposeData();\n            Scribe_Values.Look(ref lastFiredTick, -1, \"lastFiredTick\", false);\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0103: The name 'MessageIntent' does not exist in the current context ; error CS0117: 'Scribe_Values' does not contain a definition for 'Int' ",
+    "rounds": 4,
+    "tok": 255,
+    "tps": 76.1,
+    "code": "using RimWorld;\nusing Verse;\n\nnamespace BenchMod\n{\n    public class ColonistCounterComponent : GameComponent\n    {\n        private int lastFiredTick = -1;\n\n        public ColonistCounterComponent(Game game) : base(game)\n        {\n        }\n\n        public override void GameComponentTick()\n        {\n            base.GameComponentTick();\n\n            int currentTick = Find.TickManager.TicksGame;\n            if (currentTick - lastFiredTick >= 60000)\n            {\n                lastFiredTick = currentTick;\n                Map map = Find.CurrentMap;\n                if (map != null)\n                {\n                    int freeColonists = map.mapParent.FreeColonistsCount;\n                    Messages.Message($\"Free colonists: {freeColonists}\", MessageIntent.Neutral, \"ColonistCountMessage\", null, 1f);\n                }\n            }\n        }\n\n        public override void ExposeData()\n        {\n            base.ExposeData();\n            Scribe_Values.Int(ref lastFiredTick, -1, \"lastFiredTick\");\n        }\n    }\n}"
+   }
+  ]
+ },
+ {
+  "task": "cs_statpart",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "error CS0246: The type or namespace name 'StatRef' could not be found (are you missing a using directive or an assembly reference?) ; error CS0534: 'StatPart_GoldBonus' does not implement inherited ab",
+    "rounds": 4,
+    "tok": 204,
+    "tps": 75.2,
+    "code": "using System;\nusing RimWorld;\nusing UnityEngine;\n\nnamespace BenchMod\n{\n    public class StatPart_GoldBonus : StatPart\n    {\n        public override float GetStatValue(StatRef stat)\n        {\n            if (stat.Parent is Thing thing)\n            {\n                if (thing.stuff != null && thing.stuff.def == StuffDefOf.Gold)\n                {\n                    return 1.1f;\n                }\n            }\n            return 1f;\n        }\n\n        public override string ExplanationPart(StatRef stat)\n        {\n            if (stat.Parent is Thing thing)\n            {\n                if (thing.stuff != null && thing.stuff.def == StuffDefOf.Gold)\n                {\n                    return \" +10% for being made of gold.\";\n                }\n            }\n            return string.Empty;\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0246: The type or namespace name 'StatPart' could not be found (are you missing a using directive or an assembly reference?) ; error CS0246: The type or namespace name 'StatRequestingThing' co",
+    "rounds": 4,
+    "tok": 179,
+    "tps": 72.7,
+    "code": "using Verse;\n\nnamespace BenchMod\n{\n    public class StatPart_GoldBonus : StatPart\n    {\n        public override float GetStatValue(StatRequestingThing thing)\n        {\n            if (thing != null && thing.TryGetStuff(out Stuff stuff) && stuff.def == DefOf.Stuff_Gold)\n            {\n                return 1.1f;\n            }\n            return 1f;\n        }\n\n        public override string ExplanationPart(StatRequestingThing thing)\n        {\n            if (thing != null && thing.TryGetStuff(out Stuff stuff) && stuff.def == DefOf.Stuff_Gold)\n            {\n                return \"statPart_GoldBonus_Explanation\".Translate();\n            }\n            return string.Empty;\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0246: The type or namespace name 'Thing' could not be found (are you missing a using directive or an assembly reference?) ; error CS0534: 'StatPart_GoldBonus' does not implement inherited abst",
+    "rounds": 4,
+    "tok": 168,
+    "tps": 72.9,
+    "code": "using System;\nusing RimWorld;\nusing UnityEngine;\n\nnamespace BenchMod\n{\n    public class StatPart_GoldBonus : StatPart\n    {\n        public override float GetStatValue(Thing def)\n        {\n            if (def.stuff != null && def.stuff.def == StuffDefOf.Gold)\n            {\n                return 1.1f;\n            }\n            return 1f;\n        }\n\n        public override string ExplanationPart(Thing def)\n        {\n            if (def.stuff != null && def.stuff.def == StuffDefOf.Gold)\n            {\n                return \"StatPart_GoldBonus\".Translate();\n            }\n            return string.Empty;\n        }\n    }\n}"
+   }
+  ]
+ },
+ {
+  "task": "cs_settings",
+  "pass": 0,
+  "n": 3,
+  "samples": [
+   {
+    "ok": false,
+    "why": "error CS0103: The name 'SaveSettings' does not exist in the current context ; error CS1061: 'Listing_Standard' does not contain a definition for 'AddSliderFloat' and no accessible extension method 'Ad",
+    "rounds": 4,
+    "tok": 220,
+    "tps": 76.3,
+    "code": "using System;\nusing UnityEngine;\nusing Verse;\n\nnamespace BenchMod\n{\n    public class BenchModSettings : ModSettings\n    {\n        public float multiplier = 1f;\n\n        public override void ExposeData()\n        {\n            base.ExposeData();\n            Scribe_Values.Look(ref multiplier, \"multiplier\", 1f);\n        }\n    }\n\n    public class BenchMod : Verse.Mod\n    {\n        public BenchModSettings settings;\n\n        public BenchMod() : base()\n        {\n            settings = GetSettings<BenchModSettings>();\n        }\n\n        public override void DoSettingsWindowContents(Rect inRect)\n        {\n            Listing_Standard listing = new Listing_Standard();\n            listing.Begin(inRect);\n            listing.AddSliderFloat(\"multiplier\".Translate(), ref settings.multiplier, 0f, 5f, 0.1f);\n            listing.End();\n            SaveSettings();\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0115: 'Mod.SettingsCategoryName()': no suitable method found to override ",
+    "rounds": 4,
+    "tok": 228,
+    "tps": 79.5,
+    "code": "using System;\nusing UnityEngine;\nusing Verse;\n\nnamespace BenchMod\n{\n    public class ModSettings : Verse.ModSettings\n    {\n        public float multiplier = 1f;\n\n        public override void ExposeData()\n        {\n            base.ExposeData();\n            Scribe_Values.Look(ref multiplier, \"multiplier\", 1f);\n        }\n    }\n\n    public class Mod : Verse.Mod\n    {\n        public ModSettings settings;\n\n        public Mod()\n        {\n            settings = LoadSettings<ModSettings>();\n        }\n\n        public override string SettingsCategoryName()\n        {\n            return \"Bench Mod\";\n        }\n\n        public override void DoSettingsWindowContents(Rect inRect)\n        {\n            var listing = new Listing_Standard();\n            listing.Begin(inRect);\n            listing.AddSliderLabel(\"Multiplier\", ref settings.multiplier, 0.1f, 10f);\n            listing.End();\n            SaveSettings();\n        }\n    }\n}"
+   },
+   {
+    "ok": false,
+    "why": "error CS0246: The type or namespace name 'ModContentDef' could not be found (are you missing a using directive or an assembly reference?) ",
+    "rounds": 4,
+    "tok": 203,
+    "tps": 79.6,
+    "code": "using System;\nusing Verse;\nusing UnityEngine;\n\nnamespace BenchMod\n{\n    public class ModSettings : Verse.ModSettings\n    {\n        public float multiplier = 1f;\n    }\n\n    public class Mod : Verse.Mod\n    {\n        private ModSettings settings;\n\n        public Mod(ModContentDef contentDef) : base(contentDef)\n        {\n            settings = LoadSettings<ModSettings>();\n        }\n\n        public override string SettingsCategory()\n        {\n            return \"Bench\";\n        }\n\n        public override void DoSettingsWindowContents(Rect inRect)\n        {\n            Listing_Standard listing = new Listing_Standard();\n            listing.Begin(inRect);\n\n            listing.AddFloatLabel(\"Multiplier\", ref settings.multiplier, 0.1f, 10f, \"Changes the effect.\");\n\n            listing.End();\n\n            SaveSettings();\n        }\n    }\n}"
+   }
+  ]
+ }
+]

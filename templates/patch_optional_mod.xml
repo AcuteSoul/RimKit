@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Run only when another mod is loaded. mods = display NAMES of the mods (About.xml <name>), not packageIds.
+     Prefer XML <ThingDef MayRequire="packageId"> for new defs; use FindMod for patches. -->
+<Patch>
+  <Operation Class="PatchOperationFindMod">
+    <mods><li>OtherMod</li></mods>
+    <match Class="PatchOperationAdd">
+      <xpath>/Defs/ThingDef[defName="Steel"]/statBases</xpath>
+      <value><Beauty>0</Beauty></value>
+    </match>
+  </Operation>
+</Patch>

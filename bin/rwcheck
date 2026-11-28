@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""rwcheck: mechanical checks for RimWorld 1.6 mod code. Exit 0 = pass, 1 = fail.
+
+  rwcheck cs <file.cs|dir> [--extra]   compile against Assembly-CSharp, Unity, Harmony (+ExtraMod)
+  rwcheck def <file.xml>             Defs file: well-formed, known tags, ParentName/refs exist
+  rwcheck patch <file.xml>           Check common operations and XPath against raw Def XML
+  rwcheck csproj <Source/x.csproj>   build an existing mod project
+  rwcheck mod <ModDir>               About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
+
+Default XML corpus: Core + DLCs + ExtraMod. Set RIMWORLD_MODSCONFIG (or use
+--profile PATH before the subcommand) to check the installed mods in that load
+order. Static checks do not run earlier mods' patches or the game loader.
+Use --json before cs or csproj for structured compiler diagnostics.
+"""
+import glob, json, os, re, subprocess, sys, tempfile, shutil
+from copy import deepcopy
+
+from lxml import etree
+from rwprofile import Profile, read_xml
+
+HOME = os.path.expanduser("~")
+STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
+GAME = f"{STEAMAPPS}/common/RimWorld"
+MANAGED = f"{GAME}/RimWorldLinux_Data/Managed"
+HARMONY = f"{STEAMAPPS}/workshop/content/294100/2009463077/1.6/Assemblies/0Harmony.dll"
+ExtraMod_DLL = f"{GAME}/Mods/extra/1.6/Assemblies/Extra.dll"
+ExtraMod_DEFS = f"{GAME}/Mods/extra/1.6/Defs"
+DOTNET = f"{HOME}/.dotnet/dotnet"
+
+CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework><LangVersion>latest</LangVersion>
+    <OutputPath>out/</OutputPath><AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>none</DebugType><ImplicitUsings>disable</ImplicitUsings><NoWarn>CS0649;CS0169;CS0414;CS8981</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="Assembly-CSharp"><HintPath>{m}/Assembly-CSharp.dll</HintPath></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>{m}/UnityEngine.CoreModule.dll</HintPath></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>{m}/UnityEngine.IMGUIModule.dll</HintPath></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>{m}/UnityEngine.TextRenderingModule.dll</HintPath></Reference>
+    <Reference Include="0Harmony"><HintPath>{h}</HintPath></Reference>
+    {extra}
+  </ItemGroup>
+</Project>
+"""
+
+json_output = False
+
+
+def fail(msg):
+    if json_output:
+        print(json.dumps({"ok": False, "exit_code": None, "diagnostics": [], "error": msg}))
+    else:
+        print("FAIL " + msg)
+    sys.exit(1)
+
+
+
+DIAGNOSTIC = re.compile(r"^(.*?)\s*:\s*(warning|error)\s+(\w+):\s*(.*?)\s*$")
+POSITION = re.compile(r"^(.*?)\((\d+)(?:,(\d+)(?:,\d+,\d+)?)?\)$")
+
+
+def report_build(proc, success, source_paths=None):
+    diagnostics = []
+    seen = set()
+    output = proc.stdout + proc.stderr
+    for line in output.splitlines():
+        match = DIAGNOSTIC.match(line.strip())
+        if not match:
+            continue
+        origin, severity, code, message = match.groups()
+        line_number = column = None
+        if position := POSITION.match(origin):
+            origin, line_number, column = position.groups()
+        if source_paths:
+            origin = source_paths.get(os.path.basename(origin), origin)
+        message = re.sub(r"\s+\[[^\[\]]+\.csproj\]$", "", message)
+        row = (severity, code, origin, line_number, column, message)
+        if row in seen:
+            continue
+        seen.add(row)
+        diagnostics.append(dict(severity=severity, code=code, file=origin,
+                                line=int(line_number) if line_number else None,
+                                column=int(column) if column else None, message=message))
+    if json_output:
+        result = {"ok": proc.returncode == 0, "exit_code": proc.returncode, "diagnostics": diagnostics}
+        if proc.returncode and not diagnostics:
+            result["output_tail"] = output[-1000:]
+        print(json.dumps(result, ensure_ascii=False))
+    elif proc.returncode == 0:
+        print(success)
+    else:
+        for d in diagnostics[:15]:
+            where = d["file"]
+            if d["line"] is not None:
+                where += f':{d["line"]}'
+                if d["column"] is not None:
+                    where += f':{d["column"]}'
+            print(f'{where} {d["code"]} {d["message"]}')
+        if not diagnostics:
+            print(output[-1000:])
+        print("FAIL build failed")
+    if proc.returncode:
+        sys.exit(1)
+
+
+def cmd_cs(args):
+    extra = "--extra" in args
+    src = [a for a in args if not a.startswith("--")]
+    if not src: fail("no file")
+    files = []
+    for s in src:
+        files += sorted(glob.glob(s + "/**/*.cs", recursive=True)) if os.path.isdir(s) else [s]
+    for f in files:
+        if not os.path.isfile(f): fail(f"file not found: {f} (create it first)")
+    if not files: fail("no .cs files found")
+    d = tempfile.mkdtemp(prefix="rwcheck-")
+    try:
+        ref = f'<Reference Include="ExtraMod"><HintPath>{ExtraMod_DLL}</HintPath></Reference>' if extra else ""
+        open(d + "/t.csproj", "w").write(CSPROJ.format(m=MANAGED, h=HARMONY, extra=ref))
+        source_paths = {}
+        for i, f in enumerate(files):
+            name = f"{i}_{os.path.basename(f)}"
+            source_paths[name] = f
+            shutil.copy(f, f"{d}/{name}")
+        p = subprocess.run([DOTNET, "build", "-nologo", "-v", "q", "-clp:NoSummary"], cwd=d,
+                           capture_output=True, text=True, timeout=300,
+                           env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"})
+        report_build(p, "OK compiled", source_paths)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def cmd_csproj(args):
+    p = subprocess.run([DOTNET, "build", "-nologo", "-v", "q", "-clp:NoSummary", args[0]],
+                       capture_output=True, text=True, timeout=600,
+                       env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"})
+    report_build(p, "OK built")
+
+
+_data = {}
+profile = None
+def game_data():
+    if _data: return _data
+    merged = etree.Element("Defs")
+    if profile is not None:
+        profile.assert_complete()
+        mods = [profile.resolve(pid) for pid in profile.order]
+        files = [f for m in mods for f in m.files("Defs", "*.xml", profile.release, profile.active)]
+    else:
+        mods = []
+        roots = glob.glob(GAME + "/Data/*/Defs") + [ExtraMod_DEFS]
+        files = [f for root in roots for f in sorted(glob.glob(root + "/**/*.xml", recursive=True))]
+    for f in files:
+        try:
+            tree = read_xml(f)
+        except (OSError, etree.XMLSyntaxError):
+            if profile is not None:
+                raise
+            continue
+        for el in list(tree):
+            if not isinstance(el.tag, str):
+                continue
+            merged.append(el)
+    mod_names = {m.about.findtext("name", "").strip().casefold() for m in mods}
+    tags, names = set(), set()
+    for el in merged.iter():
+        if isinstance(el.tag, str): tags.add(el.tag)
+    for el in merged:
+        if el.get("Name"): names.add(el.get("Name"))
+        dn = el.find("defName")
+        if dn is not None and dn.text: names.add(dn.text.strip())
+    _data.update(merged=merged, tags=tags, names=names, mod_names=mod_names)
+    return _data
+
+def parse(path):
+    try: return read_xml(path)
+    except Exception as e: fail(f"xml not well-formed: {str(e)[:100]}")
+
+def cmd_def(args):
+    root = parse(args[0])
+    if root.tag != "Defs": fail("root element must be <Defs>")
+    g = game_data(); errs = []
+    own = {el.get("Name") for el in root if el.get("Name")} | {el.findtext("defName") for el in root}
+    for el in root.iter():
+        if isinstance(el.tag, str) and el.tag not in g["tags"] and el.tag != "Defs":
+            errs.append(f"unknown tag <{el.tag}> (never seen in game or ExtraMod defs)")
+    for el in root:
+        if not isinstance(el.tag, str): continue
+        p = el.get("ParentName")
+        if p and p not in g["names"] and p not in own: errs.append(f"ParentName '{p}' not found")
+        if el.tag.endswith("Def") and el.get("Abstract") != "True" and el.find("defName") is None:
+            errs.append(f"<{el.tag}> without defName")
+    for e in dict.fromkeys(errs): print(e)
+    if errs: fail(f"{len(errs)} problem(s). Look up real tags: rg '<tagname>' in Data/Core/Defs")
+    print("OK defs")
+
+class CheckIncomplete(ValueError):
+    pass
+
+
+def apply_static(operation, data):
+    cls = operation.get("Class", "").removeprefix("Verse.")
+    if operation.findtext("success", "Normal").strip() != "Normal":
+        raise CheckIncomplete(f"{cls} with a success override needs the game loader")
+    tree = data["merged"]
+    if cls == "PatchOperationSequence":
+        children = operation.findall("./operations/li")
+        if not children:
+            raise ValueError("PatchOperationSequence requires operations/li")
+        for child in children:
+            check_operation(child, data)
+        return
+    if cls == "PatchOperationFindMod":
+        if profile is None:
+            raise CheckIncomplete("FindMod needs --profile PATH to select a branch")
+        names = operation.xpath("./mods/li/text()")
+        if not names:
+            raise ValueError("PatchOperationFindMod requires mods/li")
+        matched = any(name.strip().casefold() in data["mod_names"] for name in names)
+    else:
+        kind = cls.removeprefix("PatchOperation")
+        supported = {"Add", "Insert", "Replace", "Remove", "AddModExtension",
+                     "AttributeAdd", "AttributeRemove", "AttributeSet", "Conditional", "Test"}
+        if kind not in supported:
+            raise CheckIncomplete(f"{cls or 'missing Class'} requires the game loader")
+        xpath = operation.findtext("xpath", "").strip()
+        if not xpath:
+            raise ValueError(f"{cls} requires xpath")
+        nodes = tree.xpath(xpath)
+        if not isinstance(nodes, list):
+            raise ValueError(f"XPath must select nodes: {xpath}")
+        matched = bool(nodes)
+        if kind != "Conditional":
+            if not matched:
+                raise ValueError(f"XPath matches nothing in raw Defs: {xpath}")
+            if kind != "Test":
+                mutate_static(kind, operation, nodes)
+            return
+    branch = operation.find("match" if matched else "nomatch")
+    if branch is not None:
+        check_operation(branch, data)
+
+
+def mutate_static(kind, operation, nodes):
+    if any(not isinstance(node, etree._Element) or not isinstance(node.tag, str) for node in nodes):
+        raise CheckIncomplete(f"{kind} on non-element XPath targets needs the game loader")
+    value = operation.find("value")
+    order = operation.findtext("order", "Prepend" if kind == "Insert" else "Append")
+    values = list(value) if value is not None else []
+    if kind in ("Add", "Insert") and order not in ("Append", "Prepend"):
+        raise ValueError(f"invalid {kind} order {order!r}")
+    attribute = operation.findtext("attribute")
+    if kind.startswith("Attribute"):
+        if not attribute:
+            raise ValueError(f"{kind} requires attribute")
+        if kind == "AttributeAdd" and all(attribute in node.attrib for node in nodes):
+            raise ValueError(f"attribute {attribute!r} already present on all targets")
+        if kind == "AttributeRemove" and all(attribute not in node.attrib for node in nodes):
+            raise ValueError(f"attribute {attribute!r} absent on all targets")
+    if kind in ("Add", "Insert", "Replace", "AddModExtension"):
+        if value is None:
+            raise ValueError(f"{kind} requires value")
+        if (value.text or "").strip() or any((child.tail or "").strip() for child in values):
+            raise CheckIncomplete(f"{kind} with raw text needs the game loader")
+    for node in nodes:
+        children = [deepcopy(child) for child in values]
+        if kind == "Add":
+            if order == "Prepend":
+                for child in reversed(children):
+                    node.insert(0, child)
+            else:
+                node.extend(children)
+        elif kind == "AddModExtension":
+            extensions = node.find("modExtensions")
+            if extensions is None:
+                extensions = etree.SubElement(node, "modExtensions")
+            extensions.extend(children)
+        elif kind in ("Replace", "Remove", "Insert"):
+            parent = node.getparent()
+            if parent is None:
+                raise CheckIncomplete(f"{kind} of the Def document root needs the game loader")
+            index = parent.index(node) + (kind == "Insert" and order == "Append")
+            if kind != "Insert":
+                parent.remove(node)
+            for offset, child in enumerate(reversed(children) if kind == "Insert" and order == "Append" else children):
+                parent.insert(index + offset, child)
+        else:
+            if kind == "AttributeRemove":
+                node.attrib.pop(attribute, None)
+            elif kind == "AttributeSet" or attribute not in node.attrib:
+                node.set(attribute, operation.findtext("value", ""))
+
+
+def check_operation(operation, data):
+    try:
+        apply_static(operation, data)
+    except (ValueError, etree.XPathError) as exc:
+        if str(exc).startswith("line "):
+            raise
+        raise type(exc)(f"line {operation.sourceline}: {exc}") from exc
+
+
+def cmd_patch(args):
+    root = parse(args[0])
+    if root.tag != "Patch":
+        fail("root element must be <Patch> with <Operation> children")
+    ops = [child for child in root if isinstance(child.tag, str)]
+    if not ops or any(child.tag != "Operation" for child in ops):
+        fail("expected one or more top-level <Operation> elements")
+    data = game_data()
+    try:
+        for operation in ops:
+            check_operation(operation, data)
+    except CheckIncomplete as exc:
+        print(f"UNCHECKED {exc}")
+        sys.exit(2)
+    except (ValueError, etree.XPathError) as exc:
+        fail(str(exc))
+    print(f"OK patch ({len(ops)} top-level operations; checked against raw Defs)")
+
+
+def cmd_mod(args):
+    """About.xml, LoadFolders, duplicate defNames, texPath existence, patch/def well-formedness. Ideas from RimWorldForge validator."""
+    d = args[0].rstrip("/"); errs, warns = [], []
+    ab = d + "/About/About.xml"
+    if not os.path.isfile(ab): fail("About/About.xml missing")
+    try: r = etree.parse(ab).getroot()
+    except Exception as e: fail(f"About.xml not well-formed: {str(e)[:100]}")
+    for t in ("name", "author", "packageId", "description"):
+        if not (r.findtext(t) or "").strip(): errs.append(f"About.xml: empty <{t}>")
+    pid = (r.findtext("packageId") or "").strip()
+    if pid and (not re.match(r"^[A-Za-z0-9_.-]+$", pid) or "." not in pid): errs.append("About.xml: packageId must be dot-qualified, e.g. author.modname")
+    vers = [(li.text or "").strip() for li in r.findall("./supportedVersions/li")]
+    if "1.6" not in vers: warns.append("About.xml: supportedVersions has no 1.6")
+    lf = d + "/LoadFolders.xml"
+    folders = [d]
+    if os.path.isfile(lf):
+        try:
+            lr = etree.parse(lf).getroot()
+            blocks = {n.tag.lstrip("vV") for n in lr if isinstance(n.tag, str)}
+            if "1.6" in vers and "1.6" not in blocks: warns.append("LoadFolders.xml: no <v1.6> block")
+            for n in lr:
+                if isinstance(n.tag, str) and n.tag.lstrip("vV") == "1.6":
+                    folders = [os.path.normpath(d + "/" + (li.text or "").strip()) for li in n.findall("li")] or [d]
+            for li in lr.iter("li"):
+                t = (li.text or "").strip()
+                if t and not os.path.isdir(os.path.normpath(d + "/" + t)): warns.append(f"LoadFolders.xml: folder missing: {t}")
+        except Exception as e: errs.append(f"LoadFolders.xml not well-formed: {str(e)[:80]}")
+    else:
+        folders = [x for x in (d + "/1.6", d) if os.path.isdir(x)][:1] or [d]
+    names, seen_tex = {}, set()
+    for fo in folders:
+        for f in sorted(glob.glob(fo + "/Defs/**/*.xml", recursive=True)):
+            try: tr = etree.parse(f).getroot()
+            except Exception as e: errs.append(f"{os.path.relpath(f, d)}: not well-formed: {str(e)[:70]}"); continue
+            if tr.tag != "Defs": errs.append(f"{os.path.relpath(f, d)}: root must be <Defs>"); continue
+            for el in tr:
+                if not isinstance(el.tag, str): continue
+                dn = (el.findtext("defName") or "").strip()
+                if dn:
+                    k = (el.tag, dn)
+                    if k in names: errs.append(f"duplicate {el.tag} defName {dn} (also in {names[k]})")
+                    else: names[k] = os.path.relpath(f, d)
+            for tp in tr.iter("texPath"):
+                t = (tp.text or "").strip()
+                if not t or t in seen_tex: continue
+                seen_tex.add(t)
+                base = os.path.join(fo, "Textures", t.replace("\\", "/"))
+                par = os.path.dirname(base)
+                ok = any(os.path.isfile(base + e) for e in (".png", ".dds", ".jpg", ".tga")) or (
+                    os.path.isdir(par) and any(x.lower().startswith(os.path.basename(base).lower() + "_") for x in os.listdir(par)))
+                if not ok and not os.path.isdir(base) and not glob.glob(GAME + "/Data/*/Textures/" + t + "*"):
+                    warns.append(f"texPath '{t}': no local texture (and not vanilla)")
+        for f in sorted(glob.glob(fo + "/Patches/**/*.xml", recursive=True)):
+            try:
+                if etree.parse(f).getroot().tag != "Patch": warns.append(f"{os.path.relpath(f, d)}: root should be <Patch>")
+            except Exception as e: errs.append(f"{os.path.relpath(f, d)}: not well-formed: {str(e)[:70]}")
+    for w in warns: print("warn " + w)
+    for e in errs: print(e)
+    if errs: fail(f"{len(errs)} problem(s)")
+    print(f"OK mod ({len(names)} defs, {len(warns)} warning(s)). Next: rwtest {d}")
+
+if __name__ == "__main__":
+    commands = {"cs": cmd_cs, "def": cmd_def, "patch": cmd_patch, "csproj": cmd_csproj, "mod": cmd_mod}
+    args = sys.argv[1:]
+    config = os.environ.get("RIMWORLD_MODSCONFIG")
+    while args:
+        if args[0] == "--json":
+            json_output, args = True, args[1:]
+        elif args[0] == "--profile" and len(args) >= 2:
+            config, args = args[1], args[2:]
+        else:
+            break
+    if len(args) < 2 or args[0] not in commands:
+        print(__doc__); sys.exit(2)
+    if json_output and args[0] not in ("cs", "csproj"):
+        fail("--json is supported by cs and csproj")
+    try:
+        if config and args[0] in ("def", "patch"):
+            profile = Profile(config)
+        commands[args[0]](args[1:])
+    except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
+        fail(str(exc))

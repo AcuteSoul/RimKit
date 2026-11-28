@@ -1,0 +1,22 @@
+# Game-derived and local machine state
+/decomp/
+/bench/.runs/
+/metadata/bin/
+/metadata/obj/
+/oc-home/opencode/node_modules/
+/oc-home/opencode/package.json
+/oc-home/opencode/package-lock.json
+/oc-home/opencode/bun.lock
+
+# Python and .NET build products
+__pycache__/
+*.py[cod]
+obj/
+bin/Debug/
+bin/Release/
+*.dll
+*.pdb
+
+# Local logs and editor files
+*.log
+.DS_Store
