@@ -19,11 +19,12 @@ RIMWORLD_MODSCONFIG to point at an alternate ModsConfig.xml.
 
 Decompiled game source lives in rimkit/decomp/Assembly-CSharp (or RIMWORLD_DECOMP).
 """
-import fcntl, glob, hashlib, os, re, subprocess, sys
+import fcntl, glob, hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 
 from lxml import etree
 from rwprofile import Profile, read_xml
+from rwjson import envelope, error
 
 HOME = os.path.expanduser("~")
 STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
@@ -113,12 +114,79 @@ def cmd_type(arg):
                 print(f"... capped at {CAP}. Narrow with: rwfind {name}.<part>"); return
     if part and shown == 0: print(f"no member containing '{part}' in {name} or its bases")
 
+
+def json_type(arg):
+    name, _, part = arg.partition(".")
+    roots = [root for root in CS_ROOTS if os.path.isdir(root)]
+    if not roots:
+        return error("rwfind.type", "source_missing",
+                     "no configured C# source tree exists",
+                     checked_sources=CS_ROOTS)
+    ch = chain(name)
+    if not ch:
+        return envelope("rwfind.type", "not_found",
+                        suggestions=fuzzy(name), unknowns=[
+                            f"checked C# source trees: {', '.join(roots)}"])
+
+    top = ch[0][1]
+    chain_names = [item[0] for item in ch]
+    if not part:
+        file, line, declaration = top
+        evidence_id = hashlib.sha1(
+            f"{file}:{line}:{declaration}".encode()).hexdigest()[:12]
+        result = {
+            "type": name,
+            "member": None,
+            "signature": None,
+            "file": file,
+            "line": line,
+            "declaration": declaration,
+            "chain": chain_names,
+            "source_kind": source_kind(file),
+            "evidence_id": f"src-{evidence_id}",
+        }
+        return envelope("rwfind.type", "found", result_count=1,
+                        results=[result], evidence=[result["evidence_id"]])
+
+    members = []
+    for type_name, (file, line, declaration) in ch:
+        for member_line, signature in member_lines(file, line - 1):
+            if part.lower() not in signature.lower():
+                continue
+            members.append({
+                "type": type_name,
+                "member": signature.split("(", 1)[0].split()[-1],
+                "signature": signature,
+                "file": file,
+                "line": member_line,
+                "source_kind": source_kind(file),
+            })
+        # Keep collecting so exactly CAP matches are not reported as truncated.
+    truncated = len(members) > CAP
+    if truncated:
+        members = members[:CAP]
+    return envelope("rwfind.member", "found" if members else "not_found",
+                    result_count=len(members), truncated=truncated,
+                    results=members, suggestions=[] if members else fuzzy(part))
+
 def fuzzy(sub):
     names = set()
     for root in CS_ROOTS:
         for l in rg("-i", "-o", "-g", "*.cs", "-e", r"(?:class|struct|enum|interface) \w*%s\w*" % re.escape(sub), root):
             names.add(l.split()[-1])
     return sorted(names, key=len)
+
+
+def source_kind(path):
+    resolved = os.path.realpath(path)
+    decomp = os.path.realpath(DECOMP)
+    extra_source = os.path.realpath(ExtraMod_SRC)
+    if resolved == decomp or resolved.startswith(decomp + os.sep):
+        return "decomp"
+    if resolved == extra_source or resolved.startswith(extra_source + os.sep):
+        return "extra_source"
+    return "source"
+
 
 def cmd_search(text):
     n = 0
@@ -286,11 +354,18 @@ def assembly_signature(args):
 
 def main():
     a = sys.argv[1:]
+    json_output = "--json" in a
+    if json_output:
+        a = [arg for arg in a if arg != "--json"]
     if not a: print(__doc__); sys.exit(2)
     if a in (["--help"], ["-h"]):
         print(__doc__)
         return
     if a[0] in ("--context", "--in", "--dll", "--signature"):
+        if json_output:
+            print(json.dumps(error("rwfind", "invalid_input",
+                                   "--json currently supports type/member lookup only")))
+            sys.exit(1)
         try:
             if len(a) < 2:
                 raise ValueError(f"{a[0]} requires a target")
@@ -302,6 +377,13 @@ def main():
                 scoped(a)
         except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
             sys.exit(f"FAIL {exc}")
+        return
+    if json_output:
+        try:
+            print(json.dumps(json_type(a[0]), ensure_ascii=False))
+        except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
+            print(json.dumps(error("rwfind.type", "tool_failure", str(exc))))
+            sys.exit(1)
         return
     if a[0] not in ("-d", "-t") and not os.path.isdir(DECOMP):
         print(f"Game C# cache missing: {DECOMP}. See docs/decompilation.md or set RIMWORLD_DECOMP.", file=sys.stderr)

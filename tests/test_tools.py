@@ -1,6 +1,7 @@
 """Regression tests using a tiny fixture profile and a fake game executable."""
 
 import os
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -182,6 +183,76 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         report = __import__("json").loads(result.stdout)
         self.assertFalse(report["incomplete"])
         self.assertFalse(report["results"][0]["incomplete"])
+
+    def test_rwfind_json_type_lookup_and_source_provenance(self):
+        source = self.root / "decomp"
+        source.mkdir()
+        (source / "Thing.cs").write_text(
+            "namespace Fixture;\n"
+            "public class FixtureThing {\n"
+            "\tpublic int Value;\n"
+            "}\n")
+        result = self.tool("rwfind", "--json", "FixtureThing",
+                           RIMWORLD_DECOMP=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.type")
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["result_count"], 1)
+        self.assertEqual(report["results"][0]["type"], "FixtureThing")
+        self.assertEqual(report["results"][0]["source_kind"], "decomp")
+        self.assertTrue(report["results"][0]["evidence_id"])
+
+    def test_rwfind_json_suggestions_and_source_missing(self):
+        source = self.root / "decomp"
+        source.mkdir()
+        (source / "Thing.cs").write_text(
+            "public class FixtureThing {\n"
+            "}\npublic class FixtureThingComp {\n}\n")
+        missing = self.tool("rwfind", "--json", "Fixture",
+                            RIMWORLD_DECOMP=source)
+        self.assertEqual(missing.returncode, 0)
+        report = json.loads(missing.stdout)
+        self.assertEqual(report["status"], "not_found")
+        self.assertIn("FixtureThing", report["suggestions"])
+
+        no_source = self.tool("rwfind", "--json", "FixtureThing",
+                              RIMWORLD_DECOMP=self.root / "absent")
+        self.assertEqual(no_source.returncode, 0)
+        self.assertEqual(json.loads(no_source.stdout)["status"], "source_missing")
+
+    def test_rwfind_json_member_lookup_reports_truncation(self):
+        source = self.root / "decomp"
+        source.mkdir()
+        members = "\n".join(f"\tpublic int Value{i};" for i in range(95))
+        (source / "Many.cs").write_text(f"public class Many {{\n{members}\n}}\n")
+        result = self.tool("rwfind", "--json", "Many.Value",
+                           RIMWORLD_DECOMP=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.member")
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["result_count"], 90)
+
+        exact = self.root / "decomp-exact"
+        exact.mkdir()
+        members = "\n".join(f"\tpublic int Value{i};" for i in range(90))
+        (exact / "Exact.cs").write_text(f"public class Exact {{\n{members}\n}}\n")
+        result = self.tool("rwfind", "--json", "Exact.Value",
+                           RIMWORLD_DECOMP=exact)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(json.loads(result.stdout)["truncated"])
+
+    def test_rwfind_json_labels_extra_source_provenance(self):
+        extra_source = self.game / "Mods/extra/1.6/Source"
+        extra_source.mkdir(parents=True)
+        (extra_source / "ExtraOnly.cs").write_text("public class ExtraOnly {\n}\n")
+        result = self.tool("rwfind", "--json", "ExtraOnly",
+                           RIMWORLD_DECOMP=self.root / "absent")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["results"][0]["source_kind"], "extra_source")
 
 
 if __name__ == "__main__":
