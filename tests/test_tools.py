@@ -254,6 +254,28 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["status"], "found")
         self.assertEqual(report["results"][0]["source_kind"], "extra_source")
 
+    def test_rwfind_json_context_reports_profile_provenance(self):
+        result = self.tool("rwfind", "--json", "--context", self.target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.context")
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["results"][0]["mod"], "local.target")
+        self.assertTrue(report["results"][0]["profile"])
+
+    def test_rwfind_json_context_missing_profile_is_classified(self):
+        result = self.tool("rwfind", "--json", "--context", self.target,
+                           RIMWORLD_MODSCONFIG=self.root / "missing.xml")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "profile_missing")
+
+    def test_rwfind_json_context_argument_error_is_invalid_input(self):
+        result = self.tool("rwfind", "--json", "--context")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "invalid_input")
+
 
 if __name__ == "__main__":
     unittest.main()

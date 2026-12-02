@@ -42,7 +42,8 @@ Current implementation coverage:
 | `rwcheck csproj` | versioned envelope, diagnostics and build evidence |
 | `rwlog summary` | versioned envelope, input hash and evidence IDs |
 | `rwfind Type[.member]` | versioned lookup, suggestions, source provenance and truncation |
+| `rwfind --context MOD` | profile, load-folder and source provenance |
 
-Profile-backed `rwfind` modes, XML checks, and `rwtest` will be added in
+`rwfind --in`, XML checks, and `rwtest` will be added in
 separate slices so their provenance and failure semantics can be tested without
 changing text output.

@@ -35,6 +35,7 @@ ExtraMod_SRC = f"{GAME}/Mods/extra/1.6/Source"
 CS_ROOTS = [DECOMP, ExtraMod_SRC]
 DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs") + [f"{GAME}/Mods/extra/1.6/Defs"]
 CAP = 90
+json_output = False
 
 def rg(*a):
     p = subprocess.run(["rg", "--no-heading", "-n", *a], capture_output=True, text=True)
@@ -188,6 +189,12 @@ def source_kind(path):
     return "source"
 
 
+def context_error_status(message):
+    if "requires a target" in message or message.startswith("use --"):
+        return "invalid_input"
+    return "profile_missing"
+
+
 def cmd_search(text):
     n = 0
     for root in CS_ROOTS:
@@ -242,6 +249,28 @@ def scoped(args):
     patches = mod.files("Patches", "*.xml", profile.release, active)
     sources = source_dirs(mod, folders)
     if args[0] == "--context":
+        if json_output:
+            result = {
+                "mod": mod.id,
+                "profile": str(profile.config),
+                "build": profile.build,
+                "active": mod.id in profile.active,
+                "root": str(mod.path),
+                "load_folders": [str(p.relative_to(mod.path)) for p in folders],
+                "dependencies": list(mod.about.xpath("./modDependencies/li/packageId/text()")),
+                "defs": len(defs),
+                "patches": len(patches),
+                "assemblies": [str(path) for path in mod.files(
+                    "Assemblies", "*.dll", profile.release, active)[:8]],
+                "sources": [str(path) for path in sources],
+            }
+            return print(json.dumps(envelope(
+                "rwfind.context", "found", result_count=1,
+                results=[result], evidence=[{
+                    "profile": str(profile.config),
+                    "build": profile.build,
+                    "mod": mod.id,
+                }])))
         print(f"{mod.id} | {profile.build} | {'active packageId' if mod.id in profile.active else 'inactive packageId'}")
         print(f"profile: {profile.config}")
         print(f"root: {mod.path}")
@@ -354,6 +383,7 @@ def assembly_signature(args):
 
 def main():
     a = sys.argv[1:]
+    global json_output
     json_output = "--json" in a
     if json_output:
         a = [arg for arg in a if arg != "--json"]
@@ -362,9 +392,9 @@ def main():
         print(__doc__)
         return
     if a[0] in ("--context", "--in", "--dll", "--signature"):
-        if json_output:
+        if json_output and a[0] != "--context":
             print(json.dumps(error("rwfind", "invalid_input",
-                                   "--json currently supports type/member lookup only")))
+                                   "--json currently supports type/member/context lookup only")))
             sys.exit(1)
         try:
             if len(a) < 2:
@@ -376,6 +406,10 @@ def main():
             else:
                 scoped(a)
         except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
+            if json_output:
+                print(json.dumps(error(
+                    "rwfind.context", context_error_status(str(exc)), str(exc))))
+                sys.exit(1)
             sys.exit(f"FAIL {exc}")
         return
     if json_output:
