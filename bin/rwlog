@@ -14,6 +14,7 @@ RimDiag (event grouping, normalisation, category -> next check, impact ranking).
 A clean log is NOT proof the mod works. Always test in game.
 """
 import argparse, hashlib, json, os, re, sys
+from rwjson import envelope
 
 HOME = os.path.expanduser("~")
 LOGDIR = f"{HOME}/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios"
@@ -56,8 +57,9 @@ NOISE = [
     (r"breakpad exception handler|steamnetworkingsockets|minidump|assert_\d+_\d+\.dmp", "Steam breakpad at exit, harmless"),
 ]
 PHASE = {"xpath": "patching", "xml_field": "def_parse", "def_config": "def_parse", "def_load": "def_parse", "cross_ref": "def_resolve",
-         "type_missing": "def_parse", "harmony": "mod_init", "init": "mod_init", "api_signature": "mod_init",
-         "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
+          "type_missing": "def_parse", "harmony": "mod_init", "init": "mod_init", "api_signature": "mod_init",
+          "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
+PARSER_VERSION = "1"
 
 def norm(s):
     s = WRAP.sub(lambda m: m.group("m"), s)
@@ -106,13 +108,21 @@ def parse(lines):
             ev = lines[i:j]
             text = "\n".join(ev)
             fp = hashlib.sha1(norm(l).encode()).hexdigest()[:8]
+            capped = bool(
+                j - i >= 80
+                and j < n
+                and lines[j].strip()
+                and not (HEAD.search(lines[j]) and not STACK.match(lines[j]))
+            )
             g = groups.get(fp)
             if g is None:
                 cat, hint = category(text)
                 g = groups[fp] = {"id": None, "fp": fp, "count": 0, "line": i + 1, "head": l.strip()[:200], "cat": cat, "hint": hint,
-                                  "noise": noise(text), "evidence": ev, "score": score(cat, text),
+                                  "noise": noise(text), "evidence": ev, "incomplete": capped, "score": score(cat, text),
                                   "patched": sorted({m.group("m") for m in WRAP.finditer(text)})}
                 order.append(fp)
+            elif capped:
+                g["incomplete"] = True
             g["count"] += 1
             i = max(j, i + 1)
         else:
@@ -150,7 +160,16 @@ def main():
 
     path = a.log or f"{LOGDIR}/{'Player-prev.log' if a.prev else 'Player.log'}"
     if not os.path.isfile(path): print(f"FAIL no log: {path}"); sys.exit(2)
-    lines = read(path)
+    before = os.stat(path)
+    with open(path, "rb") as stream:
+        raw = stream.read()
+    after = os.stat(path)
+    changed_during_read = (
+        before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+    )
+    input_hash = hashlib.sha256(raw).hexdigest()
+    lines = raw.decode("utf-8", errors="replace").splitlines()
     groups, order, start = parse(lines)
     gl = [groups[f] for f in order]
     gl.sort(key=lambda g: (-g["score"], g["line"]))
@@ -167,7 +186,23 @@ def main():
         print("\n".join(g["evidence"])); return
 
     if a.json:
-        print(json.dumps({"log": path, "session_start_line": start + 1, "groups": [{k: v for k, v in g.items() if k != "evidence"} | {"frames": frames(g["evidence"])} for g in (gl if a.all else real)]}, ensure_ascii=False, indent=1)); return
+        selected = [{k: v for k, v in g.items() if k != "evidence"} |
+                    {"frames": frames(g["evidence"]),
+                     "line_range": [g["line"], g["line"] + len(g["evidence"]) - 1],
+                     "evidence_id": f"log-{g['fp']}",
+                     "attribution": "unverified",
+                     "incomplete": g["incomplete"]}
+                    for g in (gl if a.all else real)]
+        status = "found" if selected else "clean"
+        payload = envelope(
+            "rwlog.summary", status, result_count=len(selected),
+            results=selected, evidence=[item["evidence_id"] for item in selected],
+            unknowns=["runtime attribution requires a verified source or scenario"],
+            log=path, input_sha256=input_hash, parser_version=PARSER_VERSION,
+            session_start_line=start + 1, groups=selected,
+            incomplete=any(item["incomplete"] for item in selected),
+            changed_during_read=changed_during_read)
+        print(json.dumps(payload, ensure_ascii=False, indent=1)); return
 
     tot = sum(g["count"] for g in real)
     print(f"{os.path.basename(path)}: session from line {start+1}, {len(lines)} lines | {len(real)} error groups ({tot} events), {len(nz)} noise groups hidden")

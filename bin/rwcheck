@@ -17,6 +17,7 @@ from copy import deepcopy
 
 from lxml import etree
 from rwprofile import Profile, read_xml
+from rwjson import envelope, error
 
 HOME = os.path.expanduser("~")
 STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
@@ -46,11 +47,13 @@ CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
 """
 
 json_output = False
+json_operation = None
 
 
 def fail(msg):
     if json_output:
-        print(json.dumps({"ok": False, "exit_code": None, "diagnostics": [], "error": msg}))
+        print(json.dumps(error(json_operation or "rwcheck", "invalid_input", msg,
+                               exit_code=None, diagnostics=[], error=msg)))
     else:
         print("FAIL " + msg)
     sys.exit(1)
@@ -84,7 +87,13 @@ def report_build(proc, success, source_paths=None):
                                 line=int(line_number) if line_number else None,
                                 column=int(column) if column else None, message=message))
     if json_output:
-        result = {"ok": proc.returncode == 0, "exit_code": proc.returncode, "diagnostics": diagnostics}
+        status = "compiled" if proc.returncode == 0 else "tool_failure"
+        result = envelope(json_operation or "rwcheck", status,
+                          result_count=len(diagnostics), results=diagnostics,
+                          exit_code=proc.returncode, diagnostics=diagnostics,
+                          syntax_valid=proc.returncode == 0,
+                          references_valid=proc.returncode == 0,
+                          compiled=proc.returncode == 0, unchecked=[])
         if proc.returncode and not diagnostics:
             result["output_tail"] = output[-1000:]
         print(json.dumps(result, ensure_ascii=False))
@@ -394,6 +403,7 @@ if __name__ == "__main__":
             break
     if len(args) < 2 or args[0] not in commands:
         print(__doc__); sys.exit(2)
+    json_operation = f"rwcheck.{args[0]}"
     if json_output and args[0] not in ("cs", "csproj"):
         fail("--json is supported by cs and csproj")
     try:

@@ -141,6 +141,48 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("FAIL Pickle", result.stdout)
 
+    def test_rwlog_json_uses_versioned_envelope(self):
+        log = self.root / "Player.log"
+        log.write_text("Initialize engine version 1\nError: fixture failure\n")
+        result = self.tool("rwlog", log, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = __import__("json").loads(result.stdout)
+        self.assertEqual(report["schema"], 1)
+        self.assertEqual(report["operation"], "rwlog.summary")
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["result_count"], 1)
+        self.assertEqual(report["groups"], report["results"])
+        self.assertEqual(report["results"][0]["attribution"], "unverified")
+        self.assertTrue(report["input_sha256"])
+
+    def test_rwcheck_json_input_error_uses_envelope(self):
+        result = self.tool("rwcheck", "--json", "cs", self.root / "missing.cs")
+        self.assertEqual(result.returncode, 1)
+        report = __import__("json").loads(result.stdout)
+        self.assertEqual(report["schema"], 1)
+        self.assertEqual(report["operation"], "rwcheck.cs")
+        self.assertEqual(report["status"], "invalid_input")
+        self.assertFalse(report["ok"])
+
+    def test_rwlog_json_marks_capped_evidence_incomplete(self):
+        log = self.root / "Player.log"
+        log.write_text("Error: fixture failure\n" + "at Fixture.Method()\n" * 100)
+        result = self.tool("rwlog", log, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = __import__("json").loads(result.stdout)
+        self.assertTrue(report["incomplete"])
+        self.assertTrue(report["results"][0]["incomplete"])
+        self.assertFalse(report["changed_during_read"])
+
+    def test_rwlog_json_does_not_mark_complete_eighty_line_event(self):
+        log = self.root / "Player.log"
+        log.write_text("Error: fixture failure\n" + "at Fixture.Method()\n" * 79 + "\n")
+        result = self.tool("rwlog", log, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = __import__("json").loads(result.stdout)
+        self.assertFalse(report["incomplete"])
+        self.assertFalse(report["results"][0]["incomplete"])
+
 
 if __name__ == "__main__":
     unittest.main()

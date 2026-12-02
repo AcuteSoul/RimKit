@@ -1,0 +1,46 @@
+# RimKit JSON contract
+
+RimKit's machine-readable CLI output uses schema version `1`. The text
+interfaces remain the default and are kept for existing callers.
+
+Every JSON response has this envelope:
+
+```json
+{
+  "schema": 1,
+  "ok": true,
+  "operation": "rwlog.summary",
+  "status": "found",
+  "result_count": 1,
+  "truncated": false,
+  "results": [],
+  "evidence": [],
+  "warnings": [],
+  "unknowns": []
+}
+```
+
+`results` contains operation-specific records. Existing stable fields may be
+kept as aliases while callers migrate; for example, `rwlog` currently exposes
+both `groups` and `results`.
+
+Status values distinguish `clean`, `not_found`, `source_missing`, `ambiguous`,
+`stale_index`, `profile_missing`, `invalid_input`, `tool_failure`, `unchecked`,
+and `runtime_failed`. A successful static compiler result uses `compiled`.
+
+Evidence levels are independent claims: `syntax_valid`, `references_valid`,
+`compiled`, `load_tested`, `runtime_tested`, `save_reload_tested`, and
+`visual_tested`. A command may only set a level it actually checked. In
+particular, `rwtest` startup observation must not be reported as
+`runtime_tested`.
+
+Current implementation coverage:
+
+| Operation | JSON status |
+|---|---|
+| `rwcheck cs` | versioned envelope, diagnostics and compile evidence |
+| `rwcheck csproj` | versioned envelope, diagnostics and build evidence |
+| `rwlog summary` | versioned envelope, input hash and evidence IDs |
+
+`rwfind`, XML checks, and `rwtest` will be added in separate slices so their
+provenance and failure semantics can be tested without changing text output.
