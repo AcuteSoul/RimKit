@@ -43,7 +43,7 @@ Current implementation coverage:
 | `rwlog summary` | versioned envelope, input hash and evidence IDs |
 | `rwfind Type[.member]` | versioned lookup, suggestions, source provenance and truncation |
 | `rwfind --context MOD` | profile, load-folder and source provenance |
+| `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 
-`rwfind --in`, XML checks, and `rwtest` will be added in
-separate slices so their provenance and failure semantics can be tested without
-changing text output.
+`rwfind --in` and XML checks will be added in separate slices so their
+provenance and failure semantics can be tested without changing text output.

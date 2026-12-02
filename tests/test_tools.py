@@ -142,6 +142,44 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("FAIL Pickle", result.stdout)
 
+    def test_rwtest_json_reports_startup_without_runtime_claim(self):
+        self.fake_game()
+        result = self.tool("rwtest", self.target, "--json", "--idle", 1,
+                           "--max", 5, FAKE_MODE="clean-idle")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwtest.run")
+        self.assertEqual(report["status"], "found")
+        run = report["results"][0]
+        self.assertTrue(run["process_started"])
+        self.assertTrue(run["startup_idle"])
+        self.assertTrue(run["load_tested"])
+        self.assertFalse(run["runtime_tested"])
+        self.assertIsNone(run["save_reload_passed"])
+
+    def test_rwtest_json_missing_profile_is_classified(self):
+        result = self.tool("rwtest", self.target, "--json", "--dry",
+                           RIMWORLD_MODSCONFIG=self.root / "missing.xml")
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "profile_missing")
+
+    def test_rwtest_json_malformed_profile_is_classified(self):
+        config = self.root / "malformed.xml"
+        config.write_text("<ModsConfigData>")
+        result = self.tool("rwtest", self.target, "--json", "--dry",
+                           RIMWORLD_MODSCONFIG=config)
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "profile_missing")
+
+    def test_rwtest_json_malformed_loadfolders_is_tool_failure(self):
+        (self.target / "LoadFolders.xml").write_text("<loadFolders>")
+        result = self.tool("rwtest", self.target, "--json", "--dry")
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "tool_failure")
+
     def test_rwlog_json_uses_versioned_envelope(self):
         log = self.root / "Player.log"
         log.write_text("Initialize engine version 1\nError: fixture failure\n")
