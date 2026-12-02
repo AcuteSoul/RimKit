@@ -43,6 +43,7 @@ Current implementation coverage:
 | `rwlog summary` | versioned envelope, input hash and evidence IDs |
 | `rwfind Type[.member]` | versioned lookup, suggestions, source provenance and truncation |
 | `rwfind --context MOD` | profile, load-folder and source provenance |
+| `rwfind --in MOD -s/-d TERM` | scoped source and Def lookup |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 
 `rwfind --in` and XML checks will be added in separate slices so their

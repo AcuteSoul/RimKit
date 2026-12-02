@@ -298,6 +298,29 @@ def scoped(args):
     term = " ".join(args[3:])
     if args[2] == "-s":
         paths = [*sources, *defs, *patches]
+        if json_output:
+            if not paths:
+                return envelope("rwfind.scoped", "not_found",
+                                unknowns=[f"no source or XML paths in {mod.id}"])
+            proc = subprocess.run(
+                ["rg", "--no-heading", "--with-filename", "-n", "-F",
+                 "-g", "!obj", "-g", "!bin", "-g", "*.{cs,xml}", "--",
+                 term, *map(str, paths)], capture_output=True, text=True)
+            rows = []
+            for line in proc.stdout.splitlines():
+                file, line_number, text = line.split(":", 2)
+                rows.append({
+                    "file": file,
+                    "line": int(line_number),
+                    "text": text[:300],
+                    "source_kind": "mod_source" if file.endswith(".cs") else "mod_xml",
+                })
+            truncated = len(rows) > 30
+            rows = rows[:30]
+            return envelope(
+                "rwfind.scoped", "found" if rows else "not_found",
+                result_count=len(rows), truncated=truncated, results=rows,
+                unknowns=[] if rows else [f"no matches for {term!r}"])
         if paths:
             proc = subprocess.Popen(["rg", "--no-heading", "--with-filename", "-n", "-F", "-g", "!obj", "-g", "!bin",
                                      "-g", "*.{cs,xml}", "--", term, *map(str, paths)],
@@ -313,6 +336,27 @@ def scoped(args):
                 return
         raise ValueError(f"no matching C# or XML in {mod.path} for {term!r}")
     found = 0
+    if json_output:
+        results = []
+        for path in defs:
+            for node in read_xml(path):
+                if not isinstance(node.tag, str) or term not in (node.get("Name"), node.findtext("defName")):
+                    continue
+                results.append({
+                    "file": str(path),
+                    "line": node.sourceline,
+                    "tag": node.tag,
+                    "name": node.get("Name"),
+                    "defName": node.findtext("defName"),
+                    "xml": etree.tostring(node, encoding="unicode", with_tail=False)[:2000],
+                })
+        # Keep collecting so exactly four matches are not reported as truncated.
+        truncated = len(results) > 4
+        results = results[:4]
+        return envelope(
+            "rwfind.scoped_def", "found" if results else "not_found",
+            result_count=len(results), truncated=truncated,
+            results=results, unknowns=[] if results else [f"no Def or Name {term!r}"])
     for path in defs:
         for node in read_xml(path):
             if not isinstance(node.tag, str) or term not in (node.get("Name"), node.findtext("defName")):
@@ -392,9 +436,9 @@ def main():
         print(__doc__)
         return
     if a[0] in ("--context", "--in", "--dll", "--signature"):
-        if json_output and a[0] != "--context":
+        if json_output and a[0] not in ("--context", "--in"):
             print(json.dumps(error("rwfind", "invalid_input",
-                                   "--json currently supports type/member/context lookup only")))
+                                   "--json currently supports type/member/context/scoped lookup only")))
             sys.exit(1)
         try:
             if len(a) < 2:
@@ -404,7 +448,9 @@ def main():
             elif a[0] == "--signature":
                 assembly_signature(a)
             else:
-                scoped(a)
+                result = scoped(a)
+                if json_output and result is not None:
+                    print(json.dumps(result, ensure_ascii=False))
         except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
             if json_output:
                 print(json.dumps(error(

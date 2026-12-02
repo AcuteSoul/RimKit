@@ -314,6 +314,30 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "invalid_input")
 
+    def test_rwfind_json_scoped_source_search(self):
+        source = self.target / "Source"
+        source.mkdir()
+        (source / "Thing.cs").write_text("public class ScopedThing {}\n")
+        result = self.tool("rwfind", "--json", "--in", "local.target",
+                           "-s", "ScopedThing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.scoped")
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["results"][0]["line"], 1)
+
+    def test_rwfind_json_scoped_def_lookup(self):
+        defs = self.target / "Defs"
+        defs.mkdir()
+        (defs / "Thing.xml").write_text(
+            "<Defs><ThingDef Name='ScopedThing' Abstract='True'/></Defs>")
+        result = self.tool("rwfind", "--json", "--in", "local.target",
+                           "-d", "ScopedThing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.scoped_def")
+        self.assertEqual(report["results"][0]["name"], "ScopedThing")
+
 
 if __name__ == "__main__":
     unittest.main()
