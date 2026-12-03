@@ -45,6 +45,7 @@ Current implementation coverage:
 | `rwfind --context MOD` | profile, load-folder and source provenance |
 | `rwfind --in MOD -s/-d TERM` | scoped source and Def lookup |
 | `rwfind --dll/--signature` | DLL hash and structured inspection result |
+| `rimcode trace MOD TERM` | read-only task trace with explicit unknowns |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 | `rwcheck def/patch/mod` | XML/static check envelope and unchecked runtime levels |
 

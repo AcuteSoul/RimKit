@@ -47,4 +47,9 @@ Use rwfind --dll DLL Namespace.Type Member to read C#.
 For XML show the source Def and count matches of the XPath you change. Reuse successful lookups. Continue looking or report missing evidence if you cannot identify the owner. Extend the existing path; justify a new class or layer by a specific limit of that path."
 fi
 
+if [ "${1:-}" = trace ]; then
+    shift
+    exec python3 "$RIMKIT_ROOT/bin/rimtrace.py" trace "$@"
+fi
+
 exec opencode "$@"

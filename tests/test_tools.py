@@ -428,6 +428,25 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["result_count"], 1)
         self.assertEqual(len(report["results"]), 1)
 
+    def test_rimtrace_json_preserves_unknowns(self):
+        source = self.target / "Source"
+        source.mkdir()
+        (source / "Thing.cs").write_text("public class TraceThing {}\n")
+        result = self.tool("rimtrace.py", "trace", "local.target", "TraceThing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rimcode.trace")
+        self.assertEqual(report["status"], "found")
+        trace = report["results"][0]
+        self.assertEqual(trace["possible_owner"]["status"], "UNKNOWN")
+        self.assertTrue(trace["unknowns"])
+
+    def test_rimtrace_json_propagates_scoped_not_found(self):
+        result = self.tool("rimtrace.py", "trace", "local.target", "MissingTerm")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "not_found")
+
 
 if __name__ == "__main__":
     unittest.main()
