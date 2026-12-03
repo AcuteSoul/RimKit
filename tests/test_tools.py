@@ -338,6 +338,62 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["operation"], "rwfind.scoped_def")
         self.assertEqual(report["results"][0]["name"], "ScopedThing")
 
+    def test_rwcheck_json_patch_uses_common_envelope(self):
+        defs = self.target / "Defs"
+        defs.mkdir()
+        (defs / "Thing.xml").write_text(
+            "<Defs><ThingDef><defName>Target</defName></ThingDef></Defs>")
+        patch = self.root / "Patch.xml"
+        patch.write_text(
+            "<Patch><Operation Class='PatchOperationAdd'>"
+            "<xpath>/Defs/ThingDef[defName='Target']</xpath>"
+            "<value><stackLimit>30</stackLimit></value>"
+            "</Operation></Patch>")
+        result = self.tool("rwcheck", "--json", "patch", patch)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwcheck.patch")
+        self.assertEqual(report["status"], "checked")
+        self.assertTrue(report["syntax_valid"])
+        self.assertIsNone(report["compiled"])
+
+    def test_rwcheck_json_failure_keeps_diagnostics_in_envelope(self):
+        defs = self.target / "Defs"
+        defs.mkdir()
+        (defs / "A.xml").write_text(
+            "<Defs><ThingDef><defName>Duplicate</defName></ThingDef></Defs>")
+        (defs / "B.xml").write_text(
+            "<Defs><ThingDef><defName>Duplicate</defName></ThingDef></Defs>")
+        result = self.tool("rwcheck", "--json", "mod", self.target)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "invalid_input")
+        self.assertTrue(any("duplicate" in warning for warning in report["warnings"]))
+
+    def test_rwcheck_json_mod_does_not_claim_references(self):
+        (self.target / "About/About.xml").write_text(
+            "<ModMetaData><name>Target</name><author>Fixture</author>"
+            "<packageId>local.target</packageId><description>Fixture</description>"
+            "<supportedVersions><li>1.6</li></supportedVersions></ModMetaData>")
+        result = self.tool("rwcheck", "--json", "mod", self.target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["references_valid"])
+        self.assertIn("references_valid", report["unchecked"])
+
+    def test_rwcheck_json_unchecked_patch_has_structured_status(self):
+        patch = self.root / "Unchecked.xml"
+        patch.write_text(
+            "<Patch><Operation Class='UnsupportedOperation'>"
+            "</Operation></Patch>")
+        result = self.tool("rwcheck", "--json", "patch", patch)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "unchecked")
+        self.assertTrue(report["warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

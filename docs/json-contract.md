@@ -45,6 +45,7 @@ Current implementation coverage:
 | `rwfind --context MOD` | profile, load-folder and source provenance |
 | `rwfind --in MOD -s/-d TERM` | scoped source and Def lookup |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
+| `rwcheck def/patch/mod` | XML/static check envelope and unchecked runtime levels |
 
 `rwfind --in` and XML checks will be added in separate slices so their
 provenance and failure semantics can be tested without changing text output.

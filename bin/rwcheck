@@ -13,6 +13,8 @@ order. Static checks do not run earlier mods' patches or the game loader.
 Use --json before cs or csproj for structured compiler diagnostics.
 """
 import glob, json, os, re, subprocess, sys, tempfile, shutil
+import contextlib
+import io
 from copy import deepcopy
 
 from lxml import etree
@@ -404,11 +406,55 @@ if __name__ == "__main__":
     if len(args) < 2 or args[0] not in commands:
         print(__doc__); sys.exit(2)
     json_operation = f"rwcheck.{args[0]}"
-    if json_output and args[0] not in ("cs", "csproj"):
-        fail("--json is supported by cs and csproj")
     try:
         if config and args[0] in ("def", "patch"):
             profile = Profile(config)
-        commands[args[0]](args[1:])
+        if json_output and args[0] not in ("cs", "csproj"):
+            output = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(output):
+                    commands[args[0]](args[1:])
+            except SystemExit:
+                captured = output.getvalue()
+                if json_output:
+                    payload = None
+                    for line in reversed(captured.splitlines()):
+                        try:
+                            candidate = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(candidate, dict) and "schema" in candidate:
+                            payload = candidate
+                            break
+                    if payload is None:
+                        status = "unchecked" if any(
+                            line.startswith("UNCHECKED ")
+                            for line in captured.splitlines()
+                        ) else "tool_failure"
+                        payload = error(json_operation, status,
+                                        captured.strip() or "check failed")
+                    else:
+                        diagnostics = [
+                            line for line in captured.splitlines()
+                            if line.strip() and not line.lstrip().startswith("{")
+                        ]
+                        payload["warnings"] = [
+                            *payload.get("warnings", []), *diagnostics]
+                    print(json.dumps(payload))
+                elif captured:
+                    print(captured, end="")
+                raise
+            unchecked = ["compiled", "load_tested", "runtime_tested"]
+            references_valid = True
+            if args[0] == "mod":
+                references_valid = None
+                unchecked.insert(0, "references_valid")
+            print(json.dumps(envelope(
+                json_operation, "checked", result_count=1,
+                results=[{"output": output.getvalue()}],
+                syntax_valid=True, references_valid=references_valid,
+                compiled=None, unchecked=unchecked)))
+        else:
+            commands[args[0]](args[1:])
     except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
         fail(str(exc))
