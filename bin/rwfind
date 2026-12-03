@@ -494,6 +494,56 @@ def main():
         return
     if json_output:
         try:
+            if a[0] in ("-d", "-t", "-f") and len(a) != 2:
+                print(json.dumps(error(
+                    f"rwfind.{a[0][1:]}", "invalid_input",
+                    f"{a[0]} requires exactly one argument")))
+                sys.exit(1)
+            if a[0] == "-s":
+                print(json.dumps(error(
+                    "rwfind.search", "invalid_input",
+                    "JSON search requires --in MOD -s TERM")))
+                sys.exit(1)
+            if a[0] not in ("-d", "-t", "-f") and len(a) != 1:
+                print(json.dumps(error(
+                    "rwfind.type", "invalid_input",
+                    "type lookup accepts exactly one argument")))
+                sys.exit(1)
+            if a[0] == "-d" and len(a) > 1:
+                matches = []
+                for root in DEF_ROOTS:
+                    for line in rg("-l", "-F", f"<defName>{a[1]}</defName>", root):
+                        matches.append({"file": line, "defName": a[1]})
+                print(json.dumps(envelope(
+                    "rwfind.def", "found" if matches else "not_found",
+                    result_count=min(len(matches), 2), results=matches[:2],
+                    truncated=len(matches) > 2,
+                    unknowns=[] if matches else [
+                        f"no def with defName {a[1]!r}"])))
+                return
+            if a[0] == "-t" and len(a) > 1:
+                matches = []
+                for root in DEF_ROOTS:
+                    for line in rg("-F", "-m", "1", f"<{a[1]}", root):
+                        file, line_number, text = line.split(":", 2)
+                        matches.append({
+                            "file": file, "line": int(line_number),
+                            "text": text.strip()[:300],
+                        })
+                print(json.dumps(envelope(
+                    "rwfind.tag", "found" if matches else "not_found",
+                    result_count=min(len(matches), 5), results=matches[:5],
+                    truncated=len(matches) > 5,
+                    unknowns=[] if matches else [
+                        f"tag <{a[1]}> has no usages"])))
+                return
+            if a[0] == "-f" and len(a) > 1:
+                matches = fuzzy(a[1])
+                print(json.dumps(envelope(
+                    "rwfind.fuzzy", "found" if matches else "not_found",
+                    result_count=min(len(matches), 40), results=matches[:40],
+                    truncated=len(matches) > 40)))
+                return
             print(json.dumps(json_type(a[0]), ensure_ascii=False))
         except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
             print(json.dumps(error("rwfind.type", "tool_failure", str(exc))))

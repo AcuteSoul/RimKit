@@ -490,6 +490,35 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "invalid_input")
 
+    def test_rwfind_json_def_tag_and_fuzzy_modes(self):
+        source = self.root / "decomp"
+        source.mkdir()
+        (source / "Thing.cs").write_text("public class FuzzyFixture {}\n")
+        result = self.tool("rwfind", "--json", "-f", "Fuzzy",
+                           RIMWORLD_DECOMP=source)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["operation"], "rwfind.fuzzy")
+
+        defs = self.game / "Data/Core/Defs"
+        defs.mkdir(parents=True)
+        (defs / "Thing.xml").write_text(
+            "<Defs><ThingDef><defName>JsonDef</defName><stackLimit>1</stackLimit></ThingDef>"
+            "</Defs>")
+        result = self.tool("rwfind", "--json", "-d", "JsonDef")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["operation"], "rwfind.def")
+        result = self.tool("rwfind", "--json", "-t", "stackLimit")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["operation"], "rwfind.tag")
+
+    def test_rwfind_json_rejects_malformed_basic_arguments(self):
+        for args in (("-d",), ("-t",), ("-f",), ("-s", "term"),
+                     ("-d", "x", "extra"), ("Type", "extra")):
+            result = self.tool("rwfind", "--json", *args)
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid_input", args)
+
 
 if __name__ == "__main__":
     unittest.main()

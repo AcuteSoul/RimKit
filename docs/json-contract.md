@@ -45,6 +45,7 @@ Current implementation coverage:
 | `rwfind --context MOD` | profile, load-folder and source provenance |
 | `rwfind --in MOD -s/-d TERM` | scoped source and Def lookup |
 | `rwfind --dll/--signature` | DLL hash and structured inspection result |
+| `rwfind -d/-t/-f` | Def, XML-tag and fuzzy-name lookup |
 | `rimcode trace MOD TERM` | read-only task trace with explicit unknowns |
 | `rimreceipt` | receipt schema, command report hashes and git revision |
 | `rimallow` | allowlist/forbidden-path gate with `approval_required` |
