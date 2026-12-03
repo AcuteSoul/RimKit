@@ -573,6 +573,13 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(json.loads(result.stdout)["status"], "invalid_input")
 
+    def test_rwpeindex_missing_dll_is_structured(self):
+        result = self.tool("rwpeindex.py", "build", self.root / "missing.dll")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwpeindex.build")
+        self.assertEqual(report["status"], "tool_failure")
+
     def test_rwindex_build_and_stale_status(self):
         defs = self.target / "Defs"
         defs.mkdir()
