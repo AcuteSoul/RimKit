@@ -519,6 +519,60 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "invalid_input", args)
 
+    def test_rimplan_validates_xpath_matches_and_allowlist(self):
+        source = self.root / "Steel.xml"
+        source.write_text(
+            "<Defs><ThingDef><defName>Steel</defName><stackLimit>75</stackLimit>"
+            "</ThingDef></Defs>")
+        plan = self.root / "plan.json"
+        plan.write_text(json.dumps({
+            "schema": 1,
+            "target": {"def": "ThingDef", "defName": "Steel", "source": str(source)},
+            "operation": "replace",
+            "xpath": "/Defs/ThingDef[defName='Steel']/stackLimit",
+            "expected_matches": 1,
+            "evidence": ["ev-steel"],
+        }))
+        result = self.tool("rimplan.py", "validate", plan)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"], "found")
+        plan.write_text(plan.read_text().replace('"expected_matches": 1', '"expected_matches": 2'))
+        result = self.tool("rimplan.py", "validate", plan)
+        self.assertEqual(json.loads(result.stdout)["status"], "invalid_input")
+        policy = self.root / "plan-policy.json"
+        policy.write_text(json.dumps({
+            "workspace": str(self.root), "allowed_files": ["Steel.xml"]}))
+        plan.write_text(plan.read_text().replace('"expected_matches": 2', '"expected_matches": 1'))
+        result = self.tool("rimplan.py", "validate", plan, "--allowlist", policy)
+        self.assertEqual(json.loads(result.stdout)["status"], "found")
+        outside = self.root.parent / "outside.xml"
+        outside.write_text(source.read_text())
+        plan.write_text(plan.read_text().replace(str(source), str(outside)))
+        result = self.tool("rimplan.py", "validate", plan, "--allowlist", policy)
+        self.assertEqual(json.loads(result.stdout)["status"], "approval_required")
+
+    def test_rimplan_rejects_bad_types_and_allowlist(self):
+        plan = self.root / "bad-plan.json"
+        plan.write_text(json.dumps({
+            "schema": 1, "target": {"source": str(self.root / "x.xml")},
+            "operation": "replace", "xpath": "/Defs", "expected_matches": True,
+            "evidence": [7]}))
+        result = self.tool("rimplan.py", "validate", plan)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["status"], "invalid_input")
+        source = self.root / "x.xml"
+        source.write_text("<Defs/>")
+        plan.write_text(json.dumps({
+            "schema": 1, "target": {"source": str(source)},
+            "operation": "replace", "xpath": "/Defs", "expected_matches": 1,
+            "evidence": ["ev"]}))
+        policy = self.root / "null-policy.json"
+        policy.write_text("null")
+        result = self.tool(
+            "rimplan.py", "validate", plan, "--allowlist", policy)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["status"], "invalid_input")
+
     def test_rwindex_build_and_stale_status(self):
         defs = self.target / "Defs"
         defs.mkdir()

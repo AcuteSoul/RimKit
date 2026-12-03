@@ -50,6 +50,7 @@ Current implementation coverage:
 | `rimreceipt` | receipt schema, command report hashes and git revision |
 | `rimallow` | allowlist/forbidden-path gate with `approval_required` |
 | `rwindex build/status` | profile-scoped Def records with source-hash stale detection |
+| `rimplan validate` | typed Def/XML plan validation before writes |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 | `rwcheck def/patch/mod` | XML/static check envelope and unchecked runtime levels |
 
