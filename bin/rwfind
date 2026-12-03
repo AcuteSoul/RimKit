@@ -19,7 +19,8 @@ RIMWORLD_MODSCONFIG to point at an alternate ModsConfig.xml.
 
 Decompiled game source lives in rimkit/decomp/Assembly-CSharp (or RIMWORLD_DECOMP).
 """
-import fcntl, glob, hashlib, json, os, re, subprocess, sys
+import contextlib
+import fcntl, glob, hashlib, io, json, os, re, subprocess, sys
 from pathlib import Path
 
 from lxml import etree
@@ -425,6 +426,29 @@ def assembly_signature(args):
     print(query.stdout, end="")
 
 
+def json_assembly(args, signature=False):
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        if signature:
+            assembly_signature(args)
+        else:
+            assembly_type(args)
+    lines = output.getvalue().splitlines()
+    digest = next((line.split(":", 1)[1].strip()
+                   for line in lines if line.startswith("sha256:")), None)
+    body = [line for line in lines if not line.startswith("sha256:") and
+            not line.startswith("# ")]
+    return envelope(
+        "rwfind.signature" if signature else "rwfind.dll",
+        "found", result_count=1, results=[{
+            "dll": str(Path(args[1]).expanduser().resolve()),
+            "assembly_sha256": digest,
+            "type": args[2],
+            "member": args[3] if len(args) > 3 else None,
+            "lines": body,
+        }])
+
+
 def main():
     a = sys.argv[1:]
     global json_output
@@ -436,7 +460,7 @@ def main():
         print(__doc__)
         return
     if a[0] in ("--context", "--in", "--dll", "--signature"):
-        if json_output and a[0] not in ("--context", "--in"):
+        if json_output and a[0] not in ("--context", "--in", "--dll", "--signature"):
             print(json.dumps(error("rwfind", "invalid_input",
                                    "--json currently supports type/member/context/scoped lookup only")))
             sys.exit(1)
@@ -444,17 +468,27 @@ def main():
             if len(a) < 2:
                 raise ValueError(f"{a[0]} requires a target")
             if a[0] == "--dll":
-                assembly_type(a)
+                result = json_assembly(a) if json_output else None
+                if json_output:
+                    print(json.dumps(result, ensure_ascii=False))
+                else:
+                    assembly_type(a)
             elif a[0] == "--signature":
-                assembly_signature(a)
+                result = json_assembly(a, signature=True) if json_output else None
+                if json_output:
+                    print(json.dumps(result, ensure_ascii=False))
+                else:
+                    assembly_signature(a)
             else:
                 result = scoped(a)
                 if json_output and result is not None:
                     print(json.dumps(result, ensure_ascii=False))
         except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
             if json_output:
-                print(json.dumps(error(
-                    "rwfind.context", context_error_status(str(exc)), str(exc))))
+                operation = "rwfind.context" if a[0] in ("--context", "--in") else (
+                    "rwfind.signature" if a[0] == "--signature" else "rwfind.dll")
+                status = context_error_status(str(exc)) if a[0] in ("--context", "--in") else "tool_failure"
+                print(json.dumps(error(operation, status, str(exc))))
                 sys.exit(1)
             sys.exit(f"FAIL {exc}")
         return

@@ -394,6 +394,40 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["status"], "unchecked")
         self.assertTrue(report["warnings"])
 
+    def test_rwfind_json_dll_reports_hash(self):
+        dll = self.root / "fixture.dll"
+        dll.write_bytes(b"not-a-real-dll")
+        result = self.tool("rwfind", "--json", "--dll", dll, "Fixture.Type")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.dll")
+        self.assertEqual(report["status"], "tool_failure")
+
+    def test_rwfind_json_signature_missing_dll_is_structured(self):
+        result = self.tool("rwfind", "--json", "--signature",
+                           self.root / "missing.dll", "Fixture.Type", "Run")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwfind.signature")
+        self.assertEqual(report["status"], "tool_failure")
+
+    def test_rwfind_json_dll_result_count_counts_records(self):
+        helper = self.root / ".dotnet/tools/ilspycmd"
+        helper.parent.mkdir(parents=True)
+        helper.write_text(
+            "#!/bin/sh\n"
+            "printf '# Fixture.Type | ILSpy C#\\nsha256: helper-hash\\nline one\\nline two\\n'\n")
+        helper.chmod(0o700)
+        dll = self.root / "fixture.dll"
+        dll.write_bytes(b"fixture")
+        result = self.tool(
+            "rwfind", "--json", "--dll", dll, "Fixture.Type",
+            HOME=self.root, PATH=f"{self.root}:{os.environ['PATH']}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["result_count"], 1)
+        self.assertEqual(len(report["results"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
