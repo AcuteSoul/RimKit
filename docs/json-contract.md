@@ -49,6 +49,7 @@ Current implementation coverage:
 | `rimcode trace MOD TERM` | read-only task trace with explicit unknowns |
 | `rimreceipt` | receipt schema, command report hashes and git revision |
 | `rimallow` | allowlist/forbidden-path gate with `approval_required` |
+| `rwindex build/status` | profile-scoped Def records with source-hash stale detection |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 | `rwcheck def/patch/mod` | XML/static check envelope and unchecked runtime levels |
 

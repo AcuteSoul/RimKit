@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Build and inspect a profile-scoped Def index."""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+from lxml import etree
+
+from rwjson import envelope, error
+from rwprofile import Profile, read_xml
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def default_path(profile):
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / (
+        "rimkit/index/" + digest(profile.config) + ".json")
+
+
+def source_manifest(profile):
+    paths = []
+    for package_id in profile.order:
+        mod = profile.resolve(package_id)
+        paths.extend(mod.files("Defs", "*.xml", profile.release, profile.active))
+    return [{"file": str(path), "sha256": digest(path)}
+            for path in paths]
+
+
+def build(profile, destination):
+    profile.assert_complete()
+    records = []
+    sources = source_manifest(profile)
+    for package_id in profile.order:
+        mod = profile.resolve(package_id)
+        for path in mod.files("Defs", "*.xml", profile.release, profile.active):
+            for root in [read_xml(path)]:
+                for node in root:
+                    if not isinstance(node.tag, str):
+                        continue
+                    records.append({
+                        "tag": node.tag,
+                        "defName": node.findtext("defName"),
+                        "Name": node.get("Name"),
+                        "ParentName": node.get("ParentName"),
+                        "MayRequire": node.get("MayRequire"),
+                        "file": str(path),
+                        "line": node.sourceline,
+                        "package": mod.id,
+                    })
+    index = {
+        "schema": 1,
+        "profile": str(profile.config),
+        "profile_sha256": digest(profile.config),
+        "build": profile.build,
+        "sources": sources,
+        "records": records,
+    }
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n")
+    return index
+
+
+def stale(index):
+    if not isinstance(index, dict) or index.get("schema") != 1:
+        return True
+    profile = Path(index.get("profile", ""))
+    if not profile.is_file() or digest(profile) != index.get("profile_sha256"):
+        return True
+    try:
+        current = source_manifest(Profile(profile))
+    except (OSError, ValueError, KeyError, etree.XMLSyntaxError):
+        return True
+    return current != index.get("sources", [])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("command", choices=("build", "status"))
+    ap.add_argument("--output")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+    try:
+        profile = Profile()
+        destination = Path(args.output).expanduser() if args.output else default_path(profile)
+        if args.command == "build":
+            index = build(profile, destination)
+            payload = envelope(
+                "rwindex.build", "found", result_count=len(index["records"]),
+                results=[{"index": str(destination), "records": len(index["records"]),
+                          "sources": len(index["sources"]),
+                          "profile_sha256": index["profile_sha256"]}])
+        elif not destination.is_file():
+            payload = error("rwindex.status", "not_found",
+                            f"index not found: {destination}")
+        else:
+            index = json.loads(destination.read_text())
+            current_stale = stale(index)
+            payload = envelope(
+                "rwindex.status", "stale_index" if current_stale else "found",
+                result_count=1, results=[{
+                    "index": str(destination),
+                    "records": len(index.get("records", [])),
+                    "sources": len(index.get("sources", [])),
+                    "profile": index.get("profile"),
+                }], unknowns=[] if not current_stale else [
+                    "rebuild the index before using Def results"])
+    except (OSError, ValueError, KeyError, json.JSONDecodeError,
+            etree.XMLSyntaxError) as exc:
+        payload = error("rwindex." + args.command, "profile_missing", str(exc))
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0 if payload["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

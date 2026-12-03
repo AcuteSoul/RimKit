@@ -519,6 +519,32 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "invalid_input", args)
 
+    def test_rwindex_build_and_stale_status(self):
+        defs = self.target / "Defs"
+        defs.mkdir()
+        source = defs / "Thing.xml"
+        source.write_text(
+            "<Defs><ThingDef ParentName='Base'><defName>IndexedThing</defName>"
+            "</ThingDef></Defs>")
+        index = self.root / "index.json"
+        build = self.tool("rwindex.py", "build", "--json", "--output", index)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        report = json.loads(build.stdout)
+        self.assertEqual(report["operation"], "rwindex.build")
+        self.assertEqual(report["result_count"], 1)
+        status = self.tool("rwindex.py", "status", "--json", "--output", index)
+        self.assertEqual(json.loads(status.stdout)["status"], "found")
+        source.write_text(source.read_text().replace("IndexedThing", "ChangedThing"))
+        status = self.tool("rwindex.py", "status", "--json", "--output", index)
+        self.assertEqual(json.loads(status.stdout)["status"], "stale_index")
+        source.write_text(source.read_text().replace("ChangedThing", "IndexedThing"))
+        build = self.tool("rwindex.py", "build", "--json", "--output", index)
+        self.assertEqual(build.returncode, 0)
+        (defs / "Added.xml").write_text(
+            "<Defs><ThingDef><defName>AddedThing</defName></ThingDef></Defs>")
+        status = self.tool("rwindex.py", "status", "--json", "--output", index)
+        self.assertEqual(json.loads(status.stdout)["status"], "stale_index")
+
 
 if __name__ == "__main__":
     unittest.main()
