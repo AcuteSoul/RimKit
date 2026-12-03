@@ -52,6 +52,7 @@ Current implementation coverage:
 | `rwindex build/status` | profile-scoped Def records with source-hash stale detection |
 | `rwindex search/inspect` | read-only lookup of an existing index; inspect reports raw records and unresolved `ParentName` metadata |
 | `rwpeindex build/status/search` | SHA-256 keyed PE metadata index and read-only type/member lookup |
+| `templates` | verified static commands and profile-dependent exceptions |
 | `rimplan validate` | typed Def/XML plan validation before writes |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 | `rwcheck def/patch/mod` | XML/static check envelope and unchecked runtime levels |
