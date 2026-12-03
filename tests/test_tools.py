@@ -461,6 +461,35 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(receipt["results"][0]["operation"], "rwfind.type")
         self.assertEqual(len(receipt["results"][0]["sha256"]), 64)
 
+    def test_rimallow_accepts_only_allowed_workspace_paths(self):
+        policy = self.root / "policy.json"
+        policy.write_text(json.dumps({
+            "allowed_files": ["Mods/Test/Patches/Steel.xml"],
+            "forbidden_paths": ["game", "Workshop"],
+            "required_checks": ["rwcheck patch", "rwtest"],
+        }))
+        good = self.tool(
+            "rimallow.py", "--policy", policy, "--workspace", self.root,
+            "--path", self.root / "Mods/Test/Patches/Steel.xml")
+        self.assertEqual(good.returncode, 0)
+        self.assertEqual(json.loads(good.stdout)["status"], "found")
+        bad = self.tool(
+            "rimallow.py", "--policy", policy, "--workspace", self.root,
+            "--path", self.root / "game/Core.dll")
+        self.assertEqual(bad.returncode, 1)
+        report = json.loads(bad.stdout)
+        self.assertEqual(report["status"], "approval_required")
+        self.assertTrue(report["results"][0]["violations"])
+
+    def test_rimallow_rejects_non_object_policy_as_json_error(self):
+        policy = self.root / "bad-policy.json"
+        policy.write_text("null")
+        result = self.tool(
+            "rimallow.py", "--policy", policy, "--workspace", self.root)
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "invalid_input")
+
 
 if __name__ == "__main__":
     unittest.main()
