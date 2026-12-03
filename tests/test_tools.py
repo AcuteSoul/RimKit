@@ -447,6 +447,20 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "not_found")
 
+    def test_rimreceipt_collects_hashed_command_reports(self):
+        report = self.root / "rwfind.json"
+        report.write_text('{"schema": 1, "operation": "rwfind.type"}\n')
+        output = self.root / "receipt.json"
+        result = self.tool(
+            "rimreceipt.py", "--request", "fixture task", "--task-id", "t-1",
+            "--result", f"rwfind.type={report}", "--command", "rwfind --json",
+            "--output", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(output.read_text())
+        self.assertEqual(receipt["schema"], 1)
+        self.assertEqual(receipt["results"][0]["operation"], "rwfind.type")
+        self.assertEqual(len(receipt["results"][0]["sha256"]), 64)
+
 
 if __name__ == "__main__":
     unittest.main()

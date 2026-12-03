@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rimkit.local/schema/receipt-1.json",
+  "type": "object",
+  "required": [
+    "schema", "request", "task_id", "git_revision", "changed_files",
+    "commands", "results", "unknowns", "created_at"
+  ],
+  "properties": {
+    "schema": {"const": 1},
+    "request": {"type": "string"},
+    "task_id": {"type": "string"},
+    "git_revision": {"type": ["string", "null"]},
+    "profile": {"type": ["object", "null"]},
+    "game_version": {"type": ["string", "null"]},
+    "dll_hashes": {"type": "object", "additionalProperties": {"type": "string"}},
+    "decomp_snapshot": {"type": ["string", "null"]},
+    "evidence_ids": {"type": "array", "items": {"type": "string"}},
+    "task_trace": {"type": ["object", "null"]},
+    "plan": {"type": ["object", "null"]},
+    "changed_files": {"type": "array", "items": {"type": "string"}},
+    "diff_hash": {"type": ["string", "null"]},
+    "commands": {"type": "array", "items": {"type": "string"}},
+    "results": {"type": "array", "items": {"type": "object"}},
+    "acceptance": {"type": ["object", "null"]},
+    "unknowns": {"type": "array", "items": {"type": "string"}},
+    "created_at": {"type": "string", "format": "date-time"}
+  },
+  "additionalProperties": true
+}
