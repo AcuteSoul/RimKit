@@ -2,6 +2,7 @@
 """Build and inspect a SHA-256 keyed PE metadata index."""
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -19,12 +20,76 @@ BINARY = ROOT / "metadata/bin/Release/net8.0/Index.dll"
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("command", choices=("build", "status"))
-    ap.add_argument("dll")
+    ap.add_argument("command", choices=("build", "status", "search"))
+    ap.add_argument("target", help="DLL for build/status, or query for search")
+    ap.add_argument("index_file", nargs="?", help="index file for search")
+    ap.add_argument("--index", dest="index_option")
     ap.add_argument("--output")
     args = ap.parse_args()
-    dll = Path(args.dll).expanduser().resolve()
     try:
+        if args.command == "search":
+            index_path = args.index_option or args.index_file or args.output
+            if not index_path:
+                raise ValueError("search requires an index file (--index or positional)")
+            destination = Path(index_path).expanduser()
+            if not destination.is_file():
+                payload = error("rwpeindex.search", "not_found",
+                                f"index not found: {destination}")
+                print(json.dumps(payload))
+                return 1
+            index = json.loads(destination.read_text())
+            if not isinstance(index, dict) or not isinstance(index.get("types"), list):
+                raise ValueError("malformed PE index: types must be an array")
+            assembly = Path(index.get("assembly", ""))
+            if "assembly" in index and (
+                    not assembly.is_file() or hashlib.sha256(
+                    assembly.read_bytes()).hexdigest() != index.get("assembly_sha256")):
+                payload = error(
+                    "rwpeindex.search", "stale_index",
+                    "rebuild the index before using PE results")
+                print(json.dumps(payload))
+                return 1
+            query = args.target.casefold()
+            results = []
+            names = []
+            for record in index.get("types", []):
+                if isinstance(record, str):
+                    type_name, methods = record, []
+                    type_record = {}
+                elif isinstance(record, dict):
+                    type_name = record.get("name", record.get("type", ""))
+                    methods = record.get("methods", record.get("members", []))
+                    type_record = record
+                    if not isinstance(methods, list):
+                        raise ValueError("malformed PE index: methods must be an array")
+                else:
+                    raise ValueError("malformed PE index: type records must be objects")
+                if not type_name:
+                    continue
+                names.append(type_name)
+                if query in type_name.casefold():
+                    results.append({"type": type_name, "member": None,
+                                    "record": type_record})
+                for method in methods:
+                    member = method if isinstance(method, str) else method.get(
+                        "name", method.get("member", ""))
+                    if member:
+                        names.append(member)
+                    if member and query in member.casefold():
+                        results.append({"type": type_name, "member": member,
+                                        "record": method})
+            if results:
+                payload = envelope("rwpeindex.search", "found",
+                                   result_count=len(results), results=results)
+            else:
+                suggestions = difflib.get_close_matches(
+                    args.target, list(dict.fromkeys(names)), n=5, cutoff=0.25)
+                payload = envelope("rwpeindex.search", "not_found",
+                                   suggestions=suggestions)
+            print(json.dumps(payload, ensure_ascii=False))
+            return 0 if payload["ok"] else 1
+
+        dll = Path(args.target).expanduser().resolve()
         if not dll.is_file():
             raise FileNotFoundError(f"DLL not found: {dll}")
         digest = hashlib.sha256(dll.read_bytes()).hexdigest()
@@ -65,7 +130,7 @@ def main():
             "rwpeindex.build", "found", result_count=len(index["types"]),
             results=[{"index": str(destination), "types": len(index["types"]),
                       "assembly_sha256": digest}])
-    except (OSError, ValueError, RuntimeError, json.JSONDecodeError,
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError, json.JSONDecodeError,
             subprocess.TimeoutExpired) as exc:
         payload = error("rwpeindex." + args.command, "tool_failure", str(exc))
     print(json.dumps(payload))

@@ -580,6 +580,48 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["operation"], "rwpeindex.build")
         self.assertEqual(report["status"], "tool_failure")
 
+    def test_rwpeindex_search_missing_index_is_structured(self):
+        result = self.tool("rwpeindex.py", "search", "Missing.Type",
+                           "--index", self.root / "missing.json")
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["operation"], "rwpeindex.search")
+        self.assertEqual(report["status"], "not_found")
+
+    def test_rwpeindex_search_finds_type_and_member(self):
+        index = self.root / "index.json"
+        index.write_text(json.dumps({
+            "schema": 1, "assembly_sha256": "fixture",
+            "types": [{"name": "Fixture.Type",
+                       "methods": [{"name": "Run"}, {"name": "Stop"}]}]}))
+        result = self.tool("rwpeindex.py", "search", "Run", "--index", index)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["results"][0]["type"], "Fixture.Type")
+        self.assertEqual(report["results"][0]["member"], "Run")
+
+    def test_rwpeindex_search_not_found_suggests_names(self):
+        index = self.root / "index.json"
+        index.write_text(json.dumps({
+            "schema": 1, "types": [{"name": "Fixture.Type",
+                                    "methods": [{"name": "Run"}]}]}))
+        result = self.tool("rwpeindex.py", "search", "Rnu", "--index", index)
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "not_found")
+        self.assertIn("Run", report["suggestions"])
+
+    def test_rwpeindex_search_rejects_malformed_records(self):
+        for value in ("null", "[null]", '[{"name": "T", "methods": null}]'):
+            index = self.root / "malformed-pe.json"
+            index.write_text(json.dumps({"schema": 1, "types": json.loads(value)}))
+            result = self.tool(
+                "rwpeindex.py", "search", "Run", "--index", index)
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "tool_failure")
+
     def test_rwindex_build_and_stale_status(self):
         defs = self.target / "Defs"
         defs.mkdir()
@@ -605,6 +647,44 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             "<Defs><ThingDef><defName>AddedThing</defName></ThingDef></Defs>")
         status = self.tool("rwindex.py", "status", "--json", "--output", index)
         self.assertEqual(json.loads(status.stdout)["status"], "stale_index")
+
+    def test_rwindex_search_and_inspect_index_records(self):
+        index = self.root / "index.json"
+        index.write_text(json.dumps({
+            "schema": 1,
+            "records": [
+                {"tag": "ThingDef", "defName": "IndexedThing", "Name": None,
+                 "ParentName": "Base", "file": "Thing.xml", "line": 1},
+                {"tag": "ThingDef", "defName": None, "Name": "Base",
+                 "ParentName": None, "file": "Base.xml", "line": 2},
+            ],
+        }))
+        found = self.tool("rwindex.py", "search", "thing", "--json", "--output", index)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        report = json.loads(found.stdout)
+        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["results"][0]["defName"], "IndexedThing")
+        inspected = self.tool("rwindex.py", "inspect", "IndexedThing",
+                              "--json", "--output", index)
+        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        report = json.loads(inspected.stdout)
+        self.assertEqual(report["results"][0]["ParentName"], "Base")
+        self.assertEqual(report["inheritance"][0]["ParentName"], "Base")
+        self.assertIn("not resolved", report["unknowns"][0])
+        missing = self.tool("rwindex.py", "search", "missing", "--output", index)
+        self.assertEqual(json.loads(missing.stdout)["status"], "not_found")
+
+    def test_rwindex_query_rejects_missing_and_malformed_index(self):
+        missing = self.tool("rwindex.py", "search", "Thing",
+                            "--output", self.root / "missing.json")
+        self.assertEqual(missing.returncode, 1)
+        self.assertEqual(json.loads(missing.stdout)["status"], "not_found")
+        malformed = self.root / "malformed.json"
+        malformed.write_text("{")
+        result = self.tool("rwindex.py", "inspect", "Thing",
+                           "--output", malformed)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["status"], "invalid_input")
 
 
 if __name__ == "__main__":
