@@ -1,6 +1,5 @@
 """Fixture-only tests for safe apply and runtime acceptance."""
 
-import base64
 import hashlib
 import json
 import os
@@ -27,10 +26,12 @@ class ApplyAcceptanceTests(unittest.TestCase):
             target.write_bytes(b"old")
             owner = root / "owners.json"
             owner.write_text(json.dumps({"files": {"owned.txt": "fixture"}}))
+            policy = self.write_policy(root)
             plan = root / "plan.json"
             plan.write_text(json.dumps({
                 "schema": 1, "workspace": str(root), "owner": "fixture",
-                "allowlist": ["owned.txt"], "ownership_manifest": str(owner),
+                "allowlist": str(policy), "ownership_manifest": str(owner),
+                "evidence": ["ev-" + "0" * 64],
                 "files": [{"path": "owned.txt",
                            "expected_sha256": hashlib.sha256(b"old").hexdigest(),
                            "content": "new"}]}))
@@ -55,13 +56,22 @@ class ApplyAcceptanceTests(unittest.TestCase):
             target.write_bytes(b"old")
             owner = root / "owners.json"
             owner.write_text(json.dumps({"files": {"owned.txt": "other"}}))
+            policy = self.write_policy(root)
             plan = root / "plan.json"
             plan.write_text(json.dumps({
                 "schema": 1, "workspace": str(root), "owner": "fixture",
-                "allowlist": ["owned.txt"], "ownership_manifest": str(owner),
+                "allowlist": str(policy), "ownership_manifest": str(owner),
+                "evidence": ["ev-" + "0" * 64],
                 "files": [{"path": "owned.txt", "expected_sha256": "0" * 64, "content": "new"}]}))
             result = self.run_tool("rimapply.py", "dry-run", plan)
             self.assertNotEqual(result.returncode, 0)
+
+    def write_policy(self, root):
+        policy = root / "policy.json"
+        policy.write_text(json.dumps({"schema": 1, "workspace": str(root),
+                                      "allowed_files": ["owned.txt"], "forbidden_paths": [],
+                                      "required_checks": []}))
+        return policy
 
     def test_acceptance_missing_runtime_is_blocked(self):
         with tempfile.TemporaryDirectory() as temp:

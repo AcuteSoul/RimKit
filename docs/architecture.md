@@ -10,7 +10,9 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Loadable 1.6 mod packaging | `bin/rwstage.py` | source and output hashes, atomic publication, `rwcheck mod` |
 | Validate Defs and XML patches | `bin/rwcheck` | `rwcheck def`, `rwcheck patch`, `rwcheck mod` |
 | Select and adapt reusable templates | `bin/rwtemplates.py` and `templates/catalog.json` | routing report plus `rwfind`/`rwcheck` commands |
-| Apply owned file changes | `bin/rimapply.py` | dry-run, backup manifest, post-apply hashes, rollback |
+| Normalize paths and enforce workspace allowlists | `bin/rimallow.py` | policy schema, resolved paths, deny rules |
+| Validate typed and staged file-change plans | `bin/rimplan.py` | evidence IDs, 1.6 profile, XPath, ownership and check reports |
+| Apply and roll back owned file changes | `bin/rimapply.py` | dry-run, backup manifest, post-apply hashes, rollback |
 | Isolated game startup and Pickle scenarios | `bin/rwtest` | `rwtest MODDIR`, then `--pickle` for behavior |
 | Acceptance evidence and packaged DLL provenance | `bin/rwaccept.py` | runtime/profile version, preflight DLL digest, readiness, log, Pickle and save/reload report |
 | Player.log grouping and next steps | `bin/rwlog` | `rwlog [LOG]`, `--show`, `--diff` |

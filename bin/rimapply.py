@@ -2,142 +2,284 @@
 """Validate, safely apply, and roll back an owned file-change plan."""
 
 import argparse
-import base64
-import hashlib
+import fcntl
 import json
 import os
-import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
-from rwjson import envelope, error
-
-
-def sha256(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def read_json(path):
-    value = json.loads(Path(path).read_text())
-    if not isinstance(value, dict):
-        raise ValueError("JSON document must be an object")
-    return value
+from rimallow import (Policy, Refusal, artifact_path, input_path, json_object, read_regular,
+                      schema_one, string, workspace_path)
+from rimplan import (INPUT_ERRORS, PlanAudit, hash_or_absent, load_ownership, ownership_error,
+                     plan_digest, write_validation)
+from rwjson import JsonArgumentParser, emit, is_sha256, sha256
 
 
-def workspace_path(value, workspace):
-    path = Path(value).expanduser()
-    if not path.is_absolute():
-        path = workspace / path
-    path = path.resolve()
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+SNAPSHOT_ERRORS = (OSError, ValueError)
+
+
+class TransactionFailure(Refusal):
+    def __init__(self, message, *, changed=(), observed=None, unknowns=()):
+        super().__init__(message)
+        self.changed = changed
+        self.observed = observed or {}
+        self.unknowns = unknowns
+
+
+@contextmanager
+def directory(root, parts, *, create=False):
+    current = os.dup(root)
     try:
-        relative = path.relative_to(workspace.resolve()).as_posix()
-    except ValueError as exc:
-        raise ValueError(f"path outside workspace: {value}") from exc
-    return path, relative
+        for part in parts:
+            try:
+                child = os.open(part, DIRECTORY, dir_fd=current)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, dir_fd=current)
+                except FileExistsError:
+                    pass
+                child = os.open(part, DIRECTORY, dir_fd=current)
+            os.close(current)
+            current = child
+        yield current
+    finally:
+        os.close(current)
 
 
-def plan_digest(plan):
-    unsigned = dict(plan)
-    unsigned.pop("validation", None)
-    return sha256(json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode())
+@contextmanager
+def lock_workspace(workspace):
+    root = os.open(workspace.anchor, DIRECTORY)
+    try:
+        with directory(root, workspace.parts[1:]) as selected:
+            fcntl.flock(selected, fcntl.LOCK_EX)
+            yield selected
+    finally:
+        os.close(root)
 
 
-def manifest_owner(manifest, relative):
-    records = manifest.get("files", manifest)
-    if not isinstance(records, dict):
-        raise ValueError("ownership manifest files must be an object")
-    record = records.get(relative)
-    if isinstance(record, str):
-        return record
-    if isinstance(record, dict):
-        return record.get("owner")
-    return None
+@dataclass(frozen=True)
+class Snapshot:
+    data: bytes | None
+    mode: int | None
+
+    @property
+    def digest(self):
+        return sha256(self.data) if self.data is not None else None
 
 
-def new_bytes(item, workspace):
-    if "content_base64" in item:
-        return base64.b64decode(item["content_base64"], validate=True)
-    if "content" in item:
-        if not isinstance(item["content"], str):
-            raise ValueError("content must be a string")
-        return item["content"].encode()
-    if "source" in item:
-        source, _ = workspace_path(item["source"], workspace)
-        return source.read_bytes()
-    raise ValueError("file change needs content, content_base64, or source")
+def snapshot(workspace, relative):
+    parts = Path(relative).parts
+    try:
+        with directory(workspace, parts[:-1]) as parent:
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(fd, "rb") as stream:
+                mode = os.fstat(stream.fileno()).st_mode
+                if not stat.S_ISREG(mode):
+                    raise Refusal(f"not_regular_file:{relative}")
+                return Snapshot(stream.read(), stat.S_IMODE(mode))
+    except FileNotFoundError:
+        return Snapshot(None, None)
 
 
-def load_context(plan_path, args):
-    plan = read_json(plan_path)
-    if plan.get("schema") != 1:
-        raise ValueError("apply plan schema must be 1")
-    workspace = Path(args.workspace or plan.get("workspace", ".")).expanduser().resolve()
-    if not workspace.is_dir():
-        raise ValueError("workspace is not a directory")
-    owner = plan.get("owner")
-    if not isinstance(owner, str) or not owner:
-        raise ValueError("plan owner is required")
-    allowlist = plan.get("allowlist")
-    if allowlist is None and args.allowlist:
-        policy = read_json(args.allowlist)
-        allowlist = policy.get("allowed_files")
-    if not isinstance(allowlist, list) or not allowlist or any(
-            not isinstance(item, str) for item in allowlist):
-        raise ValueError("allowlist must be a non-empty array of paths")
-    manifest_path = args.ownership or plan.get("ownership_manifest")
-    if not manifest_path:
-        raise ValueError("ownership manifest is required")
-    manifest = read_json(manifest_path)
-    if not isinstance(plan.get("files"), list) or not plan["files"]:
-        raise ValueError("plan files must be a non-empty array")
-    return plan, workspace, owner, set(allowlist), manifest
+def replace_file(workspace, relative, before, after):
+    """Replace bytes atomically within an already opened, no-symlink parent."""
+    parts = Path(relative).parts
+    with directory(workspace, parts[:-1], create=after.data is not None) as parent:
+        name = parts[-1]
+        if snapshot(parent, name) != before:
+            raise Refusal(f"target changed before write: {relative}")
+        if after.data is None:
+            os.unlink(name, dir_fd=parent)
+            return
+        temporary = ".rimkit-pending-" + uuid4().hex
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                if after.mode is not None:
+                    os.fchmod(stream.fileno(), after.mode)
+                stream.write(after.data)
+            # Link creates a missing destination without clobbering a new file.
+            if before.data is None:
+                os.link(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+            else:
+                os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
 
 
-def inspect_plan(plan_path, args, require_validation=False):
-    plan, workspace, owner, allowlist, manifest = load_context(plan_path, args)
-    if require_validation:
-        validation = plan.get("validation", {})
-        if (validation.get("status") != "validated" or
-                validation.get("plan_sha256") != plan_digest(plan)):
-            raise ValueError("plan has not been validated")
+def transaction(workspace, changes):
+    written = []
+    try:
+        for relative, before, after in changes:
+            replace_file(workspace, relative, before, after)
+            written.append((relative, after))
+        for relative, _, after in changes:
+            if snapshot(workspace, relative).digest != after.digest:
+                raise Refusal(f"post-write hash mismatch: {relative}")
+    except (OSError, ValueError, KeyboardInterrupt) as exc:
+        previous = {relative: before for relative, before, _ in changes}
+        failures = []
+        for relative, written_snapshot in reversed(written):
+            try:
+                current = snapshot(workspace, relative)
+                if current.digest != written_snapshot.digest:
+                    raise Refusal("target no longer matches the bytes written by this operation")
+                replace_file(workspace, relative, current, previous[relative])
+                if snapshot(workspace, relative).digest != previous[relative].digest:
+                    raise Refusal("restored hash mismatch")
+            except SNAPSHOT_ERRORS as restore_error:
+                failures.append(f"{relative}: {restore_error}")
+        if failures:
+            observed, changed, unknowns = {}, [], []
+            for relative, _ in written:
+                try:
+                    observed[relative] = snapshot(workspace, relative).digest
+                    if observed[relative] != previous[relative].digest:
+                        changed.append(relative)
+                except SNAPSHOT_ERRORS as read_error:
+                    unknowns.append(f"could not confirm recovery hash for {relative}: {read_error}")
+            raise TransactionFailure(
+                f"transaction failed: {exc}; recovery incomplete: {', '.join(failures)}",
+                changed=changed, observed=observed, unknowns=unknowns) from exc
+        raise TransactionFailure(f"transaction failed: {exc}; written files restored") from exc
+
+
+def check_pins(audit):
+    for path, digest in audit.pins.items():
+        if sha256(read_regular(path)) != digest:
+            raise Refusal(f"workflow input changed after validation: {path}")
+
+
+def prepare_apply(audit, args, workspace):
+    if audit.plan.get("validation") != audit.validation():
+        raise Refusal("plan has not been validated for these inputs (plan, policy, ownership, reports or staged bytes changed)")
+    check_pins(audit)
+    changes = []
+    for item in audit.changes:
+        before = snapshot(workspace, item.relative)
+        audit.actual[item.relative] = before.digest
+        if before.digest != item.old_hash:
+            raise Refusal(f"source hash mismatch before backup: {item.relative}")
+        changes.append((item.relative, before, Snapshot(item.new, before.mode)))
+    root = artifact_path(args.backup_dir or str(audit.workspace / ".rimkit-backups"),
+                         policy=audit.policy, reserved=audit.reserved(), backup=True)
+    root.mkdir(parents=True, exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix="apply-", dir=root))
+    return backup, changes
+
+
+def write_backup(backup, audit, changes):
     records = []
-    seen = set()
-    for item in plan["files"]:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            raise ValueError("each file change needs a path")
-        path, relative = workspace_path(item["path"], workspace)
-        if path.exists() and not path.is_file():
-            raise ValueError(f"target is not a regular file: {relative}")
-        if relative in seen:
-            raise ValueError(f"duplicate plan path: {relative}")
-        seen.add(relative)
-        if relative not in allowlist:
-            raise ValueError(f"path outside allowlist: {relative}")
-        actual = sha256(path.read_bytes()) if path.is_file() else None
-        expected = item.get("expected_sha256")
-        if expected != actual:
-            raise ValueError(f"source hash mismatch for {relative}")
-        current_owner = manifest_owner(manifest, relative)
-        if not current_owner:
-            raise ValueError(f"missing owner for {relative}")
-        if current_owner != owner:
-            raise ValueError(f"ownership conflict for {relative}: {current_owner}")
-        data = new_bytes(item, workspace)
-        record = {
-            "path": relative, "owner": owner, "old_sha256": actual,
-            "new_sha256": sha256(data), "exists": path.exists(),
-            "new_bytes": data, "absolute": path,
-        }
-        records.append(record)
-    return plan, workspace, owner, records
+    for relative, before, after in changes:
+        digest = before.digest
+        if digest is not None:
+            path = backup / "files" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(before.data)
+            if sha256(read_regular(path)) != digest:
+                raise Refusal(f"backup hash mismatch: {relative}")
+        records.append({"path": relative, "owner": audit.owner, "existed": digest is not None,
+                        "old_sha256": digest, "backup_sha256": digest, "new_sha256": after.digest,
+                        "old_mode": before.mode})
+    manifest = {
+        "schema": 1, "plan_hash": sha256(audit.raw), "plan_sha256": plan_digest(audit.plan),
+        "plan_path": str(audit.path), "policy_path": str(audit.policy_path),
+        "policy_hash": audit.policy_hash, "ownership_path": str(audit.ownership_path),
+        "ownership_hash": audit.ownership_hash,
+        "workspace": str(audit.workspace), "owner": audit.owner, "files": records,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    raw = (json.dumps(manifest, indent=2) + "\n").encode()
+    digest = sha256(raw)
+    (backup / "manifest.json").write_bytes(raw)
+    (backup / "manifest.sha256").write_text(digest + "\n")
+    return digest
 
 
-def public_records(records):
-    return [{k: value for k, value in item.items() if k not in ("new_bytes", "absolute")}
-            for item in records]
+def read_backup(backup):
+    raw = read_regular(workspace_path("manifest.json", backup)[0])
+    digest = read_regular(workspace_path("manifest.sha256", backup)[0]).decode("ascii").strip()
+    if sha256(raw) != digest:
+        raise Refusal("backup manifest hash mismatch")
+    manifest = json_object(raw)
+    if not schema_one(manifest.get("schema")) or not all(is_sha256(manifest.get(key)) for key in
+            ("plan_hash", "plan_sha256", "policy_hash", "ownership_hash")):
+        raise ValueError("invalid backup manifest")
+    records = manifest.get("files")
+    if not isinstance(records, list) or not records or any(not isinstance(item, dict) for item in records):
+        raise ValueError("backup manifest requires file records")
+    return manifest, digest
+
+
+def rollback(audit, backup, args):
+    manifest, digest = read_backup(backup)
+    audit.workspace = input_path(manifest.get("workspace"))
+    audit.owner = string(manifest.get("owner"), "manifest owner")
+    audit.policy_path = input_path(manifest.get("policy_path"))
+    audit.ownership_path = input_path(manifest.get("ownership_path"))
+    audit.inputs.update((input_path(manifest.get("plan_path")), audit.policy_path, audit.ownership_path))
+    audit.plan = {"files": manifest["files"]}
+    with lock_workspace(audit.workspace) as workspace:
+        audit.policy = Policy.load(audit.policy_path, audit.workspace)
+        audit.policy_hash = audit.policy.digest
+        audit.owners, audit.ownership_hash = load_ownership(audit.ownership_path, audit.workspace)
+        if (audit.policy_hash, audit.ownership_hash) != (manifest["policy_hash"], manifest["ownership_hash"]):
+            raise Refusal("rollback policy or ownership manifest changed after apply")
+        changes, seen = [], set()
+        for item in manifest["files"]:
+            path, relative = audit.policy.check(item.get("path"))
+            if path in audit.inputs or path.is_relative_to(backup):
+                raise Refusal(f"workflow input cannot be a rollback target: {relative}")
+            audit.targets.add(path)
+            if relative in seen:
+                raise ValueError(f"duplicate backup target: {relative}")
+            seen.add(relative)
+            old_hash = hash_or_absent(item.get("old_sha256"), "old_sha256")
+            new_hash = item.get("new_sha256")
+            backup_hash = item.get("backup_sha256")
+            mode = item.get("old_mode")
+            if (not is_sha256(new_hash) or item.get("existed") is not (old_hash is not None)
+                    or old_hash != backup_hash or item.get("owner") != audit.owner
+                    or (mode is not None and (type(mode) is not int or not 0 <= mode <= 0o7777))):
+                raise ValueError(f"invalid backup entry: {relative}")
+            issue = ownership_error(audit.owners, relative, audit.owner, old_hash)
+            if issue:
+                raise Refusal(issue)
+            before = snapshot(workspace, relative)
+            audit.expected[relative], audit.actual[relative] = new_hash, before.digest
+            if before.digest != new_hash:
+                audit.violations.append(f"target changed after apply: {relative}")
+            old_path = workspace_path("files/" + relative, backup)[0]
+            old = read_regular(old_path) if item["existed"] and old_path.is_file() else None
+            after = Snapshot(old, mode)
+            if after.digest != backup_hash:
+                audit.violations.append(f"backup bytes do not match manifest: {relative}")
+            changes.append((relative, before, after))
+        if audit.violations:
+            raise Refusal(audit.violations[0])
+        output = check_output(audit, args.output)
+        audit.pins.update({audit.policy_path: audit.policy_hash, audit.ownership_path: audit.ownership_hash})
+        check_pins(audit)
+        transaction(workspace, changes)
+    restored = [{"path": relative, "sha256": after.digest} for relative, _, after in changes]
+    payload = audit.payload("rimapply.rollback", "rolled_back", 0, backup=backup,
+                            changed_files=[relative for relative, _, _ in changes],
+                            extra={"files": restored, "backup_manifest_hash": digest})
+    payload.update(plan_hash=manifest["plan_hash"], backup_manifest_hash=digest)
+    return payload, output
 
 
 def git_revision(workspace):
@@ -146,134 +288,76 @@ def git_revision(workspace):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def report(operation, status, plan, workspace, owner, records, backup=None, warning=None):
-    result = {
-        "plan": plan,
-        "files": public_records(records),
-        "backup_location": str(backup) if backup else None,
-        "owner": owner,
-        "git_revision": git_revision(workspace),
-        "status": status,
-    }
-    return envelope(operation, status, result_count=1, results=[result],
-                    warnings=[warning] if warning else [])
-
-
-def write_backup(backup, plan_path, workspace, owner, records):
-    entries = []
-    for item in records:
-        target = item["absolute"]
-        current_hash = sha256(target.read_bytes()) if target.is_file() else None
-        if current_hash != item["old_sha256"]:
-            raise ValueError(f"source changed before backup: {item['path']}")
-        backup_file = backup / "files" / item["path"]
-        if target.is_file():
-            backup_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(target, backup_file)
-        entries.append({
-            "path": item["path"], "owner": owner, "existed": item["exists"],
-            "old_sha256": item["old_sha256"],
-            "backup_sha256": sha256(target.read_bytes()) if target.is_file() else None,
-            "new_sha256": item["new_sha256"],
-        })
-    manifest = {
-        "schema": 1, "plan_sha256": plan_digest(read_json(plan_path)),
-        "workspace": str(workspace), "owner": owner, "files": entries,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    manifest_path = backup / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    (backup / "manifest.sha256").write_text(sha256(manifest_path.read_bytes()) + "\n")
-
-
-def restore_after_failed_apply(backup, workspace, manifest):
-    """Restore the pre-apply bytes without trusting the partially written tree."""
-    for item in manifest["files"]:
-        target, _ = workspace_path(item["path"], workspace)
-        backup_file = backup / "files" / item["path"]
-        if item["existed"]:
-            if not backup_file.is_file() or sha256(backup_file.read_bytes()) != item["backup_sha256"]:
-                raise ValueError(f"backup bytes do not match manifest: {item['path']}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(backup_file, target)
-        elif target.exists():
-            target.unlink()
+def check_output(audit, value):
+    if not value:
+        return None
+    reserved = audit.reserved()
+    path = artifact_path(value, policy=audit.policy, reserved=reserved)
+    if any(entry.is_relative_to(path) for entry in reserved):
+        raise Refusal(f"report output overlaps a workflow input or target: {path}")
+    if path.exists() or not path.parent.is_dir():
+        raise ValueError(f"report output must be a new file in an existing directory: {path}")
+    return path
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("command", choices=("plan", "check", "dry-run", "apply", "rollback"))
-    ap.add_argument("path")
-    ap.add_argument("--workspace")
-    ap.add_argument("--allowlist")
-    ap.add_argument("--ownership")
-    ap.add_argument("--output")
-    ap.add_argument("--backup-dir")
-    args = ap.parse_args()
+    command = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "apply"
+    parser = JsonArgumentParser("rimapply." + command, description=__doc__)
+    parser.add_argument("command", choices=("plan", "check", "dry-run", "apply", "rollback"))
+    parser.add_argument("path")
+    parser.add_argument("--workspace")
+    parser.add_argument("--allowlist")
+    parser.add_argument("--ownership")
+    parser.add_argument("--output")
+    parser.add_argument("--backup-dir")
+    parser.add_argument("--report-dir")
+    parser.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    audit = PlanAudit(args.path)
+    operation = "rimapply." + args.command
+    backup = output = None
     try:
         if args.command == "rollback":
-            backup = Path(args.path).expanduser().resolve()
-            manifest = read_json(backup / "manifest.json")
-            workspace = Path(manifest["workspace"]).resolve()
-            manifest_hash = (backup / "manifest.sha256").read_text().strip()
-            if sha256((backup / "manifest.json").read_bytes()) != manifest_hash:
-                raise ValueError("backup manifest hash mismatch")
-            restored = []
-            for item in manifest["files"]:
-                target, _ = workspace_path(item["path"], workspace)
-                backup_file = backup / "files" / item["path"]
-                current_hash = sha256(target.read_bytes()) if target.is_file() else None
-                if current_hash != item["new_sha256"]:
-                    raise ValueError(f"target changed after apply: {item['path']}")
-                if item["existed"]:
-                    if not backup_file.is_file() or sha256(backup_file.read_bytes()) != item["backup_sha256"]:
-                        raise ValueError(f"backup bytes do not match manifest: {item['path']}")
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(backup_file, target)
-                elif target.exists():
-                    target.unlink()
-                restored.append({"path": item["path"], "sha256": sha256(target.read_bytes()) if target.is_file() else None})
-            result = {"backup_location": str(backup), "files": restored,
-                      "owner": manifest.get("owner"), "status": "rolled_back"}
-            payload = envelope("rimapply.rollback", "rolled_back", result_count=1, results=[result])
+            backup = artifact_path(args.path, backup=True)
+            payload, output = rollback(audit, backup, args)
         else:
-            validated = args.command in ("apply",)
-            plan, workspace, owner, records = inspect_plan(args.path, args, validated)
-            if args.command in ("plan", "check"):
-                plan["validation"] = {"status": "validated", "plan_sha256": plan_digest(plan)}
-                if args.command == "plan":
-                    destination = Path(args.output) if args.output else Path(args.path)
-                    destination.write_text(json.dumps(plan, indent=2) + "\n")
-                payload = report("rimapply." + args.command, "validated",
-                                 plan, workspace, owner, records)
-            elif args.command == "dry-run":
-                payload = report("rimapply.dry-run", "dry_run", plan, workspace, owner, records)
+            audit.inspect(args, require_files=True)
+            revision = git_revision(audit.workspace)
+            if args.command == "plan":
+                write_validation(audit, args.output or args.path)
+                payload = audit.payload(operation, "validated", 0, extra={"git_revision": revision})
             else:
-                backup_root = Path(args.backup_dir or workspace / ".rimkit-backups").resolve()
-                backup_root.mkdir(parents=True, exist_ok=True)
-                backup = Path(tempfile.mkdtemp(prefix="apply-", dir=backup_root))
-                write_backup(backup, args.path, workspace, owner, records)
-                backup_manifest = read_json(backup / "manifest.json")
-                try:
-                    for item in records:
-                        item["absolute"].parent.mkdir(parents=True, exist_ok=True)
-                        item["absolute"].write_bytes(item["new_bytes"])
-                    for item in records:
-                        if sha256(item["absolute"].read_bytes()) != item["new_sha256"]:
-                            raise ValueError(f"post-apply hash mismatch: {item['path']}")
-                except Exception:
-                    restore_after_failed_apply(backup, workspace, backup_manifest)
-                    raise
-                payload = report("rimapply.apply", "applied", plan, workspace, owner, records, backup)
-        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-        if args.output and args.command != "plan":
-            Path(args.output).write_text(text)
-        print(text, end="")
-        return 0
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError,
-            base64.binascii.Error) as exc:
-        print(json.dumps(error("rimapply." + args.command, "approval_required", str(exc))))
-        return 1
+                output = check_output(audit, args.output)
+                if args.command == "apply":
+                    with lock_workspace(audit.workspace) as workspace:
+                        backup, changes = prepare_apply(audit, args, workspace)
+                        digest = write_backup(backup, audit, changes)
+                        check_pins(audit)
+                        transaction(workspace, changes)
+                    post_hashes = {relative: after.digest for relative, _, after in changes}
+                    payload = audit.payload(operation, "applied", 0, backup=backup,
+                                            changed_files=post_hashes, extra={"git_revision": revision})
+                    payload.update(backup_manifest_hash=digest, post_apply_hashes=post_hashes)
+                else:
+                    status = "validated" if args.command == "check" else "dry_run"
+                    payload = audit.payload(operation, status, 0, extra={"git_revision": revision})
+    except TransactionFailure as exc:
+        audit.actual.update(exc.observed)
+        audit.unknowns.extend(exc.unknowns)
+        payload = audit.failure(operation, exc, backup=backup, changed_files=exc.changed)
+        output = None
+    except INPUT_ERRORS as exc:
+        payload = audit.failure(operation, exc, backup=backup)
+        output = None
+
+    audit.retain(args.report_dir, payload)
+    if output:
+        try:
+            with output.open("x") as stream:
+                stream.write(json.dumps(payload, indent=2) + "\n")
+        except OSError as exc:
+            payload["unknowns"].append(f"could not write report output: {exc}")
+    return emit(payload, payload["command_exit_code"])
 
 
 if __name__ == "__main__":

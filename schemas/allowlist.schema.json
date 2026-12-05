@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rimkit.local/schema/allowlist-1.json",
+  "type": "object",
+  "required": ["schema", "workspace", "allowed_files", "forbidden_paths", "required_checks"],
+  "properties": {
+    "schema": {"const": 1},
+    "workspace": {"$ref": "#/$defs/string"},
+    "allowed_files": {
+      "description": "Exact files relative to the workspace or absolute paths inside it.",
+      "type": "array", "items": {"$ref": "#/$defs/string"}
+    },
+    "forbidden_paths": {
+      "description": "Files or directory prefixes inside the workspace. Deny rules take precedence.",
+      "type": "array", "items": {"$ref": "#/$defs/string"}
+    },
+    "required_checks": {
+      "description": "Tool families or exact operations, for example rwcheck or rwcheck patch.",
+      "type": "array", "items": {"$ref": "#/$defs/string"}, "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "string": {"type": "string", "pattern": "\\S"}
+  }
+}

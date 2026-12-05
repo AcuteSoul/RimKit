@@ -2,28 +2,96 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rimkit.local/schema/apply-plan-1.json",
   "type": "object",
-  "required": ["schema", "workspace", "owner", "allowlist", "ownership_manifest", "files"],
+  "required": ["schema", "workspace", "owner", "allowlist", "ownership_manifest", "evidence", "files"],
   "properties": {
     "schema": {"const": 1},
-    "workspace": {"type": "string"},
-    "owner": {"type": "string", "minLength": 1},
-    "allowlist": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-    "ownership_manifest": {"type": "string"},
-    "files": {
+    "workspace": {"$ref": "#/$defs/string"},
+    "owner": {"$ref": "#/$defs/string"},
+    "allowlist": {"$ref": "#/$defs/string", "description": "External schema 1 policy path"},
+    "ownership_manifest": {"$ref": "#/$defs/string"},
+    "version": {"const": "1.6"},
+    "game_version": {"const": "1.6"},
+    "profile": {
+      "type": "object",
+      "required": ["path", "sha256", "game_version"],
+      "properties": {
+        "path": {"$ref": "#/$defs/string"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "game_version": {"const": "1.6"}
+      }
+    },
+    "evidence": {
       "type": "array", "minItems": 1,
-      "items": {
-        "type": "object",
-        "required": ["path", "expected_sha256"],
-        "properties": {
-          "path": {"type": "string"},
-          "expected_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
-          "content": {"type": "string"},
-          "content_base64": {"type": "string"},
-          "source": {"type": "string"}
+      "items": {"type": "string", "pattern": "^ev-[0-9a-f]{64}$"}
+    },
+    "files": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/file"}},
+    "required_checks": {
+      "type": "array", "items": {"$ref": "#/$defs/check"}
+    },
+    "validation": {"$ref": "#/$defs/validation"}
+  },
+  "allOf": [{"$ref": "#/$defs/xml_intent"}],
+  "$defs": {
+    "string": {"type": "string", "pattern": "\\S"},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hashes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/hash"}},
+    "xml_intent": {
+      "properties": {
+        "target": {
+          "type": "object", "required": ["source"],
+          "properties": {"source": {"$ref": "#/$defs/string"}}
+        },
+        "operation": {"enum": ["add", "replace", "remove", "set", "insert"]},
+        "xpath": {"$ref": "#/$defs/string"},
+        "expected_matches": {"type": "integer", "minimum": 0}
+      },
+      "dependentRequired": {
+        "target": ["operation", "xpath", "expected_matches"],
+        "operation": ["target", "xpath", "expected_matches"],
+        "xpath": ["target", "operation", "expected_matches"],
+        "expected_matches": ["target", "operation", "xpath"]
+      }
+    },
+    "file": {
+      "type": "object", "required": ["path", "expected_sha256"],
+      "properties": {
+        "path": {"$ref": "#/$defs/string"},
+        "expected_sha256": {"anyOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+        "content": {"type": "string"},
+        "content_base64": {"type": "string", "contentEncoding": "base64"},
+        "source": {"$ref": "#/$defs/string"}
+      },
+      "allOf": [{"$ref": "#/$defs/xml_intent"}],
+      "oneOf": [
+        {"required": ["content"]}, {"required": ["content_base64"]}, {"required": ["source"]}
+      ]
+    },
+    "check": {
+      "type": "object", "required": ["name", "report", "accepted_statuses"],
+      "properties": {
+        "name": {"$ref": "#/$defs/string"},
+        "report": {"$ref": "#/$defs/string"},
+        "accepted_statuses": {
+          "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/string"}
         }
       }
     },
-    "validation": {"type": "object"}
-  },
-  "additionalProperties": true
+    "validation": {
+      "type": "object",
+      "required": ["status", "plan_sha256", "workspace", "policy_path", "policy_sha256",
+                   "ownership_path", "ownership_sha256", "required_checks", "new_hashes"],
+      "properties": {
+        "status": {"const": "validated"},
+        "plan_sha256": {"$ref": "#/$defs/hash"},
+        "workspace": {"$ref": "#/$defs/string"},
+        "policy_path": {"$ref": "#/$defs/string"},
+        "policy_sha256": {"$ref": "#/$defs/hash"},
+        "ownership_path": {"$ref": "#/$defs/string"},
+        "ownership_sha256": {"$ref": "#/$defs/hash"},
+        "required_checks": {"$ref": "#/$defs/hashes"},
+        "new_hashes": {"$ref": "#/$defs/hashes"}
+      },
+      "additionalProperties": false
+    }
+  }
 }

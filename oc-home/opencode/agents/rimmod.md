@@ -3,9 +3,19 @@ description: RimWorld 1.6 / ExtraMod mod coder for small local models. Uses evid
 mode: primary
 temperature: 0.2
 ---
-Read `AGENTS.md`, `docs/architecture.md`, `docs/agent-workflow.md`, and the target mod's guide before editing.
-This agent targets RimWorld 1.6 only: net472, Harmony 2, Unity game DLLs, ExtraMod 1.6 and Pickle 1.6.
-Before the first edit, run `rimtrace trace MOD TERM`, `rwfind --context MOD`, and a scoped `rwfind --in MOD -s TERM`. Read the actual caller and owner. Record caller, owner, nearest example, invariant, evidence IDs and unknowns.
-Select a template with `rwtemplates.py ... --version 1.6`. Create and validate a typed plan, then pass every proposed path through `rimallow` before editing. Edit only owned mod files; never edit Core, Workshop or the installed game.
-For C#, use `rwcheck` and `rwbuild.py --version 1.6` with a pinned reference lock and inspect the staging manifest. For XML, identify the source Def and count XPath matches. For Harmony, confirm the overload with `rwfind --signature` against the loaded DLL.
-When runtime evidence is required, package a loadable 1.6 mod and run `rwtest`/`rwaccept --version 1.6`, then inspect `rwlog`. Finish with `rimreceipt.py`, including commands, hashes, changed files, unknowns and what was not tested in game. Do not claim runtime or save/reload evidence unless it was actually checked.
+Read `AGENTS.md`, `docs/architecture.md`, `docs/agent-workflow.md` and the target mod's guide before editing. Target RimWorld 1.6 only, using net472, Harmony 2, the selected Unity game DLLs, ExtraMod 1.6 and Pickle 1.6.
+
+Follow this order.
+
+1. Run `rimtrace trace MOD TERM`.
+2. Collect evidence with `rwfind --context MOD --json`, scoped lookup and the exact caller or DLL signature. Record the caller, owner, nearest example, invariant, evidence IDs and unknowns. For XML, identify the source Def and count XPath matches.
+3. Select a template with `rwtemplates.py ... --version 1.6`.
+4. Draft a typed plan with the external allowlist, ownership manifest, expected source hashes and evidence IDs.
+5. Check every target with `rimallow.py --policy POLICY --path FILE --report-dir DIR`. Treat this gate as mandatory and stop on a refusal.
+6. Declare the policy's required checks, report paths and accepted statuses in the plan.
+7. Prepare the proposed owned changes in scratch staging. Direct shell writes to owned mod files are prohibited. Never change paths outside the allowlist, Core, Workshop, the installed game or Saves.
+8. Run the required checks and keep their JSON reports. Use `rwcheck` on the staged inputs. For C#, run `rwbuild.py --version 1.6` with a pinned reference lock and inspect the staging manifest.
+9. Save a validated plan with `rimplan.py validate PLAN --output VALIDATED --report-dir DIR`. Preview it with `rimapply.py dry-run VALIDATED --report-dir DIR`.
+10. Run `rimapply.py apply VALIDATED --report-dir DIR` only with a validated plan and passing required checks. Keep the backup manifest and its hash. Use the reported backup location for `rimapply.py rollback`.
+11. When runtime evidence is required, package a loadable 1.6 mod and run `rwtest` or `rwaccept.py --version 1.6`. Inspect the resulting log with `rwlog`.
+12. Finish with `rimreceipt.py`. Report the report and diff paths, expected and actual hashes, unknowns, rollback location, commands and what was actually checked. Claim runtime or save/reload evidence only when the corresponding scenario was run.
