@@ -2,29 +2,197 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rimkit.local/schema/receipt-1.json",
   "type": "object",
+  "allOf": [{"$ref": "#/$defs/envelope"}],
   "required": [
-    "schema", "request", "task_id", "git_revision", "changed_files",
-    "commands", "results", "unknowns", "created_at"
+    "request", "task_id", "git_revision", "profile", "dll_hashes",
+    "decomp_snapshot", "evidence_ids", "task_trace", "plan", "changed_files",
+    "diff_hash", "commands", "rwfind_results", "rwcheck_results", "build_result",
+    "rwtest_result", "rwlog_groups", "acceptance", "evidence_levels", "unchecked",
+    "created_at"
   ],
   "properties": {
-    "schema": {"const": 1},
-    "request": {"type": "string"},
-    "task_id": {"type": "string"},
-    "git_revision": {"type": ["string", "null"]},
-    "profile": {"type": ["object", "null"]},
-    "game_version": {"type": ["string", "null"]},
-    "dll_hashes": {"type": "object", "additionalProperties": {"type": "string"}},
+    "operation": {"const": "rimreceipt.collect"},
+    "status": {"const": "collected"},
+    "ok": {"const": true},
+    "truncated": {"const": false},
+    "command_exit_code": {"const": 0},
+    "request": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "git_revision": {"type": ["string", "null"], "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
+    "profile": {"anyOf": [{"$ref": "#/$defs/profile"}, {"type": "null"}]},
+    "dll_hashes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/hash"}},
     "decomp_snapshot": {"type": ["string", "null"]},
-    "evidence_ids": {"type": "array", "items": {"type": "string"}},
-    "task_trace": {"type": ["object", "null"]},
-    "plan": {"type": ["object", "null"]},
-    "changed_files": {"type": "array", "items": {"type": "string"}},
-    "diff_hash": {"type": ["string", "null"]},
-    "commands": {"type": "array", "items": {"type": "string"}},
-    "results": {"type": "array", "items": {"type": "object"}},
-    "acceptance": {"type": ["object", "null"]},
-    "unknowns": {"type": "array", "items": {"type": "string"}},
+    "evidence_ids": {"$ref": "#/$defs/strings"},
+    "task_trace": {"$ref": "#/$defs/optional_result"},
+    "plan": {"$ref": "#/$defs/optional_result"},
+    "changed_files": {"$ref": "#/$defs/strings"},
+    "diff_hash": {"anyOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+    "commands": {"$ref": "#/$defs/strings"},
+    "results": {"$ref": "#/$defs/report_list"},
+    "rwfind_results": {"$ref": "#/$defs/report_list"},
+    "rwcheck_results": {"$ref": "#/$defs/report_list"},
+    "build_result": {"$ref": "#/$defs/optional_result"},
+    "rwtest_result": {"$ref": "#/$defs/optional_result"},
+    "rwlog_groups": {"type": "array", "items": {"$ref": "#/$defs/evidence_record"}},
+    "acceptance": {"$ref": "#/$defs/optional_result"},
     "created_at": {"type": "string", "format": "date-time"}
   },
-  "additionalProperties": true
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "profile": {
+      "type": "object",
+      "required": ["path", "sha256", "game_version"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^/"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "game_version": {"const": "1.6"}
+      },
+      "additionalProperties": false
+    },
+    "line_range": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"type": "integer", "minimum": 1}
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["operation", "input_path", "source_kind"],
+      "properties": {
+        "operation": {"type": "string", "minLength": 1},
+        "profile": {"$ref": "#/$defs/profile"},
+        "isolated_profile": {"$ref": "#/$defs/profile"},
+        "input_path": {"type": "string", "pattern": "^/"},
+        "input_sha256": {"$ref": "#/$defs/hash"},
+        "source_kind": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1},
+        "line_range": {"$ref": "#/$defs/line_range"},
+        "assembly_path": {"type": "string", "pattern": "^/"},
+        "assembly_sha256": {"$ref": "#/$defs/hash"},
+        "parser_version": {"type": "string", "minLength": 1},
+        "tool_version": {"type": "string", "minLength": 1},
+        "tool_sha256": {"$ref": "#/$defs/hash"},
+        "load_folders_input": {"$ref": "#/$defs/provenance"}
+      },
+      "dependentRequired": {
+        "assembly_path": ["assembly_sha256", "input_sha256"],
+        "assembly_sha256": ["assembly_path"]
+      },
+      "additionalProperties": true
+    },
+    "evidence_record": {
+      "type": "object",
+      "properties": {
+        "evidence_id": {"type": "string", "minLength": 1},
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "line_range": {"$ref": "#/$defs/line_range"},
+        "attribution": {"enum": ["verified", "unverified", "incomplete", "changed_during_read"]}
+      },
+      "dependentRequired": {"provenance": ["evidence_id"]},
+      "additionalProperties": true
+    },
+    "evidence_levels": {
+      "type": "object",
+      "required": [
+        "syntax_valid", "references_valid", "compiled", "load_tested",
+        "runtime_tested", "save_reload_tested", "visual_tested"
+      ],
+      "properties": {
+        "syntax_valid": {"type": "boolean"},
+        "references_valid": {"type": "boolean"},
+        "compiled": {"type": "boolean"},
+        "load_tested": {"type": "boolean"},
+        "runtime_tested": {"type": "boolean"},
+        "save_reload_tested": {"type": "boolean"},
+        "visual_tested": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "envelope": {
+      "type": "object",
+      "required": [
+        "schema", "ok", "operation", "status", "result_count", "truncated",
+        "results", "evidence", "warnings", "unknowns"
+      ],
+      "properties": {
+        "schema": {"const": 1},
+        "ok": {"type": "boolean"},
+        "operation": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "minLength": 1},
+        "command_exit_code": {"type": "integer", "minimum": 0},
+        "result_count": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"},
+        "results": {
+          "type": "array",
+          "items": {"anyOf": [{"$ref": "#/$defs/evidence_record"}, {"type": "string"}]}
+        },
+        "evidence": {"type": "array", "items": {"type": ["string", "object"]}},
+        "warnings": {"$ref": "#/$defs/strings"},
+        "unknowns": {"$ref": "#/$defs/strings"},
+        "unchecked": {"$ref": "#/$defs/strings"},
+        "evidence_levels": {"$ref": "#/$defs/evidence_levels"},
+        "provenance": {"$ref": "#/$defs/provenance"}
+      },
+      "additionalProperties": true
+    },
+    "external_report": {
+      "type": "object",
+      "required": ["schema"],
+      "properties": {"schema": {"const": 1}, "unknowns": {"$ref": "#/$defs/strings"}},
+      "anyOf": [
+        {
+          "required": ["operation", "status", "load_tested", "runtime_tested", "save_reload_tested", "reasons"],
+          "properties": {
+            "operation": {"const": "rwaccept.run"},
+            "status": {"enum": ["PASS", "FAIL", "BLOCKED"]},
+            "load_tested": {"type": "boolean"},
+            "runtime_tested": {"type": "boolean"},
+            "save_reload_tested": {"type": "boolean"},
+            "reasons": {"type": "array"}
+          }
+        },
+        {
+          "required": ["game_version", "target_framework", "mod_dll", "input_dlls", "command"],
+          "properties": {
+            "game_version": {"const": "1.6"},
+            "target_framework": {"const": "net472"},
+            "mod_dll": {
+              "type": "object", "required": ["name", "sha256"],
+              "properties": {"name": {"type": "string"}, "sha256": {"$ref": "#/$defs/hash"}}
+            },
+            "input_dlls": {"type": "object"},
+            "command": {"$ref": "#/$defs/strings"}
+          }
+        },
+        {
+          "required": ["save_name", "save_reload_passed", "assertions"],
+          "properties": {
+            "save_name": {"type": "string", "pattern": "\\S"},
+            "save_reload_passed": {"type": "boolean"},
+            "assertions": {"type": "array"}
+          }
+        },
+        {
+          "required": ["target", "operation", "xpath"],
+          "properties": {
+            "target": {"type": "object"},
+            "operation": {"enum": ["add", "replace", "remove", "set", "insert"]},
+            "xpath": {"type": "string"}
+          }
+        }
+      ]
+    },
+    "result_report": {
+      "type": "object",
+      "required": ["operation", "file", "sha256", "report"],
+      "properties": {
+        "operation": {"type": "string", "minLength": 1},
+        "file": {"type": "string", "pattern": "^/"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "report": {"anyOf": [{"$ref": "#/$defs/envelope"}, {"$ref": "#/$defs/external_report"}]}
+      },
+      "additionalProperties": false
+    },
+    "report_list": {"type": "array", "items": {"$ref": "#/$defs/result_report"}},
+    "optional_result": {"anyOf": [{"$ref": "#/$defs/result_report"}, {"type": "null"}]}
+  }
 }

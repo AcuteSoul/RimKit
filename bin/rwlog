@@ -13,8 +13,8 @@ Ideas taken from RimWorldForge (storm collapse, Harmony wrapper de-mangling, pha
 RimDiag (event grouping, normalisation, category -> next check, impact ranking).
 A clean log is NOT proof the mod works. Always test in game.
 """
-import argparse, hashlib, json, os, re, sys
-from rwjson import envelope
+import argparse, hashlib, os, re, sys
+from rwjson import JsonArgumentParser, emit, envelope, error, provenance, sha256, with_evidence, with_levels
 
 HOME = os.path.expanduser("~")
 LOGDIR = f"{HOME}/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios"
@@ -59,7 +59,7 @@ NOISE = [
 PHASE = {"xpath": "patching", "xml_field": "def_parse", "def_config": "def_parse", "def_load": "def_parse", "cross_ref": "def_resolve",
           "type_missing": "def_parse", "harmony": "mod_init", "init": "mod_init", "api_signature": "mod_init",
           "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 
 def norm(s):
     s = WRAP.sub(lambda m: m.group("m"), s)
@@ -139,13 +139,142 @@ def frames(ev, k=4):
         if len(out) >= k: break
     return out
 
+def snapshot(path, operation):
+    def identity(stat):
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    with open(path, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        raw = stream.read()
+        after = os.fstat(stream.fileno())
+    try:
+        current = os.stat(path)
+        changed = (identity(before) != identity(after) or identity(after) != identity(current)
+                   or len(raw) != after.st_size)
+    except FileNotFoundError:
+        changed = True
+
+    issues = []
+    try:
+        body = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        body = raw.decode("utf-8", errors="replace")
+        issues.append("invalid UTF-8 bytes were replaced")
+    if not body.strip():
+        issues.append("log snapshot is empty")
+    if raw and not raw.endswith((b"\n", b"\r")):
+        issues.append("log snapshot ends without a line terminator")
+    if b"\x00" in raw:
+        issues.append("log snapshot contains NUL bytes")
+    groups, order, start = parse(body.splitlines())
+    for number, group in enumerate(sorted(groups.values(), key=lambda g: (-g["score"], g["line"])), 1):
+        group["id"] = f"G{number}"
+    origin = provenance(operation, "player_log", path, sha256(raw), parser_version=PARSER_VERSION)
+    snapshot_row = with_evidence({"session_start_line": start + 1}, origin)
+    if changed:
+        attribution = "changed_during_read"
+    elif issues or any(group["incomplete"] for group in groups.values()):
+        attribution = "incomplete"
+    else:
+        attribution = "verified"
+    return groups, order, snapshot_row, issues, attribution
+
+
+def log_report(args, path):
+    operation = "rwlog.show" if args.show else "rwlog.summary"
+    if args.diff:
+        operation = "rwlog.diff"
+    paths = args.diff or [path]
+    try:
+        snapshots = [snapshot(path, operation) for path in paths]
+    except OSError as exc:
+        status = "source_missing" if isinstance(exc, FileNotFoundError) else "tool_failure"
+        return error(operation, status, str(exc), checked_sources=list(paths),
+                     unknowns=["log snapshot could not be read"])
+
+    groups, order, latest, _, attribution = snapshots[-1]
+    unknowns = ["runtime attribution requires a verified source or scenario"]
+    issues = [issue for _, _, _, issues, _ in snapshots for issue in issues]
+    changed = any(state == "changed_during_read" for *_, state in snapshots)
+    incomplete = bool(issues) or any(
+        group["incomplete"] for parsed, *_ in snapshots for group in parsed.values())
+    unknowns.extend(issues)
+    if changed:
+        attribution = "changed_during_read"
+        unknowns.append("log changed during read")
+    elif incomplete:
+        attribution = "incomplete"
+    if incomplete and not issues:
+        unknowns.append("at least one log event exceeded the evidence cap")
+
+    gl = sorted((groups[key] for key in order), key=lambda group: (-group["score"], group["line"]))
+    if args.grep:
+        gl = [g for g in gl if args.grep.lower() in "\n".join(g["evidence"]).lower()]
+        unknowns.append("groups outside the text filter were excluded")
+
+    def record(group, snap=latest, full=False, **extra):
+        block = group["evidence"]
+        line_range = [group["line"], group["line"] + len(block) - 1]
+        origin = {**snap["provenance"], "line_range": line_range}
+        state = ("changed_during_read" if changed else "incomplete"
+                 if group["incomplete"] or issues else "unverified")
+        values = {key: value for key, value in group.items() if key != "evidence"}
+        values.update(extra, frames=frames(block), line_range=line_range, attribution=state)
+        if full:
+            values["evidence"] = block
+        # The display ID can change if the selected operation filters the same snapshot.
+        row = with_evidence({key: value for key, value in values.items() if key != "id"}, origin)
+        return {**row, "id": group["id"]}
+
+    truncated = False
+    if args.diff:
+        old, _, older, _, _ = snapshots[0]
+        new = [record(group, change="new") for group in gl
+               if group["fp"] not in old and (args.all or not group["noise"])]
+        gone = [record(group, older, change="gone") for key, group in old.items()
+                if key not in groups and (args.all or not group["noise"])
+                and (not args.grep or args.grep.lower() in "\n".join(group["evidence"]).lower())]
+        more = [record(group, change="more", old_count=old[group["fp"]]["count"])
+                for group in gl if group["fp"] in old and group["count"] >= 5
+                and group["count"] > old[group["fp"]]["count"] * 2]
+        truncated = any(len(category) > args.top for category in (new, gone, more))
+        rows = new[:args.top] + gone[:args.top] + more[:args.top]
+    elif args.show:
+        rows = [record(group, full=True) for group in gl if group["id"].lower() == args.show.lower()]
+    else:
+        rows = [record(group) for group in gl if args.all or not group["noise"]]
+
+    if changed or issues or (incomplete and not rows):
+        status = "unchecked"
+    elif args.show and not rows:
+        status = "not_found"
+        unknowns.append(f"group {args.show!r} was absent from the selected log groups")
+    else:
+        status = "found" if rows or truncated else "clean"
+    origin = latest["provenance"]
+    return envelope(
+        operation, status, results=rows, truncated=truncated,
+        evidence=[item["evidence_id"] for item in rows] + [item[2]["evidence_id"] for item in snapshots],
+        unknowns=unknowns, log=paths[-1], input_sha256=origin["input_sha256"],
+        input_hash=origin["input_sha256"], parser_version=PARSER_VERSION,
+        session_start_line=latest["session_start_line"], snapshot_id=latest["evidence_id"],
+        snapshots=[item[2] for item in snapshots], groups=rows, provenance=origin,
+        attribution=attribution, incomplete=incomplete, changed_during_read=changed)
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = JsonArgumentParser("rwlog", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("log", nargs="?"); ap.add_argument("--prev", action="store_true")
     ap.add_argument("--show"); ap.add_argument("--grep"); ap.add_argument("--all", action="store_true")
     ap.add_argument("--json", action="store_true"); ap.add_argument("--top", type=int, default=12)
     ap.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"))
     a = ap.parse_args()
+    path = a.log or f"{LOGDIR}/{'Player-prev.log' if a.prev else 'Player.log'}"
+    if a.json:
+        if a.top < 0 or a.diff and a.show:
+            ap.error("--top must be non-negative and --diff cannot be used with --show")
+        report = with_levels(log_report(a, path))
+        return emit(report, 2 if report["status"] in {"not_found", "source_missing", "tool_failure"} else None)
 
     if a.diff:
         g1, _, _ = parse(read(a.diff[0])); g2, _, _ = parse(read(a.diff[1]))
@@ -158,18 +287,8 @@ def main():
         for o, g in more[:a.top]: print(f"~ x{o['count']}->x{g['count']} [{g['cat']}] {g['head'][:120]}")
         return
 
-    path = a.log or f"{LOGDIR}/{'Player-prev.log' if a.prev else 'Player.log'}"
     if not os.path.isfile(path): print(f"FAIL no log: {path}"); sys.exit(2)
-    before = os.stat(path)
-    with open(path, "rb") as stream:
-        raw = stream.read()
-    after = os.stat(path)
-    changed_during_read = (
-        before.st_size != after.st_size
-        or before.st_mtime_ns != after.st_mtime_ns
-    )
-    input_hash = hashlib.sha256(raw).hexdigest()
-    lines = raw.decode("utf-8", errors="replace").splitlines()
+    lines = read(path)
     groups, order, start = parse(lines)
     gl = [groups[f] for f in order]
     gl.sort(key=lambda g: (-g["score"], g["line"]))
@@ -184,25 +303,6 @@ def main():
         if not g: print(f"FAIL no group {a.show}"); sys.exit(2)
         print(f"{g['id']} x{g['count']} line {g['line']} [{g['cat']}]\nNEXT: {g['hint']}\n---")
         print("\n".join(g["evidence"])); return
-
-    if a.json:
-        selected = [{k: v for k, v in g.items() if k != "evidence"} |
-                    {"frames": frames(g["evidence"]),
-                     "line_range": [g["line"], g["line"] + len(g["evidence"]) - 1],
-                     "evidence_id": f"log-{g['fp']}",
-                     "attribution": "unverified",
-                     "incomplete": g["incomplete"]}
-                    for g in (gl if a.all else real)]
-        status = "found" if selected else "clean"
-        payload = envelope(
-            "rwlog.summary", status, result_count=len(selected),
-            results=selected, evidence=[item["evidence_id"] for item in selected],
-            unknowns=["runtime attribution requires a verified source or scenario"],
-            log=path, input_sha256=input_hash, parser_version=PARSER_VERSION,
-            session_start_line=start + 1, groups=selected,
-            incomplete=any(item["incomplete"] for item in selected),
-            changed_during_read=changed_during_read)
-        print(json.dumps(payload, ensure_ascii=False, indent=1)); return
 
     tot = sum(g["count"] for g in real)
     print(f"{os.path.basename(path)}: session from line {start+1}, {len(lines)} lines | {len(real)} error groups ({tot} events), {len(nz)} noise groups hidden")
@@ -221,4 +321,4 @@ def main():
     if not real: print("No errors in this session. Not proof the mod works: test in game.")
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -249,14 +249,14 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             "}\npublic class FixtureThingComp {\n}\n")
         missing = self.tool("rwfind", "--json", "Fixture",
                             RIMWORLD_DECOMP=source)
-        self.assertEqual(missing.returncode, 0)
+        self.assertEqual(missing.returncode, 1)
         report = json.loads(missing.stdout)
         self.assertEqual(report["status"], "not_found")
         self.assertIn("FixtureThing", report["suggestions"])
 
         no_source = self.tool("rwfind", "--json", "FixtureThing",
                               RIMWORLD_DECOMP=self.root / "absent")
-        self.assertEqual(no_source.returncode, 0)
+        self.assertEqual(no_source.returncode, 1)
         self.assertEqual(json.loads(no_source.stdout)["status"], "source_missing")
 
     def test_rwfind_json_member_lookup_reports_truncation(self):
@@ -409,7 +409,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(result.returncode, 1)
         report = json.loads(result.stdout)
         self.assertEqual(report["operation"], "rwfind.signature")
-        self.assertEqual(report["status"], "tool_failure")
+        self.assertEqual(report["status"], "source_missing")
 
     def test_rwfind_json_dll_result_count_counts_records(self):
         helper = self.root / ".dotnet/tools/ilspycmd"
@@ -433,15 +433,18 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         source.mkdir()
         (source / "Thing.cs").write_text("public class TraceThing {}\n")
         result = self.tool("rimtrace.py", "trace", "local.target", "TraceThing")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["operation"], "rimcode.trace")
-        self.assertEqual(report["status"], "found")
+        self.assertEqual(report["status"], "unchecked")
         trace = report["results"][0]
         self.assertEqual(trace["possible_owner"]["status"], "UNKNOWN")
         self.assertTrue(trace["unknowns"])
 
     def test_rimtrace_json_propagates_scoped_not_found(self):
+        source = self.target / "Source"
+        source.mkdir()
+        (source / "Thing.cs").write_text("public class TraceThing {}\n")
         result = self.tool("rimtrace.py", "trace", "local.target", "MissingTerm")
         self.assertEqual(result.returncode, 1)
         report = json.loads(result.stdout)
@@ -449,7 +452,12 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
 
     def test_rimreceipt_collects_hashed_command_reports(self):
         report = self.root / "rwfind.json"
-        report.write_text('{"schema": 1, "operation": "rwfind.type"}\n')
+        source = self.root / "decomp"
+        source.mkdir()
+        (source / "Thing.cs").write_text("public class FixtureThing {}\n")
+        lookup = self.tool("rwfind", "--json", "FixtureThing", RIMWORLD_DECOMP=source)
+        self.assertEqual(lookup.returncode, 0, lookup.stderr)
+        report.write_text(lookup.stdout)
         output = self.root / "receipt.json"
         result = self.tool(
             "rimreceipt.py", "--request", "fixture task", "--task-id", "t-1",

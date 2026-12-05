@@ -10,9 +10,7 @@ The default startup check looks for a stable log and a live process; supply
 --ready to require a known log marker. It does not prove gameplay.
 Pickle runs in a window and needs installed Pickle and its dependencies.
 """
-import argparse
 import fcntl
-import hashlib
 import heapq
 import json
 import os
@@ -27,7 +25,9 @@ from pathlib import Path
 
 from lxml import etree
 from rwprofile import CONFIG, GAME, Profile, package_ids
-from rwjson import envelope, error
+from rwjson import (JsonArgumentParser, emit, envelope, error, file_hash,
+                    profile_provenance, provenance, sha256, validate_envelope,
+                    with_evidence, with_levels)
 
 
 RWLOG = Path(__file__).resolve().with_name("rwlog")
@@ -136,16 +136,25 @@ def observe(proc, log, args):
 
 def pickle_verdict(path, expected):
     try:
-        report = json.loads(path.read_text())
-        outcomes = {s["name"]: s["outcome"] for s in report["scenarios"]}
-        if report["exitReason"] == "passed" and report["failed"] == 0 and outcomes.get(expected) == "Passed":
-            return None
+        raw = path.read_bytes()
+        report = json.loads(raw)
+        outcomes = [s["outcome"] for s in report["scenarios"] if s["name"] == expected]
+        evidence = {
+            "expected_scenario": expected,
+            "matched_scenario": expected if len(outcomes) == 1 else None,
+            "outcome": outcomes[0] if len(outcomes) == 1 else None,
+            "path": str(path),
+            "sha256": sha256(raw),
+        }
+        if report["exitReason"] == "passed" and type(report["failed"]) is int and report["failed"] == 0:
+            if outcomes == ["Passed"]:
+                return None, evidence
     except (OSError, ValueError, KeyError, TypeError):
-        return "Pickle report missing or invalid"
-    return f"Pickle did not pass expected scenario {expected!r}"
+        return "Pickle report missing or invalid", None
+    return f"Pickle did not pass expected scenario {expected!r}", evidence
 
 
-def run(directory, mod, needs_link, args):
+def run(directory, mod, needs_link, args, selected_profile):
     log = directory / "Player.log"
     link = None
     cmd = [str(GAME / "RimWorldLinux"), f"-savedatafolder={directory}", "-logFile", str(log)]
@@ -178,23 +187,52 @@ def run(directory, mod, needs_link, args):
         print(f"stopped: {why}" + (f" (code {code})" if code is not None else ""))
     failures = []
     groups = None
+    pickle_evidence = None
+    scenario_passed = None
+    tool_failure = False
+    log_hash = None
+    readiness = False if args.ready else None
+    log_unknowns = []
+    log_snapshot = None
     if why == "timeout" or (why == "exit" and code != 0):
         failures.append("game exited unsuccessfully or exceeded the time limit")
     if args.pickle is None and why != "idle":
         failures.append("game did not reach the startup observation window")
-    if args.pickle is not None and (problem := pickle_verdict(reports / "summary.json", args.expect)):
-        failures.append(problem)
+    if args.pickle is not None:
+        problem, pickle_evidence = pickle_verdict(reports / "summary.json", args.expect)
+        scenario_passed = problem is None and why == "exit" and code == 0
+        if problem:
+            failures.append(problem)
     if not log.is_file():
         failures.append("no Player.log produced")
     else:
+        raw = log.read_bytes()
+        log_hash = sha256(raw)
         triage = subprocess.run([sys.executable, str(RWLOG), str(log), "--json"],
                                 capture_output=True, text=True)
         try:
-            groups = json.loads(triage.stdout)["groups"] if triage.returncode == 0 else None
+            verdict = validate_envelope(json.loads(triage.stdout))
+            if (not isinstance(verdict.get("groups"), list)
+                    or verdict["operation"] != "rwlog.summary"):
+                raise ValueError("unexpected log triage report")
+            if not json_output:
+                groups = verdict["groups"]
+            elif (verdict.get("input_sha256") != log_hash
+                    or file_hash(log) != log_hash
+                    or verdict.get("changed_during_read") is not False):
+                log_unknowns.append("Player.log changed while collecting run evidence")
+            elif verdict.get("incomplete") is not False:
+                log_unknowns.extend(verdict["unknowns"])
+                log_unknowns.append("Player.log snapshot was incomplete")
+            elif (triage.returncode == 0
+                  and verdict["status"] == ("found" if verdict["groups"] else "clean")):
+                groups = verdict["groups"]
+                log_snapshot = verdict
         except (ValueError, KeyError, TypeError):
-            groups = None
+            pass
         if groups is None:
             failures.append("Player.log triage failed")
+            tool_failure = not log_unknowns
         else:
             if not json_output:
                 print(f"Player.log: {len(groups)} error groups")
@@ -203,8 +241,10 @@ def run(directory, mod, needs_link, args):
             if groups:
                 failures.append("Player.log contains error groups")
         if args.ready:
-            game_log = log.read_text(errors="replace")
-            failures.extend(f"missing readiness marker {text!r}" for text in args.ready if text not in game_log)
+            game_log = raw.decode("utf-8", errors="replace")
+            missing = [text for text in args.ready if text not in game_log]
+            readiness = not missing
+            failures.extend(f"missing readiness marker {text!r}" for text in missing)
     if failures:
         if not json_output:
             for problem in failures:
@@ -216,47 +256,57 @@ def run(directory, mod, needs_link, args):
         if not json_output:
             print("OK startup smoke" + (" (required markers observed)" if args.ready else " (log stability only)"))
     retained = failures or args.keep or args.pickle is not None
-    if retained:
-        if not json_output:
-            print(f"artifacts: {directory}")
-    else:
-        shutil.rmtree(directory)
+    if retained and not json_output:
+        print(f"artifacts: {directory}")
+    status = "tool_failure" if tool_failure else "runtime_failed" if failures else "found"
+    code = 2 if tool_failure and json_output else int(bool(failures))
     if json_output:
-        log_hash = hashlib.sha256(log.read_bytes()).hexdigest() if log.is_file() else None
-        profile_path = os.environ.get("RIMWORLD_MODSCONFIG")
-        profile_hash = None
-        if profile_path and os.path.isfile(profile_path):
-            profile_hash = hashlib.sha256(Path(profile_path).read_bytes()).hexdigest()
-        readiness = bool(args.ready) and log.is_file() and all(
-            text in log.read_text(errors="replace") for text in args.ready)
-        scenario_passed = args.pickle is not None and not failures
-        result = {
-            "process_started": proc is not None,
-            "process_exit_code": code,
+        isolated = directory / "Config/ModsConfig.xml"
+        parser = {"parser_version": log_snapshot["parser_version"]} if log_snapshot else {}
+        origin = provenance(
+            "rwtest.run", "player_log" if log_hash else "isolated_game_run", log if log_hash else mod.path,
+            log_hash, profile=selected_profile,
+            isolated_profile={"path": str(isolated), "sha256": file_hash(isolated),
+                              "game_version": selected_profile["game_version"]}, **parser)
+        load_tested = not failures and why == "idle"
+        runtime_tested = not failures and scenario_passed is True
+        result = with_evidence({
+            "process_started": True,
+            "process_exit_code": proc.returncode,
+            "stop_reason": why,
             "startup_idle": why == "idle",
-            "readiness_marker": readiness,
+            "readiness_marker": readiness is True,
+            "required_markers": args.ready,
             "no_log_errors": groups == [],
             "map_loaded": None,
-            "scenario_passed": scenario_passed if args.pickle is not None else None,
+            "scenario_passed": scenario_passed,
+            "pickle": pickle_evidence,
             "save_reload_passed": None,
             "artifact_path": str(directory) if retained else None,
-            "profile_hash": profile_hash,
+            "profile_hash": selected_profile["sha256"],
             "command": cmd,
             "log_hash": log_hash,
-            "load_tested": why == "idle" and groups == [],
-            "runtime_tested": scenario_passed if args.pickle is not None else False,
-        }
-        status = "found" if not failures else "runtime_failed"
-        unknowns = ["map_loaded and save_reload_passed were not checked"]
-        print(json.dumps(envelope(
-            "rwtest.run", status, result_count=1, results=[result],
-            unknowns=unknowns)))
-    return 1 if failures else 0
+            "log_snapshot_id": log_snapshot.get("snapshot_id") if log_snapshot else None,
+            "load_tested": load_tested,
+            "runtime_tested": runtime_tested,
+            "save_reload_tested": False,
+        }, origin)
+        passed = [name for name in ("load_tested", "runtime_tested") if result[name]]
+        unknowns = ["map presence and save/reload were not checked",
+                    "game version in profile provenance is the configured version", *log_unknowns]
+        if not args.ready:
+            unknowns.append("no readiness marker was requested")
+        emit(with_levels(envelope(
+            "rwtest.run", status, results=[result], evidence=[result["evidence_id"]],
+            warnings=failures, unknowns=unknowns), *passed), code)
+    if not retained:
+        shutil.rmtree(directory)
+    return code
 
 
 def main():
     global json_output
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = JsonArgumentParser("rwtest.run", description=__doc__)
     ap.add_argument("moddir")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--max", type=int, default=240)
@@ -272,11 +322,29 @@ def main():
     json_output = args.json
     if (args.pickle is None) != (args.expect is None):
         ap.error("--pickle and --expect must be supplied together")
+    if json_output and any(not value.strip() for value in (args.pickle, args.expect, *args.ready)
+                           if value is not None):
+        ap.error("scenario, filter and readiness values must be non-empty")
     if args.max <= 0 or args.idle <= 0:
         ap.error("--max and --idle must be positive")
 
+    profile_path = Path(CONFIG).expanduser().resolve()
+    selected_profile = None
+    profile_loaded = False
+    operation = "rwtest.plan" if args.dry else "rwtest.run"
     try:
-        profile = Profile()
+        digest = file_hash(profile_path) if json_output else None
+        profile = Profile(profile_path) if json_output else Profile()
+        if json_output and profile.version != "1.6":
+            raise ValueError(f"unsupported profile version {profile.version}")
+        profile_loaded = True
+        if json_output:
+            if file_hash(profile_path) != digest:
+                return emit(with_levels(error(operation, "stale_index",
+                                              f"profile changed during selection: {profile_path}")), 2)
+            selected_profile = profile_provenance(profile, digest)
+        if json_output and not Path(args.moddir).is_dir():
+            return emit(with_levels(error(operation, "invalid_input", f"no mod directory: {args.moddir}")), 2)
         mod = profile.resolve(str(Path(args.moddir).resolve()))
         if json_output:
             mod.folders(profile.release, profile.active | {mod.id})
@@ -291,10 +359,12 @@ def main():
             print(f"mod {mod.id} | load order: {', '.join(order)}")
         if args.dry:
             if json_output:
-                print(json.dumps(envelope(
-                    "rwtest.plan", "found", result_count=1,
-                    results=[{"mod": mod.id, "load_order": order,
-                              "link_needed": not copies}],
+                about = mod.path / "About/About.xml"
+                row = with_evidence({"mod": mod.id, "load_order": order, "link_needed": not copies},
+                                    provenance(operation, "mod_metadata", about, file_hash(about),
+                                               profile=selected_profile))
+                return emit(with_levels(envelope(
+                    operation, "found", results=[row], evidence=[row["evidence_id"]],
                     unknowns=["game process was not started"])))
             else:
                 print(f"DRY order: {order}")
@@ -313,20 +383,13 @@ def main():
             write_config(directory, profile, order)
             if not json_output:
                 print(f"running: {directory}", flush=True)
-            return run(directory, mod, not copies, args)
+            return run(directory, mod, not copies, args, selected_profile)
     except (OSError, ValueError, CycleError, etree.XMLSyntaxError) as exc:
         if json_output:
-            profile_path = os.environ.get("RIMWORLD_MODSCONFIG", str(CONFIG))
-            status = setup_error_status(str(exc))
-            if isinstance(exc, etree.XMLSyntaxError):
-                error_path = getattr(exc, "filename", None)
-                if error_path and os.path.realpath(error_path) == os.path.realpath(profile_path):
-                    status = "profile_missing"
-                else:
-                    status = "tool_failure"
-            elif isinstance(exc, OSError) and not os.path.isfile(profile_path):
-                status = "profile_missing"
-            print(json.dumps(error("rwtest.run", status, str(exc))))
+            status = setup_error_status(str(exc)) if profile_loaded else "profile_missing"
+            return emit(with_levels(error(
+                "rwtest.run", status, str(exc), requested_profile=str(profile_path),
+                unknowns=["run evidence could not be collected"])), 2)
         else:
             print(f"FAIL {exc}", file=sys.stderr)
         return 2

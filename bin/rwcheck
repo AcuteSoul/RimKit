@@ -10,16 +10,17 @@
 Default XML corpus: Core + DLCs + ExtraMod. Set RIMWORLD_MODSCONFIG (or use
 --profile PATH before the subcommand) to check the installed mods in that load
 order. Static checks do not run earlier mods' patches or the game loader.
-Use --json before cs or csproj for structured compiler diagnostics.
+Use --json for structured diagnostics and evidence.
 """
-import glob, json, os, re, subprocess, sys, tempfile, shutil
+import glob, os, re, subprocess, sys, tempfile, shutil
 import contextlib
 import io
 from copy import deepcopy
+from pathlib import Path
 
 from lxml import etree
 from rwprofile import Profile, read_xml
-from rwjson import envelope, error
+from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, with_evidence, with_levels
 
 HOME = os.path.expanduser("~")
 STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
@@ -50,23 +51,28 @@ CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
 
 json_output = False
 json_operation = None
+selected_profile = None
 
 
-def fail(msg):
+class CheckFailure(ValueError):
+    def __init__(self, message, status, code):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def fail(msg, status="invalid_input", code=1):
     if json_output:
-        print(json.dumps(error(json_operation or "rwcheck", "invalid_input", msg,
-                               exit_code=None, diagnostics=[], error=msg)))
-    else:
-        print("FAIL " + msg)
-    sys.exit(1)
-
+        raise CheckFailure(msg, status, code)
+    print("FAIL " + msg)
+    sys.exit(code)
 
 
 DIAGNOSTIC = re.compile(r"^(.*?)\s*:\s*(warning|error)\s+(\w+):\s*(.*?)\s*$")
 POSITION = re.compile(r"^(.*?)\((\d+)(?:,(\d+)(?:,\d+,\d+)?)?\)$")
 
 
-def report_build(proc, success, source_paths=None):
+def report_build(proc, success, inputs, source_paths=None, dll_hashes=None):
     diagnostics = []
     seen = set()
     output = proc.stdout + proc.stderr
@@ -89,16 +95,33 @@ def report_build(proc, success, source_paths=None):
                                 line=int(line_number) if line_number else None,
                                 column=int(column) if column else None, message=message))
     if json_output:
-        status = "compiled" if proc.returncode == 0 else "tool_failure"
-        result = envelope(json_operation or "rwcheck", status,
-                          result_count=len(diagnostics), results=diagnostics,
-                          exit_code=proc.returncode, diagnostics=diagnostics,
-                          syntax_valid=proc.returncode == 0,
-                          references_valid=proc.returncode == 0,
-                          compiled=proc.returncode == 0, unchecked=[])
+        passed = []
+        if proc.returncode == 0:
+            passed.extend(("syntax_valid", "compiled"))
+            if not any(d["code"] in {"MSB3243", "MSB3245", "MSB3268", "MSB3277"}
+                       for d in diagnostics):
+                passed.append("references_valid")
+        evidence_rows = [with_evidence(
+            {"check": "compiler", "exit_code": proc.returncode, "checked_dlls": dll_hashes or {}},
+            origin) for origin in inputs]
+        source_provenance = {origin["input_path"]: origin for origin in inputs}
+        for index, diagnostic in enumerate(diagnostics):
+            origin = source_provenance.get(str(Path(diagnostic["file"]).resolve()))
+            if origin is not None:
+                line = diagnostic["line"]
+                diagnostics[index] = with_evidence(
+                    diagnostic, {**origin, **({"line": line} if line is not None else {})})
+        ids = [row["evidence_id"] for row in evidence_rows + diagnostics if "evidence_id" in row]
+        result = with_levels(envelope(
+            json_operation, "compiled" if proc.returncode == 0 else "tool_failure",
+            results=diagnostics, evidence=ids,
+            compiler_evidence=evidence_rows, dll_hashes=dll_hashes or {},
+            exit_code=proc.returncode, diagnostics=diagnostics,
+            **{name: name in passed for name in ("syntax_valid", "references_valid", "compiled")}),
+            *passed)
         if proc.returncode and not diagnostics:
             result["output_tail"] = output[-1000:]
-        print(json.dumps(result, ensure_ascii=False))
+        return emit(result, int(proc.returncode != 0))
     elif proc.returncode == 0:
         print(success)
     else:
@@ -120,33 +143,60 @@ def cmd_cs(args):
     extra = "--extra" in args
     src = [a for a in args if not a.startswith("--")]
     if not src: fail("no file")
+    if json_output and any(arg.startswith("--") and arg != "--extra" for arg in args):
+        fail("unknown cs option")
     files = []
     for s in src:
         files += sorted(glob.glob(s + "/**/*.cs", recursive=True)) if os.path.isdir(s) else [s]
     for f in files:
         if not os.path.isfile(f): fail(f"file not found: {f} (create it first)")
     if not files: fail("no .cs files found")
+    dll_hashes = {}
+    if json_output:
+        refs = [Path(MANAGED) / f"{name}.dll" for name in (
+            "Assembly-CSharp", "UnityEngine.CoreModule", "UnityEngine.IMGUIModule",
+            "UnityEngine.TextRenderingModule")]
+        refs.append(Path(HARMONY))
+        if extra:
+            refs.append(Path(ExtraMod_DLL))
+        if missing := [str(path) for path in refs if not path.is_file()]:
+            fail(f"missing compiler references: {', '.join(missing)}", "source_missing")
+        dll_hashes = {str(path.resolve()): file_hash(path) for path in refs}
     d = tempfile.mkdtemp(prefix="rwcheck-")
     try:
         ref = f'<Reference Include="ExtraMod"><HintPath>{ExtraMod_DLL}</HintPath></Reference>' if extra else ""
         open(d + "/t.csproj", "w").write(CSPROJ.format(m=MANAGED, h=HARMONY, extra=ref))
-        source_paths = {}
+        source_paths, inputs = {}, []
         for i, f in enumerate(files):
             name = f"{i}_{os.path.basename(f)}"
             source_paths[name] = f
-            shutil.copy(f, f"{d}/{name}")
+            staged = shutil.copy(f, f"{d}/{name}")
+            if json_output:
+                inputs.append(provenance(json_operation, "csharp_source", f, file_hash(staged)))
         p = subprocess.run([DOTNET, "build", "-nologo", "-v", "q", "-clp:NoSummary"], cwd=d,
                            capture_output=True, text=True, timeout=300,
                            env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"})
-        report_build(p, "OK compiled", source_paths)
+        if any(file_hash(path) != digest for path, digest in dll_hashes.items()):
+            fail("a compiler reference changed during build", "stale_index")
+        return report_build(p, "OK compiled", inputs, source_paths, dll_hashes)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
 def cmd_csproj(args):
-    p = subprocess.run([DOTNET, "build", "-nologo", "-v", "q", "-clp:NoSummary", args[0]],
-                       capture_output=True, text=True, timeout=600,
+    inputs = []
+    options = []
+    if json_output:
+        path = Path(args[0])
+        if not path.is_file() or path.suffix.casefold() != ".csproj":
+            fail(f"expected a .csproj file: {path}")
+        inputs.append(provenance(json_operation, "csharp_project", path, file_hash(path)))
+        options.append("--no-incremental")
+    p = subprocess.run([DOTNET, "build", "-nologo", "-v", "q", "-clp:NoSummary",
+                        *options, args[0]], capture_output=True, text=True, timeout=600,
                        env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"})
-    report_build(p, "OK built")
+    if inputs and file_hash(args[0]) != inputs[0]["input_sha256"]:
+        fail("project file changed during build", "stale_index")
+    return report_build(p, "OK built", inputs)
 
 
 _data = {}
@@ -162,9 +212,11 @@ def game_data():
         mods = []
         roots = glob.glob(GAME + "/Data/*/Defs") + [ExtraMod_DEFS]
         files = [f for root in roots for f in sorted(glob.glob(root + "/**/*.xml", recursive=True))]
+    read_files = []
     for f in files:
         try:
             tree = read_xml(f)
+            read_files.append(str(Path(f).resolve()))
         except (OSError, etree.XMLSyntaxError):
             if profile is not None:
                 raise
@@ -181,7 +233,8 @@ def game_data():
         if el.get("Name"): names.add(el.get("Name"))
         dn = el.find("defName")
         if dn is not None and dn.text: names.add(dn.text.strip())
-    _data.update(merged=merged, tags=tags, names=names, mod_names=mod_names)
+    _data.update(merged=merged, tags=tags, names=names, mod_names=mod_names,
+                 checked_sources=read_files)
     return _data
 
 def parse(path):
@@ -192,6 +245,8 @@ def cmd_def(args):
     root = parse(args[0])
     if root.tag != "Defs": fail("root element must be <Defs>")
     g = game_data(); errs = []
+    if json_output and not g["checked_sources"]:
+        fail("no Def XML corpus was available", "source_missing")
     own = {el.get("Name") for el in root if el.get("Name")} | {el.findtext("defName") for el in root}
     for el in root.iter():
         if isinstance(el.tag, str) and el.tag not in g["tags"] and el.tag != "Defs":
@@ -324,10 +379,14 @@ def cmd_patch(args):
         for operation in ops:
             check_operation(operation, data)
     except CheckIncomplete as exc:
+        if json_output:
+            fail(str(exc), "unchecked", 2)
         print(f"UNCHECKED {exc}")
         sys.exit(2)
     except (ValueError, etree.XPathError) as exc:
         fail(str(exc))
+    if json_output and not data["checked_sources"]:
+        fail("no Def XML corpus was available", "source_missing")
     print(f"OK patch ({len(ops)} top-level operations; checked against raw Defs)")
 
 
@@ -392,69 +451,82 @@ def cmd_mod(args):
     if errs: fail(f"{len(errs)} problem(s)")
     print(f"OK mod ({len(names)} defs, {len(warns)} warning(s)). Next: rwtest {d}")
 
-if __name__ == "__main__":
-    commands = {"cs": cmd_cs, "def": cmd_def, "patch": cmd_patch, "csproj": cmd_csproj, "mod": cmd_mod}
-    args = sys.argv[1:]
-    config = os.environ.get("RIMWORLD_MODSCONFIG")
-    while args:
-        if args[0] == "--json":
-            json_output, args = True, args[1:]
-        elif args[0] == "--profile" and len(args) >= 2:
-            config, args = args[1], args[2:]
-        else:
-            break
-    if len(args) < 2 or args[0] not in commands:
-        print(__doc__); sys.exit(2)
-    json_operation = f"rwcheck.{args[0]}"
+def json_static_check(command, args):
+    source = Path(args[0]) if command != "mod" else Path(args[0]) / "About/About.xml"
+    digest = file_hash(source) if source.is_file() else None
+    output = io.StringIO()
     try:
-        if config and args[0] in ("def", "patch"):
-            profile = Profile(config)
-        if json_output and args[0] not in ("cs", "csproj"):
-            output = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(output):
-                    commands[args[0]](args[1:])
-            except SystemExit:
-                captured = output.getvalue()
-                if json_output:
-                    payload = None
-                    for line in reversed(captured.splitlines()):
-                        try:
-                            candidate = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(candidate, dict) and "schema" in candidate:
-                            payload = candidate
-                            break
-                    if payload is None:
-                        status = "unchecked" if any(
-                            line.startswith("UNCHECKED ")
-                            for line in captured.splitlines()
-                        ) else "tool_failure"
-                        payload = error(json_operation, status,
-                                        captured.strip() or "check failed")
-                    else:
-                        diagnostics = [
-                            line for line in captured.splitlines()
-                            if line.strip() and not line.lstrip().startswith("{")
-                        ]
-                        payload["warnings"] = [
-                            *payload.get("warnings", []), *diagnostics]
-                    print(json.dumps(payload))
-                elif captured:
-                    print(captured, end="")
-                raise
-            unchecked = ["compiled", "load_tested", "runtime_tested"]
-            references_valid = True
-            if args[0] == "mod":
-                references_valid = None
-                unchecked.insert(0, "references_valid")
-            print(json.dumps(envelope(
-                json_operation, "checked", result_count=1,
-                results=[{"output": output.getvalue()}],
-                syntax_valid=True, references_valid=references_valid,
-                compiled=None, unchecked=unchecked)))
-        else:
-            commands[args[0]](args[1:])
+        with contextlib.redirect_stdout(output):
+            commands[command](args)
+    except CheckFailure as exc:
+        payload = error(json_operation, exc.status, str(exc), exit_code=None, diagnostics=[],
+                        error=str(exc))
+        payload["warnings"].extend(output.getvalue().splitlines())
+        return emit(with_levels(payload), exc.code)
+    if digest is not None and file_hash(source) != digest:
+        fail(f"XML input changed during check: {source}", "stale_index")
+    origin = provenance(
+        json_operation, "mod_metadata" if command == "mod" else "xml", source, digest,
+        **({"profile": selected_profile} if selected_profile else {}))
+    row = with_evidence({"output": output.getvalue()}, origin)
+    refs = command in {"def", "patch"}
+    levels = ["syntax_valid"]
+    if refs:
+        levels.append("references_valid")
+    return emit(with_levels(envelope(
+        json_operation, "checked", results=[row], evidence=[row["evidence_id"]],
+        warnings=[line for line in output.getvalue().splitlines() if line.startswith("warn ")],
+        syntax_valid=True, references_valid=True if refs else None, compiled=None,
+        checked_sources=_data.get("checked_sources", [])), *levels))
+
+
+commands = {"cs": cmd_cs, "def": cmd_def, "patch": cmd_patch, "csproj": cmd_csproj, "mod": cmd_mod}
+
+
+def main():
+    global json_output, json_operation, profile, selected_profile
+    args = sys.argv[1:]
+    json_output = "--json" in args
+    args = [arg for arg in args if arg != "--json"]
+    config = os.environ.get("RIMWORLD_MODSCONFIG")
+    if args[:1] == ["--profile"] and len(args) >= 2:
+        config, args = args[1], args[2:]
+    if len(args) < 2 or args[0] not in commands:
+        if json_output:
+            return emit(with_levels(error("rwcheck", "invalid_input", "expected a check and its input")), 2)
+        print(__doc__)
+        return 2
+    command = args[0]
+    json_operation = f"rwcheck.{command}"
+    try:
+        if json_output and command != "cs" and len(args) != 2:
+            fail(f"{command} expects exactly one input")
+        if config and command in ("def", "patch"):
+            if json_output:
+                try:
+                    digest = file_hash(config)
+                    profile = Profile(config)
+                    profile.assert_complete()
+                    if profile.version != "1.6":
+                        raise ValueError(f"unsupported profile version {profile.version}")
+                except (ValueError, OSError, etree.XMLSyntaxError) as exc:
+                    fail(str(exc), "profile_missing")
+                if file_hash(config) != digest:
+                    fail(f"profile changed during check: {config}", "stale_index")
+                selected_profile = profile_provenance(profile, digest)
+            else:
+                profile = Profile(config)
+        if json_output and command in ("def", "patch", "mod"):
+            return json_static_check(command, args[1:])
+        return commands[command](args[1:])
     except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
+        if json_output:
+            status = getattr(exc, "status", "tool_failure")
+            return emit(with_levels(error(json_operation, status, str(exc),
+                                          exit_code=None, diagnostics=[], error=str(exc))),
+                        getattr(exc, "code", 1))
         fail(str(exc))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

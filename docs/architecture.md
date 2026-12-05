@@ -14,6 +14,8 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Isolated game startup and Pickle scenarios | `bin/rwtest` | `rwtest MODDIR`, then `--pickle` for behavior |
 | Acceptance evidence and packaged DLL provenance | `bin/rwaccept.py` | runtime/profile version, preflight DLL digest, readiness, log, Pickle and save/reload report |
 | Player.log grouping and next steps | `bin/rwlog` | `rwlog [LOG]`, `--show`, `--diff` |
+| JSON envelope, evidence IDs and level vocabulary | `bin/rwjson.py` | [JSON contract](json-contract.md) |
+| Trace and receipt collection | `bin/rimtrace.py`, `bin/rimreceipt.py` | checked sources, report hashes, receipt schema |
 | Repeatable model evaluation | `bench/` | benchmark JSON plus independent `rwcheck` output |
 | Reusable mod shape | `templates/` | copy the closest template before writing a new file |
 
@@ -29,7 +31,9 @@ verify that the mod directory's DLL matches the build digest before launch.
 Startup and a readiness marker establish load evidence. A passing named
 Pickle scenario establishes runtime behavior for that scenario, and an
 external report establishes save/reload evidence. The acceptance report
-links the log verdict to a retained Player.log snapshot by hash.
+links the log verdict to a retained Player.log snapshot by hash. Each producer
+owns its observations. The receipt preserves producer reports and their hashes,
+collects supported evidence levels, and records missing or conflicting provenance.
 
 ## Required trace before a mod change
 
