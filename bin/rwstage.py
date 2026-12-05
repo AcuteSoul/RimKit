@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Package a deterministic build as a separate loadable RimWorld 1.6 mod."""
+
+import argparse
+import ctypes
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+from xml.etree import ElementTree
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
+from rwbuild import DLL_NAME, GAME_VERSION, forbidden_name, read_json, sha256, verify_stage
+
+
+BUILD_DIRS = {"assemblies", "bin", "obj", "source", "cache", "build", "staging"}
+BUILD_SUFFIXES = {".cache", ".cs", ".csproj", ".dll", ".pdb", ".sln", ".user"}
+
+
+def read_build_manifest(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"expected a build manifest at {path}")
+    digest = sha256(path)
+    manifest = read_json(path)
+    if sha256(path) != digest:
+        raise ValueError(f"build manifest changed while reading: {path}")
+    if (type(manifest.get("schema")) is not int or manifest["schema"] != 1
+            or manifest.get("game_version") != GAME_VERSION
+            or manifest.get("target_framework") != "net472"):
+        raise ValueError("expected a schema 1 RimWorld 1.6 net472 build manifest")
+    mod = manifest.get("mod_dll")
+    name = mod.get("name") if isinstance(mod, dict) else None
+    dll_hash = mod.get("sha256") if isinstance(mod, dict) else None
+    if (not isinstance(name, str) or not DLL_NAME.fullmatch(name)
+            or not isinstance(dll_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", dll_hash)):
+        raise ValueError("invalid mod_dll name or SHA-256 in build manifest")
+    pins = manifest.get("input_dlls", {})
+    refs = manifest.get("compiler_references", {})
+    if not isinstance(pins, dict) or not all(isinstance(pin, dict) for pin in pins.values()):
+        raise ValueError("invalid input_dlls in build manifest")
+    if not isinstance(refs, dict):
+        raise ValueError("invalid compiler_references in build manifest")
+    dependency_hashes = [*refs.values(), *(pin.get("sha256") for pin in pins.values())]
+    if (forbidden_name(name, pins)
+            or name.casefold() in {"harmony.dll", "unity.dll", "rimworks.pickle.dll"}
+            or dll_hash in dependency_hashes):
+        raise ValueError(f"build manifest names a dependency as the mod DLL: {name}")
+    return manifest, digest
+
+
+def overlaps(first, second):
+    return first.is_relative_to(second) or second.is_relative_to(first)
+
+
+def package_paths(args):
+    from rwprofile import CONFIG, DEFAULT_CONFIG, GAME, WORKSHOP
+
+    staging = args.staging.expanduser().absolute()
+    source = args.source_mod.expanduser().resolve()
+    output = args.output.expanduser().absolute()
+    if staging.is_symlink() or output.is_symlink():
+        raise ValueError("staging and output directories must not be symlinks")
+    staging, output = staging.resolve(), output.resolve()
+    default_steam = Path.home() / ".local/share/Steam/steamapps"
+    protected = (source, staging, GAME.resolve(), WORKSHOP.resolve(),
+                 (default_steam / "common/RimWorld").resolve(),
+                 (default_steam / "workshop/content/294100").resolve(),
+                 CONFIG.resolve(), DEFAULT_CONFIG.parent.parent.resolve())
+    if CONFIG.parent.name == "Config":
+        protected += (CONFIG.parent.with_name("Saves").resolve(),)
+    if any(overlaps(output, path) for path in protected):
+        raise ValueError(f"output overlaps a protected input or game directory: {output}")
+    if not output.parent.is_dir():
+        raise ValueError(f"output parent must exist: {output.parent}")
+    return staging, source, output
+
+
+def copy_payload(source, pending, staging):
+    from rwprofile import version_key
+
+    hashes = {}
+
+    def copy_folder(folder, destination):
+        destination.mkdir(exist_ok=True)
+        for path in sorted(folder.iterdir()):
+            name = path.name.casefold()
+            if (path == staging or name.startswith(".") or name in BUILD_DIRS
+                    or name == "manifest.json" or path.suffix.casefold() in BUILD_SUFFIXES):
+                continue
+            if folder == source and version_key(name) and name != GAME_VERSION:
+                continue
+            target = destination / path.name
+            if path.is_symlink():
+                raise ValueError(f"source content must not be a symlink: {path}")
+            if path.is_dir():
+                copy_folder(path, target)
+            elif path.is_file():
+                shutil.copyfile(path, target)
+                digest = sha256(target)
+                if sha256(path) != digest:
+                    raise ValueError(f"source content changed during packaging: {path}")
+                hashes[path.relative_to(source).as_posix()] = digest
+            else:
+                raise ValueError(f"source content must be a regular file: {path}")
+
+    copy_folder(source, pending)
+    return hashes
+
+
+def include_version_folder(pending):
+    from rwprofile import version_key
+
+    configs = [path for path in pending.iterdir() if path.name.casefold() == "loadfolders.xml"]
+    if not configs:
+        return
+    if len(configs) != 1:
+        raise ValueError("expected at most one LoadFolders.xml")
+    config = configs[0]
+    root = ElementTree.parse(config).getroot()
+    blocks = {node.tag.casefold().removeprefix("v"): node for node in root}
+    selected = blocks.get(GAME_VERSION)
+    if selected is None:
+        older = [key for key in blocks if version_key(key) and version_key(key) <= version_key(GAME_VERSION)]
+        fallback = blocks[max(older, key=version_key)] if older else blocks.get("default")
+        if fallback is None:
+            return  # The game uses its standard root, Common and version layout.
+        selected = ElementTree.SubElement(root, f"v{GAME_VERSION}")
+        selected.extend(fallback.findall("li"))
+
+    entries = selected.findall("li")
+    for entry in entries:
+        folder = (entry.text or "").strip().strip("/\\")
+        if not (pending / folder).resolve().is_relative_to(pending):
+            raise ValueError(f"LoadFolders entry outside source mod: {folder}")
+        if not (pending / folder).is_dir():
+            raise ValueError(f"LoadFolders entry unavailable in packaged mod: {folder}")
+
+    if not any((entry.text or "").strip() == GAME_VERSION and not entry.attrib for entry in entries):
+        ElementTree.SubElement(selected, "li").text = GAME_VERSION
+        ElementTree.ElementTree(root).write(config, encoding="utf-8", xml_declaration=True)
+
+
+def inventory(directory):
+    files, folders = {}, []
+    for path in sorted(directory.rglob("*")):
+        name = path.relative_to(directory).as_posix()
+        if path.is_symlink():
+            raise ValueError(f"unexpected symlink in output: {path}")
+        if path.is_dir():
+            folders.append(name)
+        elif path.is_file():
+            if name != "manifest.json":
+                files[name] = sha256(path)
+        else:
+            raise ValueError(f"unexpected output entry: {path}")
+    return files, folders
+
+
+def publish(pending, output, manifest):
+    # Linux renameat2 provides an atomic directory rename with no replacement,
+    # including when a concurrent writer creates an empty destination directory.
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise ValueError("atomic packaging requires Linux renameat2")
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    if rename(-100, bytes(pending), -100, bytes(output), 1) == 0:  # AT_FDCWD, RENAME_NOREPLACE
+        return
+    error_number = ctypes.get_errno()
+    error = OSError(error_number, "could not publish loadable mod", str(output))
+    if not isinstance(error, FileExistsError):
+        raise error
+    saved_path = output / "manifest.json"
+    if output.is_symlink() or saved_path.is_symlink() or not saved_path.is_file():
+        raise ValueError(f"conflicting output has no owned packaging manifest: {output}")
+    saved = read_json(saved_path)
+    if (not saved.get("created_at")
+            or {**saved, "created_at": manifest["created_at"]} != manifest
+            or inventory(output) != (manifest["output_files"], manifest["output_directories"])):
+        raise ValueError(f"conflicting output differs from expected packaging manifest: {output}")
+
+
+def package(args, argv):
+    staging, source, output = package_paths(args)
+    build_path = staging / "manifest.json"
+    build, build_hash = read_build_manifest(build_path)
+    verify_stage(staging, build)
+    revision = build.get("git_revision")
+    if not isinstance(revision, str) or not revision.strip():
+        raise ValueError("build manifest is missing git_revision")
+    mod = build["mod_dll"]
+    staged_dll = staging / "Assemblies" / mod["name"]
+    relative_dll = Path(GAME_VERSION) / "Assemblies" / mod["name"]
+    if not (source / "About/About.xml").is_file():
+        raise ValueError(f"expected About/About.xml in source mod: {source}")
+
+    with tempfile.TemporaryDirectory(prefix=".rwstage-", dir=output.parent) as temp:
+        pending = Path(temp) / "mod"
+        source_files = copy_payload(source, pending, staging)
+        about = ElementTree.parse(pending / "About/About.xml").getroot()
+        package_id = about.findtext("packageId", "").strip()
+        if about.tag != "ModMetaData" or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+", package_id):
+            raise ValueError("invalid About.xml or packageId (expected a dot-qualified ID)")
+        if not any((li.text or "").strip() == GAME_VERSION for li in about.findall("supportedVersions/li")):
+            raise ValueError("About.xml supportedVersions must include 1.6")
+
+        loadable_dll = pending / relative_dll
+        loadable_dll.parent.mkdir(parents=True)
+        shutil.copyfile(staged_dll, loadable_dll)
+        include_version_folder(pending)
+        output_files, output_dirs = inventory(pending)
+        if output_files[relative_dll.as_posix()] != mod["sha256"] or sha256(build_path) != build_hash:
+            raise ValueError("staged DLL or build manifest changed during packaging")
+        manifest = {
+            "schema": 1,
+            "game_version": GAME_VERSION,
+            "packageId": package_id,
+            "source_mod": {"path": str(source), "sha256": hashlib.sha256(
+                json.dumps(source_files, sort_keys=True).encode()).hexdigest()},
+            "source_files": source_files,
+            "staged_dll": {"path": str(staged_dll), "sha256": mod["sha256"]},
+            "loadable_dll": {"path": relative_dll.as_posix(), "sha256": mod["sha256"]},
+            "build_manifest": {"path": str(build_path), "sha256": build_hash},
+            "output_files": output_files,
+            "output_directories": output_dirs,
+            "git_revision": revision,
+            "command": ["rwstage.py", *argv],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        (pending / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                                               encoding="utf-8")
+        publish(pending, output, manifest)
+    return output / "manifest.json"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("staging", type=Path)
+    parser.add_argument("--source-mod", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--version", required=True)
+    args = parser.parse_args()
+    if args.version != GAME_VERSION:
+        print(f"FAIL unsupported RimWorld version: {args.version}", file=sys.stderr)
+        return 1
+    try:
+        print(package(args, sys.argv[1:]))
+    except (OSError, ValueError, ElementTree.ParseError) as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

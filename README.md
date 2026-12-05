@@ -5,9 +5,8 @@ RimWorld mods. It provides API lookup, deterministic C# builds, XML checks,
 safe file application, isolated startup tests, log triage, reusable templates,
 and an optional OpenCode runner for local models.
 
-The verified and supported profile in this branch is RimWorld 1.6. RimWorld
-1.7 is deliberately outside this branch and is reserved for a future
-migration branch.
+This branch supports RimWorld 1.6 with `net472`, Harmony 2, the Unity game
+assemblies, and Pickle 1.6.
 
 ## Contents
 
@@ -54,17 +53,38 @@ bin/rwbuild.py Source/Example.csproj \
 ### Safe apply and runtime acceptance
 
 `rimapply.py` applies only an owned, hash-checked plan and creates a rollback
-manifest. `rwaccept.py` wraps `rwtest` and requires a matching game/profile
-version, readiness evidence, clean log triage, and any requested Pickle and
-save/reload assertions.
+manifest. For a testable package, run `rwstage.py` after the build.
+
+- **Build staging** contains the compiled DLL and build manifest from
+  `rwbuild.py`.
+- **Loadable mod directory** contains the source mod's metadata and assets,
+  the versioned DLL and a packaging manifest from `rwstage.py`.
+- **Installed mod** is registered through the game's local Mods or Workshop
+  directories. `rwtest` can temporarily link a loadable package for a test.
+
+Install the real 1.6 game and any required mods, including Pickle for named
+scenarios, separately. Run acceptance against the loadable package and pass
+the build staging manifest for an on-disk DLL hash check.
 
 ```sh
 bin/rimapply.py dry-run apply-plan.json
-bin/rwaccept.py /path/to/mod \
+bin/rwstage.py /path/to/staging \
+  --source-mod /path/to/source-mod \
+  --output /path/to/loadable-mod \
+  --version 1.6
+bin/rwcheck mod /path/to/loadable-mod
+bin/rwaccept.py /path/to/loadable-mod \
   --profile /path/to/ModsConfig.xml \
   --version 1.6 \
-  --ready "READY"
+  --build-manifest /path/to/staging/manifest.json \
+  --ready "READY" \
+  --output /path/to/acceptance.json
 ```
+
+Startup with the readiness marker and clean log establishes load evidence.
+Runtime behavior requires a passing named Pickle scenario. Save/reload
+requires a separate external report. Run `rwlog --json` on the retained log
+snapshot at `log_evidence.log_path`.
 
 For the full workflow, read [docs/game-modding.md](docs/game-modding.md) and
 [docs/decompilation.md](docs/decompilation.md). The ownership map in

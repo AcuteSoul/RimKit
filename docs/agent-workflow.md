@@ -53,9 +53,27 @@ rwbuild.py Source/Mod.csproj \
   --stage /path/to/staging
 ```
 
-The staging directory must contain only the mod DLL and `manifest.json`.
-Inspect the manifest's target framework, compiler references, source hashes and
-DLL hashes. The game, Workshop and Core directories are never build outputs.
+Build staging holds `Assemblies/Mod.dll` and `manifest.json`. Inspect the
+manifest's target framework, compiler references, source hashes and DLL
+hashes. To create a loadable mod directory, package that staging output with
+the source mod's metadata and content.
+
+```sh
+rwstage.py /path/to/staging \
+  --source-mod /path/to/source-mod \
+  --output /path/to/loadable-mod \
+  --version 1.6
+```
+
+Use an existing parent directory in the workspace or a separate output area.
+Packaging places the pinned DLL under `1.6/Assemblies` and preserves the
+source layout of runtime assets. It retains custom load folders and adds the
+`1.6` entry in the output configuration when required. The packaging
+manifest records hashes for packaged source files, output files, the staged
+DLL and the build manifest. Reusing an output requires matching inputs,
+command and packaged files. An installed mod instead lives in the game's
+Mods or Workshop directories. The build and packaging commands use separate
+outputs outside those directories.
 
 For a file change, use the safe apply lifecycle:
 
@@ -84,29 +102,36 @@ rwcheck mod MODDIR
 For a real C# mod, `rwbuild.py` is the authoritative build path. `rwcheck cs`
 is the local 1.6 convenience compiler; both use the selected 1.6 references.
 
-For runtime evidence, the mod must be packaged as a loadable mod with
-`About/About.xml`, the selected version folder, `LoadFolders.xml` when needed,
-and the staged `Assemblies` directory. A raw build staging directory is not a
-runtime mod.
+Run `rwcheck mod` on the loadable directory before acceptance. Install the
+RimWorld 1.6 runtime and any dependencies separately. Named scenarios require
+Pickle for RimWorld 1.6.
 
 ```sh
-rwaccept.py MODDIR \
+rwaccept.py /path/to/loadable-mod \
   --profile ModsConfig.xml \
   --version 1.6 \
+  --build-manifest /path/to/staging/manifest.json \
   --ready "KNOWN_READY_MARKER" \
-  --pickle FEATURE --pickle-scenario "SCENARIO" \
-  --save-reload-report save-reload.json
+  --pickle-feature FEATURE --pickle-scenario "SCENARIO" \
+  --require-save-reload --save-reload-report save-reload.json \
+  --output /path/to/acceptance.json
 ```
 
-Only request `--pickle` and `--save-reload-report` when those checks exist.
-`--ready` is required for a passing acceptance result. Startup with a clean log
-proves load evidence only. A map marker, named Pickle scenario and save/reload
-report are separate evidence.
+The build manifest opts into a preflight SHA-256 comparison of the DLL bytes
+in the mod directory. Without it, the report records provenance as unknown.
+A passing acceptance result always requires a readiness marker and verified
+clean log triage. Startup establishes `load_tested`. A named passing Pickle
+scenario establishes `runtime_tested`. Use `--map-marker` to check a map
+loading marker. For tasks requiring save/reload, use `--require-save-reload`
+and supply the external report. A supplied report is also mandatory to pass
+when `--save-reload-report` is used on its own.
 
-Inspect the retained log artifact:
+Acceptance snapshots Player.log and retains the snapshot path and hash,
+error groups and parser verdict. Use `log_evidence.log_path` to recheck the
+same bytes.
 
 ```sh
-rwlog ARTIFACT/Player.log --json
+rwlog /path/from/log_evidence.log_path --json
 ```
 
 ## Receipt
@@ -120,7 +145,7 @@ rimreceipt.py \
   --changed-file FILE \
   --command 'COMMAND' \
   --result rwcheck=rwcheck.json \
-  --result rwtest=rwtest.json \
+  --result rwaccept=/path/to/acceptance.json \
   --unknown 'real gameplay not tested'
 ```
 

@@ -3,9 +3,12 @@
   "$id": "https://rimkit.local/schema/acceptance-1.json",
   "type": "object",
   "required": [
-    "schema", "operation", "status", "version", "readiness", "map_loaded", "log_evidence",
+    "schema", "operation", "status", "version", "game_version", "profile",
+    "profile_hash", "readiness", "map_loaded", "log_evidence", "log_hash",
     "error_groups_clear", "load_tested", "runtime_tested", "save_reload_tested",
-    "pickle", "save_reload", "unknowns", "artifacts", "profile_hash", "log_hash"
+    "pickle", "save_reload", "artifacts", "unknowns", "reasons",
+    "build_manifest", "build_manifest_hash", "expected_mod_dll_hash",
+    "mod_dll_in_mod_directory_hash", "mod_dll_hash_match"
   ],
   "properties": {
     "schema": {"const": 1},
@@ -13,20 +16,73 @@
     "status": {"enum": ["PASS", "FAIL", "SKIPPED", "BLOCKED"]},
     "version": {"const": "1.6"},
     "game_version": {"type": ["string", "null"]},
+    "profile": {"type": "string"},
+    "profile_hash": {"$ref": "#/$defs/optionalHash"},
     "readiness": {"type": "boolean"},
-    "map_loaded": {"type": "boolean"},
-    "log_evidence": {"type": "boolean"},
+    "map_loaded": {"type": ["boolean", "null"], "description": "Null when map loading was not checked."},
+    "log_hash": {"$ref": "#/$defs/optionalHash"},
+    "log_evidence": {
+      "type": ["object", "null"],
+      "required": ["artifact_path", "player_log_path", "log_path", "log_hash", "groups", "parser_result"],
+      "properties": {
+        "artifact_path": {"type": "string"},
+        "player_log_path": {"type": "string"},
+        "log_path": {"type": ["string", "null"], "description": "Retained Player.log snapshot parsed by rwlog."},
+        "log_hash": {"$ref": "#/$defs/optionalHash"},
+        "groups": {"type": ["array", "null"], "items": {"type": "object"}},
+        "parser_result": {
+          "type": "object",
+          "required": ["verified"],
+          "properties": {
+            "verified": {"type": "boolean"},
+            "returncode": {"type": "integer"},
+            "status": {"type": ["string", "null"]},
+            "parser_version": {"type": ["string", "integer", "null"]},
+            "input_sha256": {"$ref": "#/$defs/optionalHash"},
+            "incomplete": {"type": ["boolean", "null"]},
+            "changed_during_read": {"type": ["boolean", "null"]},
+            "error": {"type": "string"}
+          }
+        }
+      }
+    },
     "error_groups_clear": {"type": "boolean"},
     "load_tested": {"type": "boolean"},
     "runtime_tested": {"type": "boolean"},
     "save_reload_tested": {"type": "boolean"},
+    "pickle": {
+      "type": "object",
+      "required": ["requested", "feature", "scenario", "passed"],
+      "properties": {
+        "requested": {"type": "boolean"},
+        "feature": {"type": ["string", "null"]},
+        "scenario": {"type": ["string", "null"]},
+        "passed": {"type": "boolean"}
+      }
+    },
+    "save_reload": {
+      "type": "object",
+      "required": ["requested", "report", "passed"],
+      "properties": {
+        "requested": {"type": "boolean"},
+        "report": {"type": ["string", "null"]},
+        "passed": {"type": "boolean"}
+      }
+    },
     "unknowns": {"type": "array", "items": {"type": "string"}},
     "artifacts": {"type": "array", "items": {"type": "string"}},
-    "profile_hash": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
-    "log_hash": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
-    "pickle": {"type": "object"},
-    "save_reload": {"type": "object"},
-    "reasons": {"type": "array", "items": {"type": "string"}}
+    "reasons": {"type": "array", "items": {"type": "string"}},
+    "build_manifest": {"type": ["string", "null"]},
+    "build_manifest_hash": {"$ref": "#/$defs/optionalHash"},
+    "expected_mod_dll_hash": {"$ref": "#/$defs/optionalHash"},
+    "mod_dll_in_mod_directory_hash": {
+      "$ref": "#/$defs/optionalHash",
+      "description": "Preflight hash of on-disk bytes in the mod directory."
+    },
+    "mod_dll_hash_match": {"type": ["boolean", "null"]}
+  },
+  "$defs": {
+    "optionalHash": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
   },
   "additionalProperties": true
 }

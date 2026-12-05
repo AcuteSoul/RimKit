@@ -6,20 +6,30 @@ Use the narrowest existing layer that owns the behavior before adding code.
 |---|---|---|
 | Locate game or mod APIs | `bin/rwfind` and its profile helpers | `rwfind --context`, `rwfind --signature`, `rwfind --dll` |
 | Validate C# and project references | `bin/rwcheck` | `rwcheck cs`, `rwcheck csproj` |
-| Deterministic C# build and DLL provenance | `bin/rwbuild.py` | versioned reference lock, staging `manifest.json`, `tests.test_build_templates` |
+| Deterministic C# build and compiler inputs | `bin/rwbuild.py` | versioned reference lock, staging `manifest.json`, `tests.test_build_templates` |
+| Loadable 1.6 mod packaging | `bin/rwstage.py` | source and output hashes, atomic publication, `rwcheck mod` |
 | Validate Defs and XML patches | `bin/rwcheck` | `rwcheck def`, `rwcheck patch`, `rwcheck mod` |
 | Select and adapt reusable templates | `bin/rwtemplates.py` and `templates/catalog.json` | routing report plus `rwfind`/`rwcheck` commands |
 | Apply owned file changes | `bin/rimapply.py` | dry-run, backup manifest, post-apply hashes, rollback |
 | Isolated game startup and Pickle scenarios | `bin/rwtest` | `rwtest MODDIR`, then `--pickle` for behavior |
-| Acceptance evidence aggregation | `bin/rwaccept.py` | matching runtime/profile version, readiness, log, Pickle and save/reload report |
+| Acceptance evidence and packaged DLL provenance | `bin/rwaccept.py` | runtime/profile version, preflight DLL digest, readiness, log, Pickle and save/reload report |
 | Player.log grouping and next steps | `bin/rwlog` | `rwlog [LOG]`, `--show`, `--diff` |
 | Repeatable model evaluation | `bench/` | benchmark JSON plus independent `rwcheck` output |
 | Reusable mod shape | `templates/` | copy the closest template before writing a new file |
 
-The tools are deliberately separate: static checks establish syntax,
-references, and XML shape; `rwtest` establishes loading; Pickle scenarios are
-needed for runtime behavior. A clean static check is not evidence that a game
-behavior works.
+Build staging contains the compiled mod DLL and build manifest. `rwstage.py`
+combines it with source metadata and assets in a loadable directory. An
+installed mod lives in the game's local Mods or Workshop directories.
+`rwtest` can temporarily link a loadable directory into the test runtime
+and uses isolated savedata. RimWorld 1.6 and Pickle for 1.6 are separate
+runtime dependencies.
+
+Static checks establish syntax, references and XML shape. Acceptance can
+verify that the mod directory's DLL matches the build digest before launch.
+Startup and a readiness marker establish load evidence. A passing named
+Pickle scenario establishes runtime behavior for that scenario, and an
+external report establishes save/reload evidence. The acceptance report
+links the log verdict to a retained Player.log snapshot by hash.
 
 ## Required trace before a mod change
 
