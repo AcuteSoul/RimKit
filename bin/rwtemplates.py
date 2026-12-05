@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Route a mod task to a local template and return its evidence and validation commands."""
+"""Route a RimWorld 1.6 mod task to a template and return its validation commands."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape
 
 from lxml.etree import XMLSyntaxError
 
-from rwbuild import CATALOG, pinned_dlls, read_json
+from rwbuild import CATALOG, GAME_VERSION, pinned_dlls, read_json, require_version
 from rwprofile import Profile
 
 
@@ -93,15 +93,15 @@ def xml_route(template, version, config, mods):
     return dependencies, commands
 
 
-def csharp_route(template, version, profiles, references, config, mods):
+def csharp_route(template, version, build_profile, references, config, mods):
     if references is None:
         raise ValueError("C# routing requires --references with pinned profile DLLs")
     lock = references.resolve(strict=True)
-    pins = pinned_dlls(lock, version, profiles)
+    pins = pinned_dlls(lock, build_profile)
     game = pins["Assembly-CSharp.dll"]["path"]
     dependencies = {
         "mods": mods, "reference_lock": str(lock), "dlls": pins,
-        "harmony_major": profiles[version]["harmony_major"],
+        "harmony_major": build_profile["harmony_major"],
     }
     if config is not None:
         config = config.resolve(strict=True)
@@ -120,16 +120,15 @@ def csharp_route(template, version, profiles, references, config, mods):
 
 
 def route(task, version, references=None, config=None, settings=()):
+    require_version(version)
     catalog = read_json(CATALOG)
-    profiles = catalog["profiles"]
-    if version not in profiles:
-        raise ValueError(f"unknown RimWorld version: {version}")
+    build_profile = catalog["profiles"][version]
     entries = catalog["templates"]
     matches = [(key, template) for key, template in entries.items() if task in (key, template["file"])]
     if not matches:
         raise ValueError(f"unknown task {task!r}; available: {', '.join(entries)}")
     (key, template), = matches
-    if version not in template.get("versions", profiles):
+    if version not in template.get("versions", []):
         raise ValueError(f"{template['file']} has no verified template shape for RimWorld {version}")
     mods = [CORE, *template.get("mods", [])]
     path = CATALOG.parent / template["file"]
@@ -138,16 +137,11 @@ def route(task, version, references=None, config=None, settings=()):
         ElementTree.fromstring(content)
         dependencies, commands = xml_route(template, version, config, mods)
     else:
-        dependencies, commands = csharp_route(template, version, profiles, references, config, mods)
-    checks = template["checks"]
-    if version == "1.7" and "xml" not in template:
-        checks = ["Check the 1.6 sample APIs against the pinned 1.7 DLLs before using the source.", *checks]
-        if key == "harmony-postfix":
-            content = content.replace("// Harmony 2.x Postfix.", "// Harmony postfix example.", 1)
+        dependencies, commands = csharp_route(template, version, build_profile, references, config, mods)
     return {
         "schema": 1, "task": key, "template": str(path),
-        "game_version": version, "target_framework": profiles[version]["target_framework"],
-        "dependencies": dependencies, "required_checks": commands, "adaptation_checks": checks,
+        "game_version": version, "target_framework": build_profile["target_framework"],
+        "dependencies": dependencies, "required_checks": commands, "adaptation_checks": template["checks"],
         "adaptable": list(template["adapt"]), "content": content,
     }
 
@@ -156,7 +150,7 @@ def main():
     catalog = read_json(CATALOG)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", help="task or exact template filename. Tasks: " + ", ".join(catalog["templates"]))
-    parser.add_argument("--version", required=True, choices=catalog["profiles"])
+    parser.add_argument("--version", required=True, help=f"RimWorld version (only {GAME_VERSION})")
     parser.add_argument("--references", type=Path, help="pinned DLL lock from rwbuild.py")
     parser.add_argument("--mods-config", type=Path, help="selected ModsConfig.xml (required for XML)")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="adapt a listed template slot")

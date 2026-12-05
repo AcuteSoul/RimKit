@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a trusted, single-target SDK-style C# library into a separate staging directory."""
+"""Build a trusted SDK-style C# library for RimWorld 1.6 into a separate staging directory."""
 
 import argparse
 import hashlib
@@ -16,7 +16,9 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "templates/catalog.json"
+GAME_VERSION = "1.6"
 DLL_NAME = re.compile(r"[A-Za-z0-9_.-]+\.dll", re.IGNORECASE)
+INCOMPATIBLE_DLLS = {"unitystubs.dll", "waylith.dll"}
 
 # Read PE metadata without loading or running the assemblies, as rwfind does.
 PE_PROBE = r"""
@@ -99,26 +101,27 @@ def read_json(path):
     return data
 
 
-def pinned_dlls(lock, version, profiles):
+def require_version(version):
+    if version != GAME_VERSION:
+        raise ValueError(f"unsupported RimWorld version: {version}")
+
+
+def pinned_dlls(lock, profile):
     """Validate an explicit dependency set; resolve paths relative to its lock."""
     data = read_json(lock)
-    if data.get("game_version") != version:
-        raise ValueError(f"reference lock game_version must be {version}")
+    if data.get("game_version") != GAME_VERSION:
+        raise ValueError(f"reference lock game_version must be {GAME_VERSION}")
     entries = data.get("dlls")
     if not isinstance(entries, dict):
         raise ValueError("reference lock requires a dlls object")
-    required = set(profiles[version]["dlls"])
+    required = set(profile["dlls"])
     if missing := required - entries.keys():
         raise ValueError(f"missing DLL pins: {', '.join(sorted(missing))}")
-    other = {name.casefold() for profile in profiles.values() for name in profile["dlls"]} - {
-        name.casefold() for name in required
-    }
     result = {}
     seen = set()
     for name, entry in sorted(entries.items()):
         lower = name.casefold()
-        legacy_unity = version == "1.7" and (lower == "unityengine.dll" or lower.startswith("unityengine."))
-        if not DLL_NAME.fullmatch(name) or lower in seen | other or legacy_unity:
+        if not DLL_NAME.fullmatch(name) or lower in seen or lower in INCOMPATIBLE_DLLS:
             raise ValueError(f"invalid, duplicate or wrong-profile DLL pin: {name}")
         seen.add(lower)
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
@@ -213,13 +216,10 @@ def verify_profile(rows, pins, profile):
         if row["name"].casefold() != Path(filename).stem.casefold():
             raise ValueError(f"DLL assembly identity mismatch: {filename} declares {row['name']}")
         framework = row["framework"] or ""
-        if profile["target_framework"] == "net472" and framework.startswith(".NETCoreApp,"):
+        if framework.startswith(".NETCoreApp,"):
             raise ValueError(f"{filename} targets {framework}, incompatible with the 1.6 profile")
-        if filename == "0Harmony.dll":
-            if row["major"] != profile["harmony_major"]:
-                raise ValueError(f"expected Harmony {profile['harmony_major']}, got {row['major']}")
-            if profile["target_framework"] == "net10.0" and framework != profile["framework_moniker"]:
-                raise ValueError(f"Harmony 3 for RimWorld 1.7 must target .NET 10, got {framework or '(unset)'}")
+        if filename == "0Harmony.dll" and row["major"] != profile["harmony_major"]:
+            raise ValueError(f"expected Harmony {profile['harmony_major']}, got {row['major']}")
         if filename == "Assembly-CSharp.dll":
             name, major = profile["game_runtime_reference"]
             if {"name": name, "major": major} not in row["references"]:
@@ -254,9 +254,8 @@ def compiler_inputs(items, pins):
 
 def forbidden_name(name, pins):
     lower = name.casefold()
-    return lower in {p.casefold() for p in pins} or lower in {
-        "assembly-csharp.dll", "waylith.dll", "extra.dll",
-        "unityengine.dll", "unitystubs.dll", "0harmony.dll", "harmonylib.dll",
+    return lower in {p.casefold() for p in pins} or lower in INCOMPATIBLE_DLLS or lower in {
+        "assembly-csharp.dll", "extra.dll", "unityengine.dll", "0harmony.dll", "harmonylib.dll",
         "harmonymod.dll", "harmonymod.runtimeil.dll", "rimworld.dll"
     } or lower.startswith(("unityengine.", "assembly-csharp-", "0harmony.", "harmonymod."))
 
@@ -290,8 +289,9 @@ def verify_stage(stage, manifest):
         raise ValueError(f"staging artifact changed: {dll}")
 
 
-def build(args, argv, profiles):
-    profile = profiles[args.version]
+def build(args, argv):
+    require_version(args.version)
+    profile = read_json(CATALOG)["profiles"][GAME_VERSION]
     project = args.project.resolve(strict=True)
     stage = args.stage.absolute()
     if project.suffix.lower() != ".csproj" or not project.is_file():
@@ -303,7 +303,7 @@ def build(args, argv, profiles):
         raise ValueError("staging directory must be separate from the source project")
     if any(part.casefold() == "assemblies" for part in stage.parts):
         raise ValueError("use a staging root outside Assemblies")
-    pins = pinned_dlls(args.references.resolve(strict=True), args.version, profiles)
+    pins = pinned_dlls(args.references.resolve(strict=True), profile)
     dotnet = args.dotnet or shutil.which("dotnet") or str(Path.home() / ".dotnet/dotnet")
     dotnet = str(Path(dotnet).expanduser().resolve(strict=True))
     revision = run(["git", "rev-parse", "--verify", "HEAD"], project.parent)
@@ -313,9 +313,8 @@ def build(args, argv, profiles):
         "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false", "MSBUILDDISABLENODEREUSE": "1",
     }
     sdk = run([dotnet, "--version"], project.parent, env)
-    minimum_sdk = 10 if profile["target_framework"] == "net10.0" else 8
-    if not re.fullmatch(r"\d+\.\d+\.\d+[-+.\w]*", sdk) or int(sdk.split(".")[0]) < minimum_sdk:
-        raise ValueError(f"RimWorld {args.version} requires .NET SDK {minimum_sdk} or later, found {sdk!r}")
+    if not re.fullmatch(r"\d+\.\d+\.\d+[-+.\w]*", sdk) or int(sdk.split(".")[0]) < 8:
+        raise ValueError(f"rwbuild requires .NET SDK 8 or later, found {sdk!r}")
 
     with tempfile.TemporaryDirectory(prefix=".rwbuild-", dir=stage.parent) as temp:
         work = Path(temp)
@@ -383,7 +382,7 @@ def build(args, argv, profiles):
 
         manifest = {
             "schema": 1,
-            "game_version": args.version,
+            "game_version": GAME_VERSION,
             "target_framework": framework,
             "git_revision": revision,
             "command": ["rwbuild.py", *argv],
@@ -417,7 +416,6 @@ def build(args, argv, profiles):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    profiles = read_json(CATALOG)["profiles"]
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog='Reference lock JSON: {"game_version":"1.6","dlls":{"Assembly-CSharp.dll":'
@@ -426,13 +424,13 @@ def main(argv=None):
                'The stage parent must exist. Reusing the same stage requires an identical manifest and DLL.',
     )
     parser.add_argument("project", type=Path)
-    parser.add_argument("--version", required=True, choices=profiles)
+    parser.add_argument("--version", required=True, help=f"RimWorld version (only {GAME_VERSION})")
     parser.add_argument("--references", required=True, type=Path, help="path to the pinned DLL lock")
     parser.add_argument("--stage", required=True, type=Path, help="separate staging root")
     parser.add_argument("--dotnet", help="path to a .NET SDK host")
     args = parser.parse_args(argv)
     try:
-        print(build(args, argv, profiles))
+        print(build(args, argv))
         return 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print(f"FAIL {exc}", file=sys.stderr)

@@ -61,7 +61,7 @@ operations still expose operation-specific fields):
 | `rimapply.py` | ownership, allowlist, backup and rollback reports |
 | `rwaccept.py` | profile/runtime version, readiness, log, Pickle and external save/reload evidence |
 
-The envelope does not make every operation equally strong: a report can be
+This contract is verified against the RimWorld 1.6 workflow. The envelope does not make every operation equally strong: a report can be
 JSON-valid while carrying `unknowns` or an unchecked evidence level. Consumers
 must inspect `status`, `unknowns`, and operation-specific evidence before
 allowing a write or claiming compatibility.

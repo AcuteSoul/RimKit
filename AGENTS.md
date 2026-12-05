@@ -58,17 +58,15 @@ writing. Match the type to the DLL selected by the test profile.
 - Harmony: locate the target with `rwfind Type.Method` or `rwfind -s`, then read its declaration and callers. Confirm the exact overload. Named patch arguments must match the original unless mapped explicitly.
 - Saved data: `Scribe_Values.Look(ref field, "uniqueKey", default)` inside `ExposeData`/`PostExposeData`.
 - Do not tick-loop over all pawns/defs. Use `CompTickRare`, cached lists, or events.
-- Use the target profile's framework: RimWorld 1.6 uses `net472`; the guarded
-  RimWorld 1.7 profile uses `net10.0` only with real 1.7 references.
+- Use the RimWorld 1.6 profile's `net472` target and avoid modern runtime APIs.
 - Do not edit Core, Workshop mods, or other mods. Work inside the mod folder. Never delete files you did not create.
 
 ## ExtraMod
-- Resolve ExtraMod from the selected profile. The local verified ExtraMod profile is
-  currently 1.6; do not infer ExtraMod 1.7 compatibility from a 1.6 DLL.
+- Resolve ExtraMod from the selected 1.6 profile and read the actual ExtraMod 1.6 source,
+  Defs and assembly before changing behavior.
 - Use `rwcheck cs file.cs --extra` when the code references ExtraMod types. Look up ExtraMod types with `rwfind` like game types.
 - Read the actual ExtraMod code before changing behavior. Anatomy, availability and job choice are separate layers.
 
 ## Report
 End with: files changed, commands and observed results, receipt path, and what
-was NOT tested in game. Never call a 1.7 build or runtime compatible when the
-real 1.7 DLLs/runtime were unavailable.
+was NOT tested in game. This branch supports RimWorld 1.6 only.

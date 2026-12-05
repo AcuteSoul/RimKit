@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Run only when another mod is loaded. mods = display NAMES of the mods (About.xml <name>), not packageIds.
      Prefer XML <ThingDef MayRequire="packageId"> for new defs; use FindMod for patches.
-     Check with: rwcheck --profile /path/to/ModsConfig.xml patch thisfile.xml -->
+     Check with rwcheck using the selected ModsConfig.xml profile and this file. -->
 <Patch>
   <Operation Class="PatchOperationFindMod">
     <mods><li>OtherMod</li></mods>

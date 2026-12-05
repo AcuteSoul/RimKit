@@ -69,7 +69,7 @@ class ApplyAcceptanceTests(unittest.TestCase):
             profile = root / "ModsConfig.xml"
             profile.write_text("<ModsConfigData/>")
             result = self.run_tool("rwaccept.py", root, "--profile", profile,
-                                   "--version", "1.7",
+                                   "--version", "1.6",
                                    env={"RIMWORLD_STEAMAPPS": str(root / "missing")})
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(json.loads(result.stdout)["status"], "BLOCKED")
@@ -81,17 +81,17 @@ class ApplyAcceptanceTests(unittest.TestCase):
             game = steamapps / "common/RimWorld"
             game.mkdir(parents=True)
             (game / "RimWorldLinux").write_text("#!/bin/sh\n")
-            (game / "Version.txt").write_text("1.6.4871 rev598\n")
+            (game / "Version.txt").write_text("1.5.4100 rev100\n")
             profile = root / "ModsConfig.xml"
-            profile.write_text("<ModsConfigData><version>1.7.5005 rev1</version></ModsConfigData>")
+            profile.write_text("<ModsConfigData><version>1.6.4871 rev598</version></ModsConfigData>")
             result = self.run_tool(
-                "rwaccept.py", root, "--profile", profile, "--version", "1.7",
+                "rwaccept.py", root, "--profile", profile, "--version", "1.6",
                 env={"RIMWORLD_STEAMAPPS": str(steamapps)},
             )
             self.assertEqual(result.returncode, 2)
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "BLOCKED")
-            self.assertIn("does not match requested 1.7", report["reasons"][0])
+            self.assertIn("does not match required 1.6", report["reasons"][0])
 
 if __name__ == "__main__":
     unittest.main()

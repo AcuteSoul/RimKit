@@ -12,48 +12,47 @@
         "UnityEngine.TextRenderingModule.dll",
         "0Harmony.dll"
       ]
-    },
-    "1.7": {
-      "target_framework": "net10.0",
-      "framework_moniker": ".NETCoreApp,Version=v10.0",
-      "game_runtime_reference": ["System.Runtime", 10],
-      "harmony_major": 3,
-      "dlls": ["Assembly-CSharp.dll", "UnityStubs.dll", "Waylith.dll", "0Harmony.dll"]
     }
   },
   "templates": {
     "thing-comp": {
       "file": "comp.cs",
+      "versions": ["1.6"],
       "lookup": ["Verse.ThingComp", "Verse.CompProperties"],
       "adapt": {"prefix": "MyMod", "component": "Pulse"},
       "checks": ["Check the owning ThingDef's comps and tickerType, and preserve the save key for existing saves."]
     },
     "game-component": {
       "file": "game_component.cs",
+      "versions": ["1.6"],
       "lookup": ["Verse.GameComponent", "Verse.Game"],
       "adapt": {"prefix": "MyMod", "component": "MyGameComponent"},
       "checks": ["Keep the constructor that takes Game and check save/load via ExposeData."]
     },
     "harmony-postfix": {
       "file": "harmony_postfix.cs",
+      "versions": ["1.6"],
       "mods": ["brrainz.harmony"],
       "adapt": {"prefix": "MyMod", "package_id": "author.mymod"},
       "checks": ["Use the selected DLL to verify the target overload and original argument names. Specify parameter types if the target has overloads."]
     },
     "stat-part": {
       "file": "stat_part.cs",
+      "versions": ["1.6"],
       "lookup": ["RimWorld.StatPart", "RimWorld.StatRequest"],
       "adapt": {"prefix": "MyMod", "part": "StatPart_GoldBonus"},
       "checks": ["Look up the target StatDef and verify its parts XML before registering the StatPart."]
     },
     "mod-settings": {
       "file": "mod_settings.cs",
+      "versions": ["1.6"],
       "lookup": ["Verse.Mod", "Verse.ModSettings", "Verse.Listing_Standard"],
       "adapt": {"prefix": "MyMod", "settings": "MySettings"},
       "checks": ["Check the Mod constructor and settings UI signatures against the selected DLL. Preserve save keys for existing settings."]
     },
     "melee-weapon": {
       "file": "def_melee_weapon.xml",
+      "versions": ["1.6"],
       "xml": "def",
       "core_defs": ["BaseMeleeWeapon_Sharp_Quality", "MeleeWeapon_Knife", "CraftingSpot"],
       "adapt": {"prefix": "MyMod", "label": "obsidian knife"},
@@ -61,6 +60,7 @@
     },
     "patch-replace": {
       "file": "patch_replace.xml",
+      "versions": ["1.6"],
       "xml": "patch",
       "core_defs": ["Steel", "ResourceBase"],
       "adapt": {"market_value": "3.0", "stack_limit": "150"},

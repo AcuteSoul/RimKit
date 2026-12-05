@@ -29,17 +29,16 @@ def temporary(test):
     return Path(folder.name)
 
 
-def sdk_for(version):
-    variable = "RWBUILD_TEST_DOTNET_10" if version == "1.7" else "RWBUILD_TEST_DOTNET"
+def build_sdk():
+    variable = "RWBUILD_TEST_DOTNET"
     location = os.environ.get(variable) or shutil.which("dotnet") or Path.home() / ".dotnet/dotnet"
     dotnet = Path(location).resolve()
     if not dotnet.is_file():
         raise unittest.SkipTest(f".NET SDK unavailable ({variable})")
     result = subprocess.run([dotnet, "--list-sdks"], capture_output=True, text=True, timeout=30)
-    minimum = 10 if version == "1.7" else 8
-    versions = result.stdout.splitlines()
-    if not any(row.partition(".")[0].isdigit() and int(row.partition(".")[0]) >= minimum for row in versions):
-        raise unittest.SkipTest(f".NET SDK {minimum}+ unavailable ({variable})")
+    majors = [row.partition(".")[0] for row in result.stdout.splitlines()]
+    if not any(major.isdigit() and int(major) >= 8 for major in majors):
+        raise unittest.SkipTest(f".NET SDK 8+ unavailable ({variable})")
     return dotnet
 
 
@@ -118,7 +117,7 @@ def build_command(project, version, lock, stage, dotnet):
 class BuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.dotnet = sdk_for("1.6")
+        cls.dotnet = build_sdk()
         cls.profile = CATALOG["profiles"]["1.6"]
         SCRATCH.mkdir(parents=True, exist_ok=True)
         scratch = tempfile.TemporaryDirectory(dir=SCRATCH)
@@ -216,59 +215,43 @@ class BuildTests(unittest.TestCase):
         self.rejected("build did not produce the expected mod DLL")
 
     def test_wrong_version_lock(self):
-        self.lock.write_text(json.dumps({"game_version": "1.7", "dlls": self.pins}), encoding="utf-8")
+        self.lock.write_text(json.dumps({"game_version": "1.5", "dlls": self.pins}), encoding="utf-8")
         self.rejected("reference lock game_version must be 1.6")
 
 
-class Net10BuildTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.dotnet = sdk_for("1.7")
-        cls.profile = CATALOG["profiles"]["1.7"]
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        scratch = tempfile.TemporaryDirectory(dir=SCRATCH)
-        cls.addClassCleanup(scratch.cleanup)
-        cls.dlls = compile_stubs(Path(scratch.name) / "refs", cls.dotnet, "net10.0",
-                                 cls.profile["dlls"], 3)
+class SupportedVersionTests(unittest.TestCase):
+    def test_only_1_6_profile_in_catalog(self):
+        self.assertEqual(set(CATALOG["profiles"]), {"1.6"})
+        profile = CATALOG["profiles"]["1.6"]
+        self.assertEqual(profile["target_framework"], "net472")
+        self.assertEqual(profile["harmony_major"], 2)
+        self.assertEqual(set(profile["dlls"]), {
+            "Assembly-CSharp.dll", "0Harmony.dll", "UnityEngine.CoreModule.dll",
+            "UnityEngine.IMGUIModule.dll", "UnityEngine.TextRenderingModule.dll",
+        })
 
-    def setUp(self):
-        self.folder = temporary(self)
-        self.stage = self.folder / "staging"
-        self.lock = self.folder / "references.json"
-        self.project = fixture_project(self.folder, "net10.0")
-        self.pins = write_pins(self.lock, "1.7", self.dlls, self.profile["dlls"])
+    def test_all_catalog_templates_explicitly_declare_1_6(self):
+        for task, entry in CATALOG["templates"].items():
+            with self.subTest(task=task):
+                self.assertEqual(entry["versions"], ["1.6"])
 
-    def build(self):
-        return invoke(build_command(self.project, "1.7", self.lock, self.stage, self.dotnet), self.folder)
+    def test_build_rejects_unsupported_version_before_accessing_inputs(self):
+        folder = temporary(self)
+        stage = folder / "stage"
+        result = invoke([sys.executable, BIN / "rwbuild.py", "missing.csproj",
+                         "--version", "1.7", "--references", "missing.json", "--stage", stage],
+                        folder)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip(), "FAIL unsupported RimWorld version: 1.7")
+        self.assertFalse(stage.exists())
 
-    def test_net10_real_build_and_route(self):
-        result = self.build()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        manifest = json.loads((self.stage / "manifest.json").read_bytes())
-        self.assertEqual(manifest["target_framework"], "net10.0")
-        self.assertEqual(set(manifest["input_dlls"]), {"Assembly-CSharp.dll", "UnityStubs.dll", "Waylith.dll", "0Harmony.dll"})
-        self.assertTrue(any(Path(path).name == "System.Runtime.dll" for path in manifest["compiler_references"]))
-        self.assertEqual(manifest["mod_dll"]["sha256"], digest(self.stage / "Assemblies/Fixture.dll"))
-
-        result = invoke([sys.executable, BIN / "rwtemplates.py", "harmony-postfix", "--version", "1.7",
-                         "--references", self.lock, "--set", "package_id=author.fixture"], self.folder)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["dependencies"]["harmony_major"], 3)
-        self.assertIn('new Harmony("author.fixture")', report["content"])
-        self.assertIn("--signature", report["required_checks"][0]["argv"])
-
-    def test_net10_rejects_relabelled_framework_DLLs(self):
-        old = compile_stubs(self.folder / "old", self.dotnet, "net472", ["Assembly-CSharp.dll", "0Harmony.dll"], 2)
-        for name, message in (("0Harmony.dll", "expected Harmony 3, got 2"),
-                              ("Assembly-CSharp.dll", "Assembly-CSharp.dll is from the wrong runtime")):
-            with self.subTest(name=name):
-                pins = {**self.pins, name: {"path": str(old / name), "sha256": digest(old / name)}}
-                self.lock.write_text(json.dumps({"game_version": "1.7", "dlls": pins}), encoding="utf-8")
-                result = self.build()
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(message, result.stderr)
-                self.assertFalse(self.stage.exists())
+    def test_templates_reject_unsupported_version_before_routing(self):
+        folder = temporary(self)
+        for task in ("harmony-postfix", "extra-racegroup"):
+            with self.subTest(task=task):
+                result = invoke([sys.executable, BIN / "rwtemplates.py", task, "--version", "1.7"], folder)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr.strip(), "FAIL unsupported RimWorld version: 1.7")
 
 
 class RoutingTests(unittest.TestCase):
@@ -370,10 +353,7 @@ class RoutingTests(unittest.TestCase):
             result = self.route("extra-racegroup", "--mods-config", self.config)
             self.assertIn("expected one selected Extra.dll, found 0", result.stderr)
         with self.subTest(case="wrong game version"):
-            self.write_config(self.packages, version="1.7")
+            self.write_config(self.packages, version="1.5")
             result = self.route("patch-replace", "--mods-config", self.config)
             self.assertIn("ModsConfig version must be 1.6", result.stderr)
-        with self.subTest(case="unsupported ExtraMod version"):
-            result = self.route("extra-racegroup", "--mods-config", self.config, version="1.7")
-            self.assertIn("no verified template shape", result.stderr)
-        self.assertNotEqual(result.returncode, 0)
+            self.assertNotEqual(result.returncode, 0)

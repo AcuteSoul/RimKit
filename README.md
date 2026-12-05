@@ -5,9 +5,9 @@ RimWorld mods. It provides API lookup, deterministic C# builds, XML checks,
 safe file application, isolated startup tests, log triage, reusable templates,
 and an optional OpenCode runner for local models.
 
-The verified local profile is currently RimWorld 1.6. A 1.7 build profile is
-present as a guarded scaffold, but it is not a compatibility claim until real
-RimWorld 1.7 DLLs, .NET 10, and a 1.7 runtime acceptance run are available.
+The verified and supported profile in this branch is RimWorld 1.6. RimWorld
+1.7 is deliberately outside this branch and is reserved for a future
+migration branch.
 
 ## Contents
 
@@ -51,10 +51,6 @@ bin/rwbuild.py Source/Example.csproj \
   --stage /path/to/staging
 ```
 
-For RimWorld 1.7 the project must target `net10.0` and the lock must contain
-the 1.7 `Assembly-CSharp.dll`, `UnityStubs.dll`, `Waylith.dll`, and Harmony 3
-references.
-
 ### Safe apply and runtime acceptance
 
 `rimapply.py` applies only an owned, hash-checked plan and creates a rollback
@@ -66,12 +62,9 @@ save/reload assertions.
 bin/rimapply.py dry-run apply-plan.json
 bin/rwaccept.py /path/to/mod \
   --profile /path/to/ModsConfig.xml \
-  --version 1.7 \
+  --version 1.6 \
   --ready "READY"
 ```
-
-The actual 1.7 game runtime and .NET 10 SDK are external inputs; fixture
-tests do not substitute for a real 1.7 launch.
 
 For the full workflow, read [docs/game-modding.md](docs/game-modding.md) and
 [docs/decompilation.md](docs/decompilation.md). The ownership map in
@@ -79,9 +72,7 @@ For the full workflow, read [docs/game-modding.md](docs/game-modding.md) and
 owns each responsibility.
 
 The mandatory agent workflow is documented in
-[docs/agent-workflow.md](docs/agent-workflow.md). The 1.7-specific readiness
-checks and current blockers are in
-[docs/rimworld-17-runbook.md](docs/rimworld-17-runbook.md).
+[docs/agent-workflow.md](docs/agent-workflow.md).
 
 ## Configuration
 

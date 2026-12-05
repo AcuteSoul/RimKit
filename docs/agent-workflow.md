@@ -48,8 +48,8 @@ reference lock and stage outside the mod before publishing:
 
 ```sh
 rwbuild.py Source/Mod.csproj \
-  --version VERSION \
-  --references references-VERSION.json \
+  --version 1.6 \
+  --references references-1.6.json \
   --stage /path/to/staging
 ```
 
@@ -82,8 +82,7 @@ rwcheck mod MODDIR
 ```
 
 For a real C# mod, `rwbuild.py` is the authoritative build path. `rwcheck cs`
-is currently a legacy convenience compiler tied to the local 1.6 installation;
-it is not proof of a 1.7 build.
+is the local 1.6 convenience compiler; both use the selected 1.6 references.
 
 For runtime evidence, the mod must be packaged as a loadable mod with
 `About/About.xml`, the selected version folder, `LoadFolders.xml` when needed,
@@ -93,7 +92,7 @@ runtime mod.
 ```sh
 rwaccept.py MODDIR \
   --profile ModsConfig.xml \
-  --version VERSION \
+  --version 1.6 \
   --ready "KNOWN_READY_MARKER" \
   --pickle FEATURE --pickle-scenario "SCENARIO" \
   --save-reload-report save-reload.json
@@ -128,10 +127,8 @@ rimreceipt.py \
 The receipt must distinguish observed evidence from assumptions and must not
 claim an evidence level for a command that was not run.
 
-## 1.6 and 1.7 rule
+## Supported profile
 
-RimWorld 1.7 is a game target profile, not another mod. Use `--version 1.7`
-only with real 1.7 game DLLs, .NET 10 and a matching runtime/profile. The
-current local `rwcheck`, `rwfind` and ExtraMod source paths are still 1.6-oriented.
-Until the 1.7 runbook prerequisites are satisfied, report 1.7 as
-`UNKNOWN`/`BLOCKED`, never as verified compatibility.
+This branch supports RimWorld 1.6 only: `net472`, Harmony 2, Unity game
+assemblies, ExtraMod 1.6 and Pickle 1.6. Future engine migrations are outside this
+workflow.

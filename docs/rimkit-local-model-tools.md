@@ -14,7 +14,8 @@ external inputs.
 
 - `rwlog` (added 2026-11-17): groups Player.log errors, category + next step, storm/noise handling; ideas from RimWorldForge and RimDiag.
 - `rwtest` (added 2026-11-17): isolated headless load test (-savedatafolder, -logFile, minimal ModsConfig in the user's real order). Headless gives shader/texture-atlas errors; rwlog marks them as noise. Proves load only.
-- Reference clones in `~/ref/`: mushroomTW/rimworld-mod-mcp (1.7 only, C#, in-game bridge idea), SenjuWoo/RimWorldForge (1.6/1.7 Python), OPFIMISS/RimDiag (log MCP).
+- Reference clones in `~/ref/` are historical analogues only; they do not
+  expand the supported RimKit profile.
 
 **Why:** small models need mechanical checks and explicit evidence levels.
 **How to apply:** follow [agent-workflow.md](agent-workflow.md):
