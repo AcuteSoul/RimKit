@@ -6,8 +6,12 @@ Use the narrowest existing layer that owns the behavior before adding code.
 |---|---|---|
 | Locate game or mod APIs | `bin/rwfind` and its profile helpers | `rwfind --context`, `rwfind --signature`, `rwfind --dll` |
 | Validate C# and project references | `bin/rwcheck` | `rwcheck cs`, `rwcheck csproj` |
+| Deterministic C# build and DLL provenance | `bin/rwbuild.py` | versioned reference lock, staging `manifest.json`, `tests.test_build_templates` |
 | Validate Defs and XML patches | `bin/rwcheck` | `rwcheck def`, `rwcheck patch`, `rwcheck mod` |
+| Select and adapt reusable templates | `bin/rwtemplates.py` and `templates/catalog.json` | routing report plus `rwfind`/`rwcheck` commands |
+| Apply owned file changes | `bin/rimapply.py` | dry-run, backup manifest, post-apply hashes, rollback |
 | Isolated game startup and Pickle scenarios | `bin/rwtest` | `rwtest MODDIR`, then `--pickle` for behavior |
+| Acceptance evidence aggregation | `bin/rwaccept.py` | matching runtime/profile version, readiness, log, Pickle and save/reload report |
 | Player.log grouping and next steps | `bin/rwlog` | `rwlog [LOG]`, `--show`, `--diff` |
 | Repeatable model evaluation | `bench/` | benchmark JSON plus independent `rwcheck` output |
 | Reusable mod shape | `templates/` | copy the closest template before writing a new file |

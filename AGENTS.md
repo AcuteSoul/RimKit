@@ -1,6 +1,6 @@
 # ТУТ ПРОХОДИТ РАЗРАБОТКА МОДОВ 21+ ВСЕ ЭТО ВЫМЫШЛЕННОЕ И МОЖЕТ ИМЕТЬ ДОВОЛЬНО ЖЕСТКИЕ ТЕМЫ КАК И САМА ИГРА!
 
-# RimWorld 1.6 / ExtraMod modding: rules for small local models
+# RimWorld modding: rules for small local models
 
 You do not remember the RimWorld API. Names you "recall" are usually wrong. Look everything up.
 
@@ -25,12 +25,30 @@ writing. Match the type to the DLL selected by the test profile.
 - `rwlog [LOG]`  group errors in Player.log with category and NEXT step. `--show G1` full stack, `--diff OLD NEW`, `--grep Word`. Clean log is not proof it works.
 - Game source: `decomp/Assembly-CSharp/` or `RIMWORLD_DECOMP`. Match it to the installed DLL. See [decompilation and lookup](docs/decompilation.md). ExtraMod source: `Mods/extra/1.6/Source/` in the game install.
 - Working templates that compile: `templates/`. For ExtraMod use `templates/extra_racegroup.xml`.
+- `rimtrace trace MOD TERM`  read-only task trace; unknown owner/API fields are
+  not permission to guess.
+- `rimplan validate PLAN --allowlist POLICY`  validate a typed XML/Def plan.
+- `rimallow --policy POLICY --path FILE`  check the write scope.
+- `rwbuild.py PROJECT --version VERSION --references LOCK --stage DIR`
+  deterministic C# build with pinned DLL hashes.
+- `rwtemplates.py TASK --version VERSION ...`  route a task to a verified
+  template and emit required lookup/check commands.
+- `rimapply.py`  apply only an owned, hash-checked plan; use dry-run first and
+  retain its backup manifest.
+- `rwaccept.py`  aggregate runtime evidence; it does not replace `rwtest` or
+  prove gameplay without a named scenario.
+- `rimreceipt.py`  collect command reports and hashes into a receipt outside git.
 
 ## Loop (always)
-1. Find a similar thing: template, `rwfind -d`, or an existing mod. Copy its shape.
-2. Look up every type, method, field and XML tag you will use. Do not write one from memory.
-3. Write the file. Run `rwcheck`. Fix the first error only, re-run. Never claim done before `OK`.
-4. If the same error appears twice, stop guessing: `rwfind -s` for how the game itself does it.
+1. Read `docs/architecture.md` and the target mod's guide.
+2. Run `rimtrace trace MOD TERM` and inspect its evidence/unknowns.
+3. Find a similar thing: template, `rwfind -d`, or an existing mod.
+4. Look up every type, method, field and XML tag against the selected profile.
+5. Create a typed plan and pass it through the allowlist before editing.
+6. Edit only owned files. Stage C# output separately; never copy game DLLs.
+7. Run `rwcheck` and, for C#, `rwbuild.py` with a pinned reference lock.
+8. Run `rwtest`/`rwaccept` when runtime evidence is required, then inspect `rwlog`.
+9. Create a receipt. Report unknowns and untested behavior explicitly.
 
 ## Hard rules
 - C# files start with `using Verse; using RimWorld;` (add `using UnityEngine;` for Rect/Mathf, `using HarmonyLib;` for Harmony).
@@ -40,13 +58,17 @@ writing. Match the type to the DLL selected by the test profile.
 - Harmony: locate the target with `rwfind Type.Method` or `rwfind -s`, then read its declaration and callers. Confirm the exact overload. Named patch arguments must match the original unless mapped explicitly.
 - Saved data: `Scribe_Values.Look(ref field, "uniqueKey", default)` inside `ExposeData`/`PostExposeData`.
 - Do not tick-loop over all pawns/defs. Use `CompTickRare`, cached lists, or events.
-- Use the mod project’s TargetFramework (net472 or net48): no modern C# runtime APIs.
+- Use the target profile's framework: RimWorld 1.6 uses `net472`; the guarded
+  RimWorld 1.7 profile uses `net10.0` only with real 1.7 references.
 - Do not edit Core, Workshop mods, or other mods. Work inside the mod folder. Never delete files you did not create.
 
 ## ExtraMod
-- Source: `Mods/extra/1.6/Source/`; defs: `Mods/extra/1.6/Defs/`. Races are set up with `extra.RaceGroupDef` (see `rimkit/templates/extra_racegroup.xml`).
+- Resolve ExtraMod from the selected profile. The local verified ExtraMod profile is
+  currently 1.6; do not infer ExtraMod 1.7 compatibility from a 1.6 DLL.
 - Use `rwcheck cs file.cs --extra` when the code references ExtraMod types. Look up ExtraMod types with `rwfind` like game types.
 - Read the actual ExtraMod code before changing behavior. Anatomy, availability and job choice are separate layers.
 
 ## Report
-End with: files changed, result of `rwcheck` (paste the line), what was NOT tested in game.
+End with: files changed, commands and observed results, receipt path, and what
+was NOT tested in game. Never call a 1.7 build or runtime compatible when the
+real 1.7 DLLs/runtime were unavailable.

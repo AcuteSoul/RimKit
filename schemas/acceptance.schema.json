@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rimkit.local/schema/acceptance-1.json",
+  "type": "object",
+  "required": ["schema", "operation", "status", "version", "readiness", "log_evidence", "error_groups_clear", "pickle", "save_reload"],
+  "properties": {
+    "schema": {"const": 1},
+    "operation": {"const": "rwaccept.run"},
+    "status": {"enum": ["PASS", "FAIL", "SKIPPED", "BLOCKED"]},
+    "version": {"enum": ["1.6", "1.7"]},
+    "game_version": {"type": ["string", "null"]},
+    "readiness": {"type": "boolean"},
+    "map_loaded": {"type": "boolean"},
+    "log_evidence": {"type": "boolean"},
+    "error_groups_clear": {"type": "boolean"},
+    "pickle": {"type": "object"},
+    "save_reload": {"type": "object"},
+    "reasons": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

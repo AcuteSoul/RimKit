@@ -1,0 +1,97 @@
+"""Fixture-only tests for safe apply and runtime acceptance."""
+
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+
+
+class ApplyAcceptanceTests(unittest.TestCase):
+    def run_tool(self, name, *args, env=None):
+        return subprocess.run([str(BIN / name), *map(str, args)], text=True,
+                              capture_output=True, env={**os.environ, **(env or {})},
+                              timeout=20)
+
+    def test_apply_dry_run_backup_and_rollback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "owned.txt"
+            target.write_bytes(b"old")
+            owner = root / "owners.json"
+            owner.write_text(json.dumps({"files": {"owned.txt": "fixture"}}))
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({
+                "schema": 1, "workspace": str(root), "owner": "fixture",
+                "allowlist": ["owned.txt"], "ownership_manifest": str(owner),
+                "files": [{"path": "owned.txt",
+                           "expected_sha256": hashlib.sha256(b"old").hexdigest(),
+                           "content": "new"}]}))
+            checked = self.run_tool("rimapply.py", "plan", plan)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            before = target.read_bytes()
+            dry = self.run_tool("rimapply.py", "dry-run", plan)
+            self.assertEqual(dry.returncode, 0)
+            self.assertEqual(target.read_bytes(), before)
+            applied = self.run_tool("rimapply.py", "apply", plan)
+            self.assertEqual(applied.returncode, 0, applied.stdout)
+            backup = Path(json.loads(applied.stdout)["results"][0]["backup_location"])
+            self.assertEqual(target.read_bytes(), b"new")
+            rolled = self.run_tool("rimapply.py", "rollback", backup)
+            self.assertEqual(rolled.returncode, 0, rolled.stdout)
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_apply_rejects_allowlist_owner_and_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "owned.txt"
+            target.write_bytes(b"old")
+            owner = root / "owners.json"
+            owner.write_text(json.dumps({"files": {"owned.txt": "other"}}))
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({
+                "schema": 1, "workspace": str(root), "owner": "fixture",
+                "allowlist": ["owned.txt"], "ownership_manifest": str(owner),
+                "files": [{"path": "owned.txt", "expected_sha256": "0" * 64, "content": "new"}]}))
+            result = self.run_tool("rimapply.py", "dry-run", plan)
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_acceptance_missing_runtime_is_blocked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            profile = root / "ModsConfig.xml"
+            profile.write_text("<ModsConfigData/>")
+            result = self.run_tool("rwaccept.py", root, "--profile", profile,
+                                   "--version", "1.7",
+                                   env={"RIMWORLD_STEAMAPPS": str(root / "missing")})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout)["status"], "BLOCKED")
+
+    def test_acceptance_rejects_runtime_version_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            steamapps = root / "steamapps"
+            game = steamapps / "common/RimWorld"
+            game.mkdir(parents=True)
+            (game / "RimWorldLinux").write_text("#!/bin/sh\n")
+            (game / "Version.txt").write_text("1.6.4871 rev598\n")
+            profile = root / "ModsConfig.xml"
+            profile.write_text("<ModsConfigData><version>1.7.5005 rev1</version></ModsConfigData>")
+            result = self.run_tool(
+                "rwaccept.py", root, "--profile", profile, "--version", "1.7",
+                env={"RIMWORLD_STEAMAPPS": str(steamapps)},
+            )
+            self.assertEqual(result.returncode, 2)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertIn("does not match requested 1.7", report["reasons"][0])
+
+if __name__ == "__main__":
+    unittest.main()

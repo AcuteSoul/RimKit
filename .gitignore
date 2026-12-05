@@ -1,6 +1,7 @@
 # Game-derived and local machine state
 /decomp/
 /bench/.runs/
+/.agent-scratch/
 /metadata/bin/
 /metadata/obj/
 /oc-home/opencode/node_modules/

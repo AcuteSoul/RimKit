@@ -34,7 +34,8 @@ Evidence levels are independent claims: `syntax_valid`, `references_valid`,
 particular, `rwtest` startup observation must not be reported as
 `runtime_tested`.
 
-Current implementation coverage:
+Current implementation coverage (JSON shape is version 1, but individual
+operations still expose operation-specific fields):
 
 | Operation | JSON status |
 |---|---|
@@ -52,10 +53,15 @@ Current implementation coverage:
 | `rwindex build/status` | profile-scoped Def records with source-hash stale detection |
 | `rwindex search/inspect` | read-only lookup of an existing index; inspect reports raw records and unresolved `ParentName` metadata |
 | `rwpeindex build/status/search` | SHA-256 keyed PE metadata index and read-only type/member lookup |
-| `templates` | verified static commands and profile-dependent exceptions |
+| `rwtemplates.py` | verified static commands and profile-dependent exceptions |
 | `rimplan validate` | typed Def/XML plan validation before writes |
 | `rwtest MOD` | startup/load evidence and explicit runtime unknowns |
 | `rwcheck def/patch/mod` | XML/static check envelope and unchecked runtime levels |
+| `rwbuild.py` | build manifest with target framework, input DLL hashes and staged artifact hash |
+| `rimapply.py` | ownership, allowlist, backup and rollback reports |
+| `rwaccept.py` | profile/runtime version, readiness, log, Pickle and external save/reload evidence |
 
-XML checks will be added in separate slices so their
-provenance and failure semantics can be tested without changing text output.
+The envelope does not make every operation equally strong: a report can be
+JSON-valid while carrying `unknowns` or an unchecked evidence level. Consumers
+must inspect `status`, `unknowns`, and operation-specific evidence before
+allowing a write or claiming compatibility.
