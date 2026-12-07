@@ -113,11 +113,13 @@ def copy_payload(source, pending, staging):
     return hashes
 
 
-def include_version_folder(pending):
+def include_assembly_folder(pending, assembly_folder):
     from rwprofile import version_key
 
     configs = [path for path in pending.iterdir() if path.name.casefold() == "loadfolders.xml"]
     if not configs:
+        if assembly_folder != GAME_VERSION:
+            raise ValueError("--pickle-steps requires LoadFolders.xml enabling Pickle under 1.6")
         return
     if len(configs) != 1:
         raise ValueError("expected at most one LoadFolders.xml")
@@ -129,6 +131,8 @@ def include_version_folder(pending):
         older = [key for key in blocks if version_key(key) and version_key(key) <= version_key(GAME_VERSION)]
         fallback = blocks[max(older, key=version_key)] if older else blocks.get("default")
         if fallback is None:
+            if assembly_folder != GAME_VERSION:
+                raise ValueError("--pickle-steps requires a compatible Pickle load folder")
             return  # The game uses its standard root, Common and version layout.
         selected = ElementTree.SubElement(root, f"v{GAME_VERSION}")
         selected.extend(fallback.findall("li"))
@@ -141,8 +145,10 @@ def include_version_folder(pending):
         if not (pending / folder).is_dir():
             raise ValueError(f"LoadFolders entry unavailable in packaged mod: {folder}")
 
-    if not any((entry.text or "").strip() == GAME_VERSION and not entry.attrib for entry in entries):
-        ElementTree.SubElement(selected, "li").text = GAME_VERSION
+    if not any((entry.text or "").strip() == assembly_folder and not entry.attrib for entry in entries):
+        if assembly_folder != GAME_VERSION:
+            raise ValueError("--pickle-steps requires an unconditional Pickle load folder")
+        ElementTree.SubElement(selected, "li").text = assembly_folder
         ElementTree.ElementTree(root).write(config, encoding="utf-8", xml_declaration=True)
 
 
@@ -195,7 +201,8 @@ def package(args, argv):
         raise ValueError("build manifest is missing git_revision")
     mod = build["mod_dll"]
     staged_dll = staging / "Assemblies" / mod["name"]
-    relative_dll = Path(GAME_VERSION) / "Assemblies" / mod["name"]
+    assembly_folder = "Pickle" if args.pickle_steps else GAME_VERSION
+    relative_dll = Path(assembly_folder) / "Assemblies" / mod["name"]
     if not (source / "About/About.xml").is_file():
         raise ValueError(f"expected About/About.xml in source mod: {source}")
 
@@ -209,10 +216,12 @@ def package(args, argv):
         if not any((li.text or "").strip() == GAME_VERSION for li in about.findall("supportedVersions/li")):
             raise ValueError("About.xml supportedVersions must include 1.6")
 
+        if args.pickle_steps and not any((pending / "Pickle/Features").rglob("*.feature")):
+            raise ValueError("--pickle-steps requires Pickle/Features with a feature file")
         loadable_dll = pending / relative_dll
         loadable_dll.parent.mkdir(parents=True)
         shutil.copyfile(staged_dll, loadable_dll)
-        include_version_folder(pending)
+        include_assembly_folder(pending, assembly_folder)
         output_files, output_dirs = inventory(pending)
         if output_files[relative_dll.as_posix()] != mod["sha256"] or sha256(build_path) != build_hash:
             raise ValueError("staged DLL or build manifest changed during packaging")
@@ -244,6 +253,8 @@ def main():
     parser.add_argument("--source-mod", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--pickle-steps", action="store_true",
+                        help="stage the fixture DLL in its Pickle/Assemblies load folder")
     args = parser.parse_args()
     if args.version != GAME_VERSION:
         print(f"FAIL unsupported RimWorld version: {args.version}", file=sys.stderr)

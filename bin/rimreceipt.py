@@ -10,8 +10,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-from rwjson import (JsonArgumentParser, emit, envelope, error, evidence_levels, is_sha256,
-                    sha256, validate_envelope)
+from rwaccept import (collect_probe, log_game_version, save_reload_shape, strict_json,
+                      succeeded_pickle, verify_log, verify_save_reload)
+from rwbuild import verify_stage
+from rwjson import (JsonArgumentParser, emit, envelope, error, evidence_levels, file_hash,
+                    is_sha256, sha256, validate_envelope)
 
 
 REPORT_SECTIONS = {
@@ -30,29 +33,29 @@ def git(*args):
     return result.stdout if result.returncode == 0 else None
 
 
-def strict_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
-
-
-def invalid_constant(value):
-    raise ValueError(f"invalid JSON constant {value}")
+def receipt_diff(changed_files):
+    """Hash tracked Git diff plus deterministic bytes for listed untracked files."""
+    diff = git("diff", "--binary", "HEAD", "--") or b""
+    repo = Path.cwd().resolve()
+    additions = bytearray()
+    for value in changed_files:
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            path = repo / path
+        path = path.resolve()
+        relative = path.relative_to(repo).as_posix() if path.is_relative_to(repo) else str(path)
+        tracked = git("ls-files", "--error-unmatch", "--", relative)
+        if tracked or not path.is_file():
+            continue
+        data = path.read_bytes()
+        additions.extend(f"\nRIMKIT-UNTRACKED\0{relative}\0{len(data)}\0".encode())
+        additions.extend(data)
+    return diff + bytes(additions)
 
 
 def object_field(report, key):
     value = report.get(key)
     return value if isinstance(value, dict) else {}
-
-
-def save_reload_report(report):
-    name = report.get("save_name")
-    return (type(report.get("save_reload_passed")) is bool
-            and isinstance(name, str) and bool(name.strip())
-            and isinstance(report.get("assertions"), list))
 
 
 def build_manifest(report):
@@ -71,7 +74,7 @@ def read_result(spec):
     path = Path(filename).expanduser().resolve()
     raw = path.read_bytes()
     try:
-        report = json.loads(raw, object_pairs_hook=strict_object, parse_constant=invalid_constant)
+        report = strict_json(raw)
         if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
             raise ValueError("expected a schema 1 report object")
         operation = report.get("operation")
@@ -86,7 +89,7 @@ def read_result(spec):
         elif label in {"plan", "rimplan"} and isinstance(report.get("target"), dict) and isinstance(
                 report.get("xpath"), str) and report.get("operation") in {"add", "replace", "remove", "set", "insert"}:
             operation = "plan"
-        elif label == "save_reload" and save_reload_report(report):
+        elif label == "save_reload" and save_reload_shape(report):
             operation = "save_reload"
         else:
             validate_envelope(report)
@@ -113,7 +116,7 @@ def read_result(spec):
     return {"operation": label, "file": str(path), "sha256": sha256(raw), "report": report}, operation
 
 
-def rwtest_levels(report):
+def rwtest_levels(report, snapshot=None):
     try:
         validate_envelope(report)
     except ValueError:
@@ -128,6 +131,20 @@ def rwtest_levels(report):
     if (run.get("process_started") is not True or run.get("no_log_errors") is not True
             or not is_sha256(run.get("log_hash"))):
         return set()
+    directory = run.get("artifact_path")
+    if not directory or not isinstance(directory, str):
+        return set()
+    try:
+        log_path = Path(snapshot or run.get("log_path") or Path(directory) / "Player.log")
+        log = log_path.read_bytes()
+        game_version = log_game_version(log.decode("utf-8"))
+        if sha256(log) != run["log_hash"] or game_version is None or game_version != run.get("game_version"):
+            return set()
+        groups, parsed = verify_log(log_path, run["log_hash"])
+        if groups or not parsed["verified"]:
+            return set()
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+        return set()
     levels = set()
     claims = object_field(report, "evidence_levels")
     if (claims.get("load_tested") is True and run.get("load_tested") is True
@@ -140,25 +157,26 @@ def rwtest_levels(report):
             and run.get("scenario_passed") is True and run.get("stop_reason") == "exit"
             and type(run.get("process_exit_code")) is int and run["process_exit_code"] == 0
             and isinstance(expected, str) and expected.strip() and pickle.get("matched_scenario") == expected
-            and pickle.get("outcome") == "Passed" and is_sha256(pickle.get("sha256"))):
+            and succeeded_pickle(Path(directory), run, expected)):
         levels.add("runtime_tested")
     return levels
 
 
 def report_levels(operation, report):
     if operation == "save_reload":
-        return {"save_reload_tested"} if report["save_reload_passed"] else set()
+        # A standalone report carries assertions, but needs a matching runtime and save.
+        return set()
     if operation == "rwtest.run":
         return rwtest_levels(report)
     if operation == "rwaccept.run":
         if report["status"] != "PASS":
             return set()
         run_report = object_field(report, "rwtest")
-        nested = rwtest_levels(run_report)
+        log = object_field(report, "log_evidence")
+        nested = rwtest_levels(run_report, log.get("log_path"))
         if not nested:
             return set()
         run = run_report["results"][0]
-        log = object_field(report, "log_evidence")
         parser = object_field(log, "parser_result")
         verified_log = (parser.get("verified") is True and parser.get("returncode") == 0
                         and parser.get("status") == "clean" and log.get("groups") == []
@@ -168,6 +186,11 @@ def report_levels(operation, report):
                         and parser.get("changed_during_read") is False
                         and parser.get("incomplete") is False)
         if not verified_log or report.get("error_groups_clear") is not True:
+            return set()
+        try:
+            if file_hash(log["log_path"]) != log["log_hash"]:
+                return set()
+        except (OSError, KeyError, TypeError):
             return set()
         levels = set()
         if (report["load_tested"] and report.get("readiness") is True
@@ -191,6 +214,37 @@ def report_levels(operation, report):
     else:
         return set()
     return {key for key in candidates if claims.get(key) is True and report.get(key) is True}
+
+
+def linked_observations(reports):
+    observed = set()
+    save_reports = {record["sha256"] for record, kind in reports if kind == "save_reload"}
+    for record, kind in reports:
+        if kind != "rwaccept.run":
+            continue
+        acceptance = record["report"]
+        if "runtime_tested" not in report_levels(kind, acceptance):
+            continue
+        run = acceptance["rwtest"]["results"][0]
+        log = acceptance["log_evidence"]
+        try:
+            raw = Path(log["log_path"]).read_bytes()
+            if sha256(raw) != log["log_hash"]:
+                continue
+            text = raw.decode("utf-8")
+            probe = object_field(acceptance, "probe")
+            if (acceptance.get("game_state_observed") is True
+                    and probe == collect_probe(text, run, log["groups"]) and "problem" not in probe):
+                observed.add("game_state_observed")
+            asserted = object_field(acceptance, "save_reload")
+            evidence = object_field(asserted, "evidence")
+            if (asserted.get("passed") is True and evidence.get("sha256") in save_reports
+                    and evidence == verify_save_reload(Path(evidence["path"]), Path(run["artifact_path"]),
+                                                       run, acceptance["pickle"]["scenario"], text)):
+                observed.add("save_reload_tested")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return observed
 
 
 def collect_provenance(report, profiles, dlls):
@@ -223,7 +277,7 @@ def collect_provenance(report, profiles, dlls):
 
 def assemble(args, reports):
     revision = git("rev-parse", "HEAD")
-    diff = git("diff", "--binary", "HEAD", "--") if revision else None
+    diff = receipt_diff(args.changed_file) if revision else None
     unknowns = list(args.unknown)
     wrappers = [record for record, _ in reports]
     receipt = envelope("rimreceipt.collect", "collected", results=wrappers,
@@ -267,6 +321,12 @@ def assemble(args, reports):
             snapshots.add(snapshot)
         collect_provenance(report, profiles, dlls)
         levels.update(report_levels(operation, report))
+        if operation == "rwbuild":
+            try:
+                verify_stage(Path(record["file"]).parent, report)
+                levels.add("compiled")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                unknowns.append(f"build staging could not be verified: {exc}")
 
     if len(profiles) == 1:
         receipt["profile"] = dict(zip(("path", "sha256", "game_version"), next(iter(profiles))))
@@ -292,10 +352,22 @@ def assemble(args, reports):
     unknowns.extend(f"no report supplied for {key}" for key in missing_sections)
     if diff is None:
         unknowns.append("Git revision or tracked diff could not be read")
+    linked = linked_observations(reports)
+    levels.update(linked)
     receipt["evidence_ids"] = receipt["evidence"] = list(dict.fromkeys(ids))
     receipt["evidence_levels"] = evidence_levels(*levels)
     receipt["unchecked"] = [key for key, passed in receipt["evidence_levels"].items() if not passed]
     receipt["unknowns"] = list(dict.fromkeys(unknowns))
+    receipt["observed"] = [name for name, passed in receipt["evidence_levels"].items() if passed]
+    if "game_state_observed" in linked:
+        receipt["observed"].append("game_state_observed")
+    receipt["assumed"] = list(dict.fromkeys(args.assumed))
+    receipt["blocked"] = list(dict.fromkeys([
+        *args.blocked,
+        *(f"{operation}: {reason}" for record, operation in reports
+          if record["report"].get("status") in {"BLOCKED", "profile_missing", "source_missing", "tool_failure"}
+          for reason in (record["report"].get("reasons") or record["report"].get("warnings") or ["dependency unavailable"]))
+    ]))
     receipt["command_exit_code"] = 0
     return receipt
 
@@ -337,6 +409,8 @@ def main():
     ap.add_argument("--changed-file", action="append", default=[])
     ap.add_argument("--command", action="append", default=[])
     ap.add_argument("--unknown", action="append", default=[])
+    ap.add_argument("--assumed", action="append", default=[])
+    ap.add_argument("--blocked", action="append", default=[])
     ap.add_argument("--output")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()

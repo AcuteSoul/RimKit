@@ -10,6 +10,13 @@
   },
   "model": "llama/qwen38-27b",
   "default_agent": "rimmod",
+  "mcp": {
+    "rimkit": {
+      "type": "local",
+      "command": ["{env:RIMKIT_ROOT}/bin/rimkit-mcp"],
+      "enabled": true
+    }
+  },
   "permission": {
     "external_directory": {
       "{env:RIMKIT_ROOT}/**": "allow",

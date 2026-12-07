@@ -9,18 +9,21 @@
 
 Default XML corpus: Core + DLCs + ExtraMod. Set RIMWORLD_MODSCONFIG (or use
 --profile PATH before the subcommand) to check the installed mods in that load
-order. Static checks do not run earlier mods' patches or the game loader.
-Use --json for structured diagnostics and evidence.
+order. Use --json for structured diagnostics and evidence. For patch history
+across a selected profile, add --history to replay installed patch files before
+the input. This models supported operations on raw Defs before inheritance.
 """
 import glob, os, re, subprocess, sys, tempfile, shutil
 import contextlib
+from collections import defaultdict
+from dataclasses import dataclass
 import io
 from copy import deepcopy
 from pathlib import Path
 
 from lxml import etree
 from rwprofile import Profile, read_xml
-from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, with_evidence, with_levels
+from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence, with_levels
 
 HOME = os.path.expanduser("~")
 STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
@@ -265,7 +268,222 @@ class CheckIncomplete(ValueError):
     pass
 
 
-def apply_static(operation, data):
+XPATH_TOKENS = re.compile(r"""'[^']*'|"[^"]*"|[A-Za-z_][\w.:-]*|\d+(?:\.\d+)?|[^\s]""")
+HISTORY_VALUE_LIMIT = 1024
+HISTORY_NODE_LIMIT = 50
+
+
+def normalized_xpath(xpath):
+    # Tokenization respects literal boundaries and significant whitespace inside
+    # a literal. This is a candidate key, not an XPath equivalence proof.
+    return tuple(('literal', token[1:-1]) if token.startswith(("'", '"')) else ('syntax', token)
+                 for token in XPATH_TOKENS.findall(xpath))
+
+
+def xml_value(nodes):
+    raw = b"".join(etree.tostring(node, encoding="utf-8", with_tail=False) for node in nodes)
+    value = {"xml": raw[:HISTORY_VALUE_LIMIT].decode("utf-8", errors="ignore"), "sha256": sha256(raw)}
+    if len(raw) > HISTORY_VALUE_LIMIT:
+        value["truncation"] = {"truncated": True, "reason": "XML value byte limit",
+                               "found": len(raw), "returned": len(raw[:HISTORY_VALUE_LIMIT].decode(
+                                   "utf-8", errors="ignore").encode("utf-8"))}
+    return value
+
+
+@dataclass(frozen=True)
+class PatchSource:
+    path: Path
+    digest: str
+    package: str | None
+    load_order: int | None
+    candidate: bool
+
+
+class PatchHistory:
+    def __init__(self, tree, limit):
+        self.tree = tree
+        self.limit = limit
+        self.rows = []
+        self.lineage = {}
+        self.last = {}
+        self.live = {}
+        self.input_xpath_count = 0
+        self.by_node = defaultdict(list)
+        self.by_xpath = defaultdict(list)
+        self.hotspots = []
+        self.uncertain = False
+        self.observed = {}
+
+    def begin(self, operation, source, kind, xpath, nodes):
+        selected = {}
+        for node in nodes or []:
+            if isinstance(node, etree._Element) and isinstance(node.tag, str):
+                address = self.tree.getroottree().getpath(node)
+                definition = node
+                while definition.getparent() is not None and definition.getparent() is not self.tree:
+                    definition = definition.getparent()
+                label = definition.findtext("defName") or definition.get("Name")
+                if node not in self.lineage:
+                    self.lineage[node] = f"N{len(self.lineage) + 1}"
+                identity = self.lineage[node]
+                self.live[identity] = node
+                attr = operation.findtext("attribute") if kind.startswith("PatchOperationAttribute") else None
+                selected[identity] = (node, address, label, xml_value([node]), node.get(attr) if attr else None)
+        minimum = None
+        if xpath is not None and kind.removeprefix("PatchOperation") in (
+                "Add", "Insert", "Replace", "Remove", "AddModExtension",
+                "AttributeAdd", "AttributeRemove", "AttributeSet", "Test", "Conditional"):
+            minimum = 0 if kind == "PatchOperationConditional" else 1
+        exact = None
+        if source.candidate and xpath is not None:
+            self.input_xpath_count += 1
+            exact = expected_patch_matches
+        row = {
+            "index": len(self.rows) + 1, "package": source.package, "source_file": str(source.path),
+            "load_order": source.load_order, "input_operation": source.candidate,
+            "source_line": operation.sourceline, "operation_type": kind, "xpath": xpath,
+            "actual_matches": len(nodes) if nodes is not None else None,
+            "expected_matches": ({"exact": exact} if exact is not None
+                                 else {"minimum": minimum} if minimum is not None else None),
+            "attribute": operation.findtext("attribute") if kind.startswith("PatchOperationAttribute") else None,
+            "status": None, "changed": None, "warnings": [], "unknowns": [],
+        }
+        self.rows.append(row)
+        return row, selected
+
+    def finish(self, source, state, replacements, issue=None):
+        row, selected = state
+        outcome = "unchecked" if isinstance(issue, CheckIncomplete) else "failed" if issue else "checked"
+        if issue:
+            row["warnings"].append(str(issue))
+        uncertain = self.uncertain
+        if outcome != "checked":
+            self.uncertain = True
+        if outcome == "unchecked" or uncertain:
+            row["unknowns"].append("state after an unsupported or failed operation is unchecked")
+        captured = []
+        changes = {}
+        for node_id, (node, address, label, before, attr_before) in selected.items():
+            resulting = replacements.get(node, [node])
+            after = xml_value(resulting)
+            changed = before["sha256"] != after["sha256"]
+            # Preserve identity across a same-key one-for-one replacement.
+            # An insertion retains its original anchor. Other replacements end it.
+            if node in replacements and node not in resulting:
+                self.live.pop(node_id, None)
+                if (len(resulting) == 1 and resulting[0].tag == node.tag
+                        and resulting[0].get("Name") == node.get("Name")
+                        and resulting[0].findtext("defName") == node.findtext("defName")):
+                    self.lineage[resulting[0]] = node_id
+                    self.live[node_id] = resulting[0]
+            captured.append({"id": node_id, "path": address, "def_name_or_abstract": label,
+                             "before": before, "after": after,
+                             "changed": changed})
+            attr = row["attribute"]
+            comparison = (attr_before, node.get(attr)) if attr else (before["sha256"], after["sha256"])
+            changes[node_id] = (*comparison, changed)
+            if row["operation_type"] not in {"PatchOperationConditional", "PatchOperationTest"}:
+                self.last[node_id] = {"value": after, "operation": None, "unchecked": uncertain or issue is not None}
+        row["status"] = outcome
+        row["changed"] = any(item[2] for item in changes.values()) if not issue and row["actual_matches"] is not None else None
+        row["selected_nodes"] = captured[:HISTORY_NODE_LIMIT]
+        row["selection_found"] = len(captured)
+        if len(captured) != (row["actual_matches"] or 0):
+            row["unknowns"].append("non-element selections have no structural node identity")
+        if len(captured) > HISTORY_NODE_LIMIT:
+            row["selection_truncation"] = {"truncated": True, "reason": "selected XML node limit",
+                                           "found": len(captured), "returned": HISTORY_NODE_LIMIT}
+        origin = provenance("rwcheck.patch", "patch_operation", source.path, source.digest,
+                            line=row["source_line"], **({"profile": selected_profile} if selected_profile else {}))
+        evidence = with_evidence(row, origin)
+        row.update(evidence)
+        if row["xpath"] and row["operation_type"] not in {"PatchOperationConditional", "PatchOperationTest"}:
+            self.intersections(row, changes, uncertain)
+            for node_id in changes:
+                self.last[node_id]["operation"] = row["evidence_id"]
+
+    def intersections(self, row, changes, uncertain):
+        key = normalized_xpath(row["xpath"])
+        candidates = set(self.by_xpath[key])
+        for node_id in changes:
+            candidates.update(self.by_node[node_id])
+        for index in sorted(candidates):
+            prior, previous, prior_uncertain = self.observed[index]
+            if prior["package"] is None or row["package"] is None or prior["package"] == row["package"]:
+                continue
+            shared = sorted(changes.keys() & previous.keys())
+            if not shared and prior["xpath"] != row["xpath"] and normalized_xpath(prior["xpath"]) != key:
+                continue
+            types = defaultdict(list)
+            if (uncertain or prior_uncertain or row["status"] != "checked" or prior["status"] != "checked"
+                    or prior["selection_found"] != prior["actual_matches"]
+                    or row["selection_found"] != row["actual_matches"]):
+                types["unchecked"].extend(shared)
+            elif not shared:
+                types["different_target"] = []
+            else:
+                for node_id in shared:
+                    prior_attr, attr = prior["attribute"], row["attribute"]
+                    if prior_attr and attr and prior_attr != attr:
+                        continue
+                    baseline, old, old_changed = previous[node_id]
+                    before, after, changed = changes[node_id]
+                    if bool(prior_attr) != bool(attr):
+                        if changed and old_changed:
+                            # An element-level change can intersect an attribute
+                            # without establishing that its attribute was touched.
+                            types["unchecked"].append(node_id)
+                    elif old == after:
+                        if changed or old_changed:
+                            types["same_result"].append(node_id)
+                    elif changed and old_changed:
+                        # Continuous changes overwrite. Reversions and divergent
+                        # transitions express incompatible results on this slot.
+                        kind = ("overwrite" if old == before and baseline != after else "conflicting_result")
+                        types[kind].append(node_id)
+            for kind, nodes in types.items():
+                self.hotspots.append({"kind": kind, "operations": [prior["evidence_id"], row["evidence_id"]],
+                                      "packages": [prior["package"], row["package"]],
+                                      "node_ids": nodes[:HISTORY_NODE_LIMIT],
+                                      **({"truncation": {"truncated": True, "reason": "hotspot node limit",
+                                                         "found": len(nodes), "returned": HISTORY_NODE_LIMIT}}
+                                         if len(nodes) > HISTORY_NODE_LIMIT else {})})
+        index = row["index"]
+        self.observed[index] = (row, changes, uncertain)
+        self.by_xpath[key].append(index)
+        for node_id in changes:
+            self.by_node[node_id].append(index)
+
+    def report(self):
+        ordered = sorted(self.rows, key=lambda row: row["index"])
+        unchecked = [row for row in ordered if row["unknowns"] and row["status"] != "failed"]
+        last = {}
+        for identity, record in self.last.items():
+            node = self.live.get(identity)
+            value = record["value"]
+            if node is not None:
+                # A child operation may have changed a previously observed parent.
+                # If an ancestor was removed, the previously selected node is gone.
+                value = xml_value([node] if node is self.tree or any(parent is self.tree for parent in node.iterancestors()) else [])
+            last[identity] = {**record, "value": value, "unchecked": self.uncertain or record["unchecked"]}
+        data = {"patch_history": ordered, "hotspots": self.hotspots,
+                "last_values": last, "unchecked_operations": unchecked}
+        limits = {}
+        for name, records in data.items():
+            if len(records) > self.limit:
+                limits[name] = {"truncated": True, "reason": "patch history record limit",
+                                "found": len(records), "returned": self.limit}
+                data[name] = dict(list(records.items())[:self.limit]) if isinstance(records, dict) else records[:self.limit]
+        return {**data, "history_truncation": limits,
+                "truncated": bool(limits or any(row.get("selection_truncation")
+                                               or any("truncation" in node[value]
+                                                      for node in row["selected_nodes"] for value in ("before", "after"))
+                                               for row in ordered)
+                                  or any(item.get("truncation") for item in self.hotspots)
+                                  or any("truncation" in item["value"] for item in last.values()))}
+
+
+def apply_static(operation, data, visit, select, replacements):
     cls = operation.get("Class", "").removeprefix("Verse.")
     if operation.findtext("success", "Normal").strip() != "Normal":
         raise CheckIncomplete(f"{cls} with a success override needs the game loader")
@@ -275,7 +493,7 @@ def apply_static(operation, data):
         if not children:
             raise ValueError("PatchOperationSequence requires operations/li")
         for child in children:
-            check_operation(child, data)
+            visit(child)
         return
     if cls == "PatchOperationFindMod":
         if profile is None:
@@ -296,19 +514,20 @@ def apply_static(operation, data):
         nodes = tree.xpath(xpath)
         if not isinstance(nodes, list):
             raise ValueError(f"XPath must select nodes: {xpath}")
+        select(nodes)
         matched = bool(nodes)
         if kind != "Conditional":
             if not matched:
                 raise ValueError(f"XPath matches nothing in raw Defs: {xpath}")
             if kind != "Test":
-                mutate_static(kind, operation, nodes)
+                mutate_static(kind, operation, nodes, replacements)
             return
     branch = operation.find("match" if matched else "nomatch")
     if branch is not None:
-        check_operation(branch, data)
+        visit(branch)
 
 
-def mutate_static(kind, operation, nodes):
+def mutate_static(kind, operation, nodes, replacements):
     if any(not isinstance(node, etree._Element) or not isinstance(node.tag, str) for node in nodes):
         raise CheckIncomplete(f"{kind} on non-element XPath targets needs the game loader")
     value = operation.find("value")
@@ -349,8 +568,11 @@ def mutate_static(kind, operation, nodes):
             index = parent.index(node) + (kind == "Insert" and order == "Append")
             if kind != "Insert":
                 parent.remove(node)
+                replacements[node] = children
             for offset, child in enumerate(reversed(children) if kind == "Insert" and order == "Append" else children):
                 parent.insert(index + offset, child)
+            if kind == "Insert":
+                replacements[node] = sorted([node, *children], key=parent.index)
         else:
             if kind == "AttributeRemove":
                 node.attrib.pop(attribute, None)
@@ -358,35 +580,103 @@ def mutate_static(kind, operation, nodes):
                 node.set(attribute, operation.findtext("value", ""))
 
 
-def check_operation(operation, data):
+def check_operation(operation, data, history, source):
+    cls = operation.get("Class", "").removeprefix("Verse.")
+    xpath = operation.findtext("xpath", "").strip() or None
+    state = None
+    replacements = {}
+    issue = None
+
+    def select(nodes):
+        nonlocal state
+        if state is None and history is not None:
+            state = history.begin(operation, source, cls, xpath, nodes)
+            if nodes is not None and source.candidate and expected_patch_matches is not None:
+                if len(nodes) != expected_patch_matches:
+                    raise ValueError(f"XPath match count: expected {expected_patch_matches}, found {len(nodes)}: {xpath}")
+
+    def visit(child):
+        select(None)
+        check_operation(child, data, history, source)
+
     try:
-        apply_static(operation, data)
+        apply_static(operation, data, visit, select, replacements)
     except (ValueError, etree.XPathError) as exc:
+        issue = exc
         if str(exc).startswith("line "):
             raise
         raise type(exc)(f"line {operation.sourceline}: {exc}") from exc
+    finally:
+        select(None)
+        if state is not None:
+            history.finish(source, state, replacements, issue)
+
+
+def patch_operations(root):
+    if root.tag != "Patch":
+        raise ValueError("root element must be <Patch> with <Operation> children")
+    ops = [child for child in root if isinstance(child.tag, str)]
+    if not ops or any(child.tag != "Operation" for child in ops):
+        raise ValueError("expected one or more top-level <Operation> elements")
+    return ops
+
+
+def patch_inputs(path):
+    if history_replay:
+        for index, package in enumerate(profile.order, 1):
+            mod = profile.resolve(package)
+            for source in mod.files("Patches", "*.xml", profile.release, profile.active):
+                candidate = source.resolve() == path
+                yield source.resolve(), package, index, candidate
+                if candidate:
+                    return
+    yield path, patch_package, len(profile.order) + 1 if history_replay else None, True
 
 
 def cmd_patch(args):
-    root = parse(args[0])
-    if root.tag != "Patch":
-        fail("root element must be <Patch> with <Operation> children")
-    ops = [child for child in root if isinstance(child.tag, str)]
-    if not ops or any(child.tag != "Operation" for child in ops):
-        fail("expected one or more top-level <Operation> elements")
+    global patch_history
+    path = Path(args[0]).resolve()
     data = game_data()
-    try:
+    patch_history = PatchHistory(data["merged"], history_limit) if json_output else None
+    prior_unchecked = False
+    for filepath, package, order, candidate in patch_inputs(path):
+        digest = file_hash(filepath)
+        source = PatchSource(filepath, digest, package, order, candidate)
+        try:
+            root = read_xml(filepath)
+            ops = patch_operations(root)
+            if file_hash(filepath) != digest:
+                fail(f"patch source changed during check: {filepath}", "stale_index")
+        except (ValueError, etree.XMLSyntaxError) as exc:
+            if candidate:
+                fail(str(exc))
+            state = patch_history.begin(etree.Element("Operation"), source, "file", None, None)
+            patch_history.finish(source, state, {}, CheckIncomplete(str(exc)))
+            prior_unchecked = True
+            continue
         for operation in ops:
-            check_operation(operation, data)
-    except CheckIncomplete as exc:
-        if json_output:
-            fail(str(exc), "unchecked", 2)
-        print(f"UNCHECKED {exc}")
-        sys.exit(2)
-    except (ValueError, etree.XPathError) as exc:
-        fail(str(exc))
+            try:
+                check_operation(operation, data, patch_history, source)
+            except (ValueError, etree.XPathError) as exc:
+                if not candidate:
+                    continue
+                if isinstance(exc, CheckIncomplete):
+                    if json_output:
+                        fail(str(exc), "unchecked", 2)
+                    print(f"UNCHECKED {exc}")
+                    sys.exit(2)
+                if patch_history is not None and prior_unchecked:
+                    fail(f"cannot verify input after incomplete profile replay: {exc}", "unchecked", 2)
+                fail(str(exc))
+        if candidate:
+            break
+        prior_unchecked = patch_history.uncertain
     if json_output and not data["checked_sources"]:
         fail("no Def XML corpus was available", "source_missing")
+    if patch_history is not None and patch_history.uncertain:
+        fail("profile patch replay was incomplete", "unchecked", 2)
+    if expected_patch_matches is not None and patch_history.input_xpath_count != 1:
+        fail("--expect-matches requires exactly one input XPath operation")
     print(f"OK patch ({len(ops)} top-level operations; checked against raw Defs)")
 
 
@@ -462,6 +752,10 @@ def json_static_check(command, args):
         payload = error(json_operation, exc.status, str(exc), exit_code=None, diagnostics=[],
                         error=str(exc))
         payload["warnings"].extend(output.getvalue().splitlines())
+        if command == "patch" and patch_history is not None:
+            history = patch_history.report()
+            payload.update(history)
+            payload["evidence"] = [row["evidence_id"] for row in history["patch_history"]]
         return emit(with_levels(payload), exc.code)
     if digest is not None and file_hash(source) != digest:
         fail(f"XML input changed during check: {source}", "stale_index")
@@ -473,21 +767,29 @@ def json_static_check(command, args):
     levels = ["syntax_valid"]
     if refs:
         levels.append("references_valid")
+    history = patch_history.report() if command == "patch" else {}
+    ids = [row["evidence_id"], *(item["evidence_id"] for item in history.get("patch_history", []))]
     return emit(with_levels(envelope(
-        json_operation, "checked", results=[row], evidence=[row["evidence_id"]],
+        json_operation, "checked", results=[row], evidence=ids,
         warnings=[line for line in output.getvalue().splitlines() if line.startswith("warn ")],
         syntax_valid=True, references_valid=True if refs else None, compiled=None,
-        checked_sources=_data.get("checked_sources", [])), *levels))
+        checked_sources=_data.get("checked_sources", []), **history), *levels))
 
 
 commands = {"cs": cmd_cs, "def": cmd_def, "patch": cmd_patch, "csproj": cmd_csproj, "mod": cmd_mod}
 
 
 def main():
-    global json_output, json_operation, profile, selected_profile
+    global json_output, json_operation, profile, selected_profile, patch_history
+    global history_replay, history_limit, patch_package, expected_patch_matches
+    patch_history = None
+    expected_patch_matches = None
+    history_limit = 200
+    patch_package = None
     args = sys.argv[1:]
     json_output = "--json" in args
-    args = [arg for arg in args if arg != "--json"]
+    history_replay = "--history" in args
+    args = [arg for arg in args if arg not in ("--json", "--history")]
     config = os.environ.get("RIMWORLD_MODSCONFIG")
     if args[:1] == ["--profile"] and len(args) >= 2:
         config, args = args[1], args[2:]
@@ -499,6 +801,23 @@ def main():
     command = args[0]
     json_operation = f"rwcheck.{command}"
     try:
+        if history_replay and (not json_output or command != "patch" or not config):
+            fail("--history requires --json, patch and a selected --profile")
+        if json_output and command == "patch":
+            options = args[2:]
+            args = args[:2]
+            while options:
+                if len(options) < 2:
+                    fail("patch history options require a value")
+                option, value, *options = options
+                if option == "--package" and re.fullmatch(r"[a-zA-Z0-9_.-]+", value):
+                    patch_package = value.lower()
+                elif option == "--history-limit" and value.isdecimal() and 0 < int(value) <= 10000:
+                    history_limit = int(value)
+                elif option == "--expect-matches" and value.isdecimal():
+                    expected_patch_matches = int(value)
+                else:
+                    fail(f"invalid patch history option: {option}")
         if json_output and command != "cs" and len(args) != 2:
             fail(f"{command} expects exactly one input")
         if config and command in ("def", "patch"):

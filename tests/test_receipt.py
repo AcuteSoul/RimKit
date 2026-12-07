@@ -56,14 +56,35 @@ class ReceiptTests(JsonFixture):
         self.assertRegex(receipt["diff_hash"], r"^[a-f0-9]{64}$")
         self.assert_levels(receipt, "syntax_valid", "references_valid", "compiled")
 
+    def test_receipt_checks_rwbuild_staging_bytes(self):
+        dll = self.write("stage/Assemblies/Fixture.dll", b"fixture assembly")
+        build = self.write("stage/manifest.json", json.dumps({
+            "schema": 1, "game_version": "1.6", "target_framework": "net472",
+            "command": ["rwbuild.py"], "input_dlls": {},
+            "mod_dll": {"name": dll.name, "sha256": digest(dll.read_bytes())},
+        }))
+        args = (*self.receipt_args(("rwbuild", build)), "--output", self.root / "receipt.json", "--json")
+        self.assert_levels(self.report("rimreceipt.py", *args, status="collected"), "compiled")
+        dll.write_bytes(b"changed assembly")
+        receipt = self.report("rimreceipt.py", *args, status="collected")
+        self.assert_levels(receipt)
+        self.assertTrue(any("build staging could not be verified" in line for line in receipt["unknowns"]))
+
     def test_receipt_requires_run_specific_observations(self):
         self.fake_game()
-        args = ("--json", self.mod, "--idle", "1", "--max", "5", "--ready", "fixture ready")
+        args = ("--json", self.mod, "--idle", "1", "--max", "5", "--ready", "fixture ready", "--keep")
         path, run, _ = self.save_report("startup", "rwtest", *args)
         output = self.root / "receipt.json"
         receipt = self.report("rimreceipt.py", *self.receipt_args(("rwtest", path)),
                               "--output", output, "--json", status="collected")
         self.assert_levels(receipt, "load_tested")
+        row = run["results"][0]
+        with (Path(row["artifact_path"]) / "Player.log").open("a") as live:
+            live.write("late helper bytes\n")
+        receipt = self.report("rimreceipt.py", *self.receipt_args(("rwtest", path)),
+                              "--output", output, "--json", status="collected")
+        self.assert_levels(receipt, "load_tested")
+        self.assertEqual(digest(Path(row["log_path"]).read_bytes()), row["log_hash"])
         pickle_path, pickle, _ = self.save_report("pickle", "rwtest", *args, "--pickle", "fixture",
                                                   "--expect", "Exact scenario", FIXTURE_GAME="pickle")
         receipt = self.report("rimreceipt.py", *self.receipt_args(("rwtest", pickle_path)),
@@ -85,28 +106,42 @@ class ReceiptTests(JsonFixture):
                                   "--output", output, "--json", status="collected")
             self.assert_levels(receipt)
 
-    def test_receipt_collects_acceptance_and_requires_external_save_reload_report(self):
+    def test_receipt_collects_acceptance_and_requires_linked_save_reload_report(self):
         self.fake_game()
-        save = self.write("save-reload.json", json.dumps({
-            "schema": 1, "save_reload_passed": True, "save_name": "fixture save", "assertions": [],
-        }))
-        self.write(self.game / "Version.txt", "1.6.1\n")
         verification, acceptance, code = self.save_report(
             "acceptance", "rwaccept.py", self.mod, "--profile", self.config, "--version", "1.6",
-            "--ready", "fixture ready", "--idle", "1", "--max", "5", "--save-reload-report", save)
+            "--ready", "fixture ready", "--idle", "1", "--max", "5", "--pickle-feature", "fixture",
+            "--pickle-scenario", "Exact scenario", "--save-reload-report", "save-reload.json",
+            FIXTURE_GAME="save")
         self.assertEqual(code, 0)
-        self.assertEqual(acceptance["status"], "PASS")
         self.assertTrue(acceptance["save_reload_tested"])
+        evidence = acceptance["save_reload"]["evidence"]
+        save = Path(evidence["path"])
         output = self.root / "receipt.json"
-        args = ("--output", output, "--json")
+        args = ("--output", output, "--json", "--assumed", "fixture version", "--blocked", "visual dependency")
         receipt = self.report("rimreceipt.py", *self.receipt_args(("rwaccept", verification)),
                               *args, status="collected")
-        self.assert_levels(receipt, "load_tested")
+        self.assert_levels(receipt, "load_tested", "runtime_tested")
         self.assertEqual(receipt["acceptance"]["report"], acceptance)
-        receipt = self.report("rimreceipt.py",
-                              *self.receipt_args(("rwaccept", verification), ("save_reload", save)),
-                              *args, status="collected")
-        self.assert_levels(receipt, "load_tested", "save_reload_tested")
+        self.assertEqual(receipt["assumed"], ["fixture version"])
+        self.assertEqual(receipt["blocked"], ["visual dependency"])
+        both = self.receipt_args(("rwaccept", verification), ("save_reload", save))
+        receipt = self.report("rimreceipt.py", *both, *args, status="collected")
+        self.assert_levels(receipt, "load_tested", "runtime_tested", "save_reload_tested")
+        self.assertIn("save_reload_tested", receipt["observed"])
+        Path(evidence["save_path"]).write_text("different bytes")
+        receipt = self.report("rimreceipt.py", *both, *args, status="collected")
+        self.assert_levels(receipt, "load_tested", "runtime_tested")
+        self.assertNotIn("save_reload_tested", receipt["observed"])
+
+    def test_receipt_save_report_without_run_cannot_establish_a_level(self):
+        save = self.write("unlinked.json", json.dumps({
+            "schema": 1, "save_reload_passed": True, "save_name": "receipt",
+            "assertions": [{"name": "persisted", "expected": "42", "observed": "42"}],
+        }))
+        receipt = self.report("rimreceipt.py", *self.receipt_args(("save_reload", save)),
+                              "--output", self.root / "receipt.json", "--json", status="collected")
+        self.assert_levels(receipt)
 
     def test_receipt_uses_status_and_compiler_exit_as_well_as_reported_flags(self):
         self.fake_compiler()
@@ -169,3 +204,13 @@ class ReceiptTests(JsonFixture):
         self.assertIn("no report supplied for rwcheck_results", receipt["unknowns"])
         self.assertIn("no report supplied for rwtest_result", receipt["unknowns"])
         self.assertEqual(receipt["results"], [])
+
+    def test_diff_hash_covers_listed_untracked_file_bytes(self):
+        changed = self.write("untracked-mcp-tool.txt", "first")
+        output = self.root / "receipt.json"
+        args = (*self.receipt_args(), "--changed-file", changed,
+                "--output", output, "--json")
+        first = self.report("rimreceipt.py", *args, status="collected")
+        changed.write_text("second")
+        second = self.report("rimreceipt.py", *args, status="collected")
+        self.assertNotEqual(first["diff_hash"], second["diff_hash"])

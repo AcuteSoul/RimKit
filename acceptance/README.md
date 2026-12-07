@@ -3,6 +3,11 @@
 Эти fixtures и команды рассчитаны на RimWorld 1.6 с `net472`, Harmony 2,
 сборками Unity из игры, ExtraMod 1.6 и Pickle для 1.6.
 
+`RuntimeProbe` использует два отдельных сценария. Один считывает активные
+моды, карту, тики и `Door.stackLimit` непосредственно в процессе игры.
+Другой записывает значение тестового компонента, сохраняет колонию,
+перезагружает её и проверяет восстановленное значение.
+
 `DoorStartup` проверяет загрузку компонента двери и проход пешек в игре.
 В сценарии прохода Pickle загружает свою тестовую колонию `test-colony`,
 а шаг создаёт два крытых помещения с общей дверью и включает работу в PWM
@@ -62,43 +67,47 @@ bin/rwtest acceptance/AnomalyContainment --with "$fixture_dlcs" --window \
 конкретного сценария из `--expect`. Неудачный запуск, отсутствие
 отчёта или пропущенный сценарий дают ненулевой код.
 
-## Упаковка и отчёт приёмки
+## RuntimeProbe через сборку, упаковку и приёмку
 
-При сборке через `rwbuild.py` отдельный staging содержит DLL и манифест
-сборки. `rwstage.py` добавляет к ним метаданные и ресурсы исходного мода,
-размещает DLL в `1.6/Assemblies` и записывает манифест упаковки. Полученный
-каталог можно проверить через `rwcheck mod` и временно подключить через
-`rwtest`. Установленный мод находится в Mods или Workshop.
+Выбери тестовое дерево Steam и профиль 1.6. Подготовь reference lock с
+фактическими путями и SHA-256 игровых DLL, Harmony 2 и
+`RimWorks.Pickle.dll` под 1.6. Для этих сценариев нужны пять DLC из профиля
+совместимости `test-colony`, RimLogging и Pickle 6.7.5. В выбранном дереве
+должна быть отдельная папка `Mods` для временных ссылок.
 
 ```sh
-bin/rwstage.py /path/to/staging --source-mod /path/to/source-mod \
-  --output /path/to/loadable-mod --version 1.6
-bin/rwcheck mod /path/to/loadable-mod
-bin/rwaccept.py /path/to/loadable-mod --version 1.6 \
-  --profile /path/to/ModsConfig.xml --ready 'KNOWN_READY_MARKER' \
-  --build-manifest /path/to/staging/manifest.json \
-  --pickle-feature 'door-startup.feature' --pickle-scenario 'Door patch is loaded' \
-  --output /path/to/acceptance.json
+export RIMWORLD_STEAMAPPS=/path/to/test/steamapps
+export XDG_CACHE_HOME=/path/to/test/cache
+artifacts=/path/to/test/reports
+profile=/path/to/test/ModsConfig.xml
+dlcs=ludeon.rimworld.royalty,ludeon.rimworld.ideology,ludeon.rimworld.biotech,ludeon.rimworld.anomaly,ludeon.rimworld.odyssey
+
+bin/rwbuild.py acceptance/RuntimeProbe/Source/RuntimeProbe.csproj \
+  --version 1.6 --references "$artifacts/references-1.6.json" --stage "$artifacts/build"
+bin/rwstage.py "$artifacts/build" --source-mod acceptance/RuntimeProbe \
+  --output "$artifacts/mod" --version 1.6 --pickle-steps
+bin/rwcheck mod "$artifacts/mod"
+bin/rwtest "$artifacts/mod" --profile "$profile" --version 1.6 --window \
+  --ready RIMKIT_RUNTIME_READY --keep --output "$artifacts/rwtest.json"
+
+bin/rwaccept.py "$artifacts/mod" --profile "$profile" --version 1.6 \
+  --build-manifest "$artifacts/build/manifest.json" --ready RIMKIT_RUNTIME_READY \
+  --with "$dlcs" --pickle-feature probe-state.feature \
+  --pickle-scenario 'RimKit observes live game state' --probe \
+  --output "$artifacts/probe.json"
+
+bin/rwaccept.py "$artifacts/mod" --profile "$profile" --version 1.6 \
+  --build-manifest "$artifacts/build/manifest.json" --ready RIMKIT_RUNTIME_READY \
+  --with "$dlcs" --pickle-feature probe-save.feature \
+  --pickle-scenario 'RimKit verifies persisted game state' \
+  --require-save-reload --save-reload-report save-reload.json \
+  --output "$artifacts/acceptance.json"
 ```
 
-Подставь ожидаемую строку из лога тестируемого мода. `--build-manifest`
-проверяет SHA-256 DLL в каталоге мода перед запуском. Без этого аргумента
-происхождение DLL остаётся неизвестным. Проверка загрузки требует маркера
-готовности и чистого `Player.log`. Проверка поведения требует прохождения
-конкретного сценария Pickle. Для проверки карты передай `--map-marker`.
-
-Для задачи с сохранением и перезагрузкой передай
-`--require-save-reload --save-reload-report /path/to/save-reload.json`.
-Отдельный прогон save/reload должен предоставить отчёт такого формата.
-
-```json
-{
-  "schema": 1,
-  "save_reload_passed": true,
-  "save_name": "rimkit-door-locked",
-  "assertions": []
-}
-```
-
-В отчёте приёмки остаются путь к снимку лога, его SHA-256, группы ошибок и
-результат `rwlog`. Реальную игру и Pickle для 1.6 установи отдельно.
+`--pickle-steps` кладёт единственную DLL в `Pickle/Assemblies`. Этот каталог
+использует обнаружение пользовательских шагов Pickle. Файл
+`save-reload.json` создаётся самой игрой в отдельной папке прогона и
+проверяется вместе с сохранением. Запусти `rwlog --json` для
+`log_evidence.log_path` из отчёта. Для итогового receipt передай отчёты
+приёмки и путь к отдельному save/reload отчёту из
+`save_reload.evidence.path`. Формат описан в [JSON-контракте](../docs/json-contract.md).

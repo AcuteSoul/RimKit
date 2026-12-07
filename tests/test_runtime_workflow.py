@@ -137,6 +137,18 @@ class StageTests(WorkflowFixture):
         entries = ElementTree.parse(self.output / config.name).findall("./v1.6/li")
         self.assertEqual([entry.text for entry in entries], ["Pickle", "1.6"])
 
+    def test_packages_one_dll_in_pickle_suite_load_folder(self):
+        config = write(self.source / "LoadFolders.xml", "<loadFolders><v1.6><li>Pickle</li></v1.6></loadFolders>")
+        write(self.source / "Pickle/Features/sample.feature", "Feature: fixture")
+        result = self.tool("rwstage.py", self.staging, "--source-mod", self.source, "--output", self.output,
+                           "--version", "1.6", "--pickle-steps")
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertEqual(list(self.output.rglob("*.dll")), [self.output / "Pickle/Assemblies/Fixture.dll"])
+        self.assertEqual((self.output / config.name).read_bytes(), config.read_bytes())
+        manifest = json.loads((self.output / "manifest.json").read_text())
+        self.assertEqual(manifest["loadable_dll"]["sha256"], sha256(self.dll))
+        self.assertEqual(manifest["loadable_dll"]["path"], "Pickle/Assemblies/Fixture.dll")
+
     def test_missing_manifest(self):
         self.manifest.unlink()
         self.assert_rejected("expected a build manifest")
@@ -199,7 +211,8 @@ class AcceptanceTests(WorkflowFixture):
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
         for package, folder in (("ludeon.rimworld", "Data/Core"), ("brrainz.harmony", "Mods/Harmony"),
-                                ("rimworks.pickle", "Mods/Pickle")):
+                                ("rimworks.pickle", "Mods/Pickle"),
+                                ("ludeon.rimworld.royalty", "Data/Royalty")):
             write(self.game / folder / "About/About.xml", about(package))
         write(self.profile, "<ModsConfigData><version>1.6.1</version><activeMods>"
               "<li>ludeon.rimworld</li></activeMods></ModsConfigData>")
@@ -209,29 +222,92 @@ class AcceptanceTests(WorkflowFixture):
         self.started = self.root / "started"
         self.env["STARTED"] = str(self.started)
         self.binary = write(self.game / "RimWorldLinux", """#!/usr/bin/env python3
+import hashlib
 import json
 import os
 from pathlib import Path
 import sys
 import time
+from xml.etree import ElementTree
 
 Path(os.environ["STARTED"]).touch()
 mode = os.environ["MODE"]
 log = Path(sys.argv[sys.argv.index("-logFile") + 1])
+config = log.parent / "Config/ModsConfig.xml"
+tree = ElementTree.parse(config)
+known = [item.text for item in tree.findall("./knownExpansions/li")]
+if "ludeon.rimworld.royalty" not in known or mode == "profile-mutation":
+    ElementTree.SubElement(tree.find("activeMods"), "li").text = "ludeon.rimworld.royalty"
+    tree.write(config)
 marker = "wrong" if mode == "missing-ready" else "Fixture: ready"
-log.write_text(marker + "\\nFixture: map loaded\\n" + "quiet filler\\n" * 1800)
-if mode == "error":
+version = "1.5.5000 rev600" if mode == "wrong-version" else "1.6.4871 rev600"
+log.write_text(f"RimWorld {version}\\n" + marker + "\\nFixture: map loaded\\n" + "quiet filler\\n" * 1800)
+def append(line):
     with log.open("a") as stream:
-        stream.write("Error: fixture failure\\n")
+        stream.write(line + "\\n")
+
+if mode in {"error", "probe-error"}:
+    append("Error: fixture failure")
+if mode == "incomplete-log":
+    append("Error: incomplete fixture")
+    for i in range(90):
+        append("  at Fixture()")
 for arg in sys.argv:
     if arg.startswith("-pickle-report-dir="):
         out = Path(arg.split("=", 1)[1])
         out.mkdir()
+        directory = out.parent
         name = "Unrelated" if mode == "wrong-scenario" else "Door policy"
+        scenario = {"name": name, "outcome": "Skipped" if mode == "skipped" else "Passed"}
+        scenarios = [scenario, scenario] if mode == "duplicate-scenario" else [scenario]
         (out / "summary.json").write_text(json.dumps({
-            "exitReason": "passed", "failed": 0, "scenarios": [{"name": name, "outcome": "Passed"}]
+            "exitReason": "failed" if mode == "not-passed" else "passed",
+            "failed": False if mode == "bool-failed" else 0,
+            "scenarios": scenarios,
         }))
-        sys.exit(0)
+        identity = {"schema": 1, "process_id": os.getpid(), "run_id": os.environ["RIMKIT_RUN_ID"]}
+        if mode.startswith("probe-"):
+            mods = [node.text for node in ElementTree.parse(directory / "Config/ModsConfig.xml").findall("./activeMods/li")]
+            for index in range(1, 2 if mode == "probe-incomplete" else 3):
+                row = {**identity, "sequence": index, "ready": True,
+                       "active_mods": [] if mode == "probe-empty-mods" else mods,
+                       "map_loaded": mode != "probe-no-map", "game_version": version, "ticks_game": 10 + index,
+                       "target": {"def_name": "Door", "field": "stackLimit", "value": 1}}
+                if mode == "probe-unknown":
+                    del row["target"]["value"]
+                if mode == "probe-wrong-version":
+                    row["game_version"] = "1.5.5000 rev600"
+                if mode == "probe-stale-run":
+                    row["run_id"] = "3" * 32
+                if mode == "probe-float":
+                    row["ticks_game"] = 1.1
+                if mode == "probe-no-progress":
+                    row["ticks_game"] = 11
+                if mode == "probe-duplicate":
+                    row["sequence"] = 1
+                if mode == "probe-wrong-order":
+                    row["active_mods"] = list(reversed(mods))
+                append("RIMKIT_PROBE " + ("{}" if mode == "probe-malformed" else json.dumps(row)))
+        if mode.startswith("save-"):
+            save = directory / "Saves/fixture.rws"
+            save.parent.mkdir()
+            save.write_text("<savegame><value>42</value></savegame>")
+            report = {**identity, "scenario": name, "save_reload_passed": True, "save_name": "fixture",
+                      "save_sha256": hashlib.sha256(save.read_bytes()).hexdigest(),
+                      "assertions": [{"name": "persisted", "expected": "42", "observed": "42"}]}
+            if mode == "save-empty":
+                report["assertions"] = []
+            if mode == "save-stale":
+                report["run_id"] = "4" * 32
+            if mode == "save-post-state":
+                report["assertions"][0]["observed"] = "41"
+            (directory / "save-reload.json").write_text(json.dumps(report))
+            if mode == "save-tampered":
+                save.write_text("changed bytes")
+            if mode == "save-missing-log":
+                del report["assertions"]
+            append("RIMKIT_SAVE_RELOAD " + json.dumps(report))
+        sys.exit(17 if mode == "process-crashed" else 0)
 time.sleep(10)
 """)
         self.binary.chmod(0o700)
@@ -250,6 +326,15 @@ time.sleep(10)
         report = self.accept("PASS", "--build-manifest", self.manifest)
         self.assertTrue(self.started.exists())
         self.assertTrue(report["mod_dll_hash_match"])
+        self.assertFalse(list((self.game / "Mods").glob("_rwtest_*")))
+        self.assertEqual(sha256(self.profile), report["profile_hash"])
+        run = report["rwtest"]["results"][0]
+        isolated_path = Path(run["provenance"]["isolated_profile"]["path"])
+        self.assertNotEqual(isolated_path, self.profile)
+        isolated = ElementTree.parse(isolated_path)
+        self.assertNotIn("ludeon.rimworld.royalty", run["load_order"])
+        self.assertEqual([node.text for node in isolated.findall("./knownExpansions/li")],
+                         ["ludeon.rimworld.royalty"])
         self.assertEqual(report["build_manifest_hash"], sha256(self.manifest))
         self.assertEqual(report["expected_mod_dll_hash"], sha256(self.dll))
         self.assertEqual(report["mod_dll_in_mod_directory_hash"], sha256(self.dll))
@@ -259,6 +344,8 @@ time.sleep(10)
         log = report["log_evidence"]
         self.assertEqual(log["artifact_path"], report["artifacts"][0])
         self.assertEqual(log["log_hash"], sha256(Path(log["log_path"])))
+        self.assertEqual(log["log_path"], run["log_path"])
+        self.assertEqual(Path(log["log_path"]).name, "Player.snapshot.log")
         self.assertEqual(log["groups"], [])
         self.assertEqual(log["parser_result"]["status"], "clean")
         self.assertTrue(log["parser_result"]["verified"])
@@ -326,7 +413,8 @@ time.sleep(10)
         self.assertEqual(report["rwtest"]["status"], "found")
         self.assertTrue(report["pickle"]["passed"])
         self.assertTrue(report["runtime_tested"])
-        self.assertTrue(report["map_loaded"])
+        self.assertIsNone(report["map_loaded"])
+        self.assertTrue(report["map_marker_observed"])
         self.assertFalse(report["save_reload_tested"])
 
     def test_wrong_pickle_scenario(self):
@@ -336,29 +424,109 @@ time.sleep(10)
         self.assertIn("named Pickle scenario did not pass", report["reasons"])
 
     def test_valid_external_save_reload_report(self):
-        path = json_file(self.root / "save-reload.json", {
-            "schema": 1, "save_reload_passed": True, "save_name": "rimkit-door-locked", "assertions": [],
-        })
-        report = self.accept("PASS", "--require-save-reload", "--save-reload-report", path)
+        report = self.accept("PASS", "--pickle-feature", "door", "--pickle-scenario", SCENARIO,
+                             "--require-save-reload", "--save-reload-report", "save-reload.json", mode="save-ok")
         self.assertTrue(report["save_reload_tested"])
-        self.assertFalse(report["runtime_tested"])
+        self.assertTrue(report["runtime_tested"])
+        save = report["save_reload"]["evidence"]
+        self.assertEqual(sha256(Path(save["save_path"])), save["save_sha256"])
+        self.assertEqual(sha256(Path(save["path"])), save["sha256"])
+        self.assertEqual(save["run_id"], report["run_id"])
+        # An independently valid report from this run must fail in a new run.
+        replay = self.accept("FAIL", "--pickle-feature", "door", "--pickle-scenario", SCENARIO,
+                             "--save-reload-report", save["path"], mode="save-ok")
+        self.assertNotEqual(replay["run_id"], report["run_id"])
+        self.assertFalse(replay["save_reload_tested"])
 
     def test_explicit_save_reload_requirement_without_path_fails(self):
         report = self.accept("FAIL", "--require-save-reload")
         self.assertFalse(report["save_reload_tested"])
         self.assertIn("save_reload_tested", report["unknowns"])
+        self.assertFalse(self.started.exists())
 
-    def test_missing_or_invalid_save_reload_report(self):
-        path = self.root / "save-reload.json"
-        for invalid in (None, {"save_reload_passed": True},
-                        {"schema": True, "save_reload_passed": True, "save_name": "save", "assertions": []},
-                        {"schema": 1, "save_reload_passed": True, "save_name": " ", "assertions": []}):
-            with self.subTest(invalid=invalid):
-                if invalid is not None:
-                    json_file(path, invalid)
-                report = self.accept("FAIL", "--save-reload-report", path)
+    def test_save_reload_rejects_missing_incomplete_and_inconsistent_evidence(self):
+        for mode, detail in [("pickle-only", "No such file"), ("save-empty", "missing or invalid"),
+                             ("save-stale", "run identity"), ("save-post-state", "assertions"),
+                             ("save-tampered", "file is missing or does not match"),
+                             ("save-missing-log", "retained run log")]:
+            with self.subTest(mode=mode):
+                report = self.accept("FAIL", "--pickle-feature", "door", "--pickle-scenario", SCENARIO,
+                                     "--save-reload-report", "save-reload.json", mode=mode)
+                self.assertIn(detail, report["save_reload"]["problem"])
+                self.assertTrue(report["runtime_tested"])
                 self.assertFalse(report["save_reload_tested"])
-                self.assertIn("save/reload report missing or invalid", report["unknowns"])
+
+    def test_pickle_rejects_bad_actual_summary_or_nonzero_process_exit(self):
+        for mode in ("bool-failed", "not-passed", "duplicate-scenario", "skipped", "process-crashed"):
+            with self.subTest(mode=mode):
+                report = self.accept("FAIL", "--pickle-feature", "door", "--pickle-scenario", SCENARIO, mode=mode)
+                self.assertFalse(report["runtime_tested"])
+                self.assertIsNone(report["pickle"].get("evidence"))
+                run = report["rwtest"]["results"][0]
+                self.assertTrue(Path(run["artifact_path"], "pickle", "summary.json").exists())
+
+    def test_probe_verifies_ticks_active_mods_and_run_identity(self):
+        report = self.accept("PASS", "--pickle-feature", "door", "--pickle-scenario", SCENARIO,
+                             "--probe", mode="probe-valid")
+        self.assertTrue(report["game_state_observed"])
+        self.assertEqual(report["game_version"], "1.6.4871 rev600")
+        self.assertEqual(report["installed_game_version"], "1.6.4871 rev598")
+        rows = report["probe"]["observations"]
+        self.assertEqual([row["ticks_game"] for row in rows], [11, 12])
+        self.assertEqual([row["run_id"] for row in rows], [report["run_id"]] * 2)
+        self.assertEqual(rows[1]["active_mods"], report["rwtest"]["results"][0]["load_order"])
+        self.assertTrue(report["map_loaded"])
+        self.assertEqual(rows[1]["target"]["value"], 1)
+        self.assertEqual(report["probe"]["errors"], [])
+
+    def test_probe_reports_unknown_def_value_without_losing_state(self):
+        report = self.accept("PASS", "--pickle-feature", "door", "--pickle-scenario", SCENARIO,
+                             "--probe", mode="probe-unknown")
+        self.assertIsNone(report["probe"]["observations"][1]["target"]["value"])
+        self.assertEqual(len(report["probe"]["unknowns"]), 2)
+        self.assertTrue(report["map_loaded"])
+
+    def test_probe_rejects_invalid_actual_observations(self):
+        cases = {"malformed": "invalid probe schema", "wrong-version": "game version",
+                 "no-map": "loaded map", "incomplete": "incomplete probe", "stale-run": "run identity",
+                 "empty-mods": "mod order", "float": "tick", "duplicate": "duplicate",
+                 "no-progress": "did not advance", "wrong-order": "mod order", "error": "runtime errors"}
+        for mode, detail in cases.items():
+            with self.subTest(mode=mode):
+                report = self.accept("FAIL", "--pickle-feature", "door", "--pickle-scenario", SCENARIO,
+                                     "--probe", mode="probe-" + mode)
+                self.assertFalse(report["game_state_observed"])
+                self.assertIn(detail, report["probe"]["problem"])
+                if mode == "error":
+                    self.assertEqual(report["probe"]["errors"][0]["head"], "Error: fixture failure")
+                if mode == "no-map":
+                    self.assertIs(report["map_loaded"], False)
+
+    def test_observed_runtime_version_and_incomplete_log_do_not_pass(self):
+        mismatch = self.accept("FAIL", mode="wrong-version")
+        self.assertEqual(mismatch["game_version"], "1.5.5000 rev600")
+        self.assertFalse(mismatch["load_tested"])
+        incomplete = self.accept("FAIL", mode="incomplete-log")
+        self.assertFalse(incomplete["log_evidence"]["parser_result"]["verified"])
+        self.assertTrue(incomplete["log_evidence"]["parser_result"]["incomplete"])
+
+    def test_game_cannot_silently_change_isolated_active_mods(self):
+        report = self.accept("FAIL", mode="profile-mutation")
+        run = report["rwtest"]["results"][0]
+        self.assertIn("game changed the isolated active mod order", report["rwtest"]["warnings"])
+        self.assertFalse(report["load_tested"])
+        isolated = ElementTree.parse(run["provenance"]["isolated_profile"]["path"])
+        self.assertNotIn("ludeon.rimworld.royalty", run["load_order"])
+        self.assertIn("ludeon.rimworld.royalty", [node.text for node in isolated.findall("./activeMods/li")])
+
+    def test_existing_process_blocks_and_leaves_test_profile_unmodified(self):
+        before = self.profile.read_bytes()
+        write(self.root / "pgrep", "#!/bin/sh\nexit 0\n").chmod(0o700)
+        report = self.accept("BLOCKED")
+        self.assertIn("RimWorld is running", report["reasons"][0])
+        self.assertFalse(self.started.exists())
+        self.assertEqual(self.profile.read_bytes(), before)
+        self.assertFalse(list((self.game / "Mods").glob("_rwtest_*")))
 
     def test_missing_runtime(self):
         self.binary.unlink()

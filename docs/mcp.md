@@ -1,0 +1,65 @@
+# RimKit local MCP
+
+RimKit exposes one local stdio MCP server, `bin/rimkit-mcp`, for the
+RimWorld 1.6 workflow. It is an adapter over the existing commands and
+negotiates MCP `2025-11-25` (also accepts `2025-06-18`, `2025-03-26`,
+`2024-11-05` and `2024-10-07`). The current OpenCode client sends
+`2025-11-25`.
+
+## Run and connect
+
+From any directory set `RIMKIT_ROOT` to this checkout:
+
+```sh
+RIMKIT_ROOT=/home/acutesoul/Projects/RimKit "$RIMKIT_ROOT/bin/rimkit-mcp"
+```
+
+The server reads one JSON-RPC frame per stdin line and writes only responses
+to stdout. Diagnostics belong on stderr. The OpenCode configuration in
+`oc-home/opencode/opencode.json` starts it with a local stdio command.
+
+## Lifecycle
+
+The client sends `initialize`, then the `notifications/initialized`
+notification, then `tools/list` and `tools/call`. Unsupported protocol
+versions are rejected before a RimKit command is started. Sessions have an
+append-only audit file under `$XDG_CACHE_HOME/rimkit/mcp/` (or
+`~/.cache/rimkit/mcp/`).
+
+Read-only tools preserve the CLI envelope, evidence IDs and provenance.
+Build, stage, test, accept, plan, dry-run, apply, rollback and receipt tools
+continue to use their existing CLI owners. Apply and rollback are separate
+tools require both a literal `confirm: true` and a host-issued
+`confirmation_token` matching `RIMKIT_MCP_APPROVAL_TOKEN` for the current
+server session. The token is never written to audit records. The workflow
+runner cannot provide that confirmation.
+
+The stage adapter supports `pickle_steps` and passes it to
+`rwstage.py --pickle-steps` for Pickle/RuntimeProbe packages.
+
+## Exact graph tools
+
+The A7 read-only tools are `rimkit.index_build`, `rimkit.index_status`,
+`rimkit.graph_query`, `rimkit.find_def_links`, `rimkit.find_il_edges`,
+`rimkit.patch_history`, `rimkit.search_local_examples` and
+`rimkit.build_context_pack`. They preserve provenance, evidence IDs, limits,
+stale status and unknowns. Use exact lookup, graph query, patch history and
+then a bounded context pack. These tools do not use embeddings, vector search,
+semantic ranking or an automatic model.
+
+`tools/list` exposes all nine A7/A9 read-only tools, including
+`rimkit.check_release`. They are path-validated;
+stale, unchecked, ambiguous and truncated statuses are preserved.
+
+## Troubleshooting
+
+Check `RIMKIT_ROOT`, the selected 1.6 profile variables, and the audit file.
+Use the CLI fallback when a dependency or profile is unavailable. A blocked
+or unchecked report remains blocked or unchecked; it is never promoted to
+PASS by the adapter.
+
+`rimkit.check_release` invokes `bin/rimrelease.py check`, returns hashes,
+warnings, unknowns and an optional local diff, and never modifies the package,
+reads credentials or calls a network/Workshop API. Apply and rollback cannot
+be performed through workflow composition; they require a separate confirmation
+token and remain outside the normal agent workflow.

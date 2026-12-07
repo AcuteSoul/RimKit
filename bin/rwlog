@@ -59,7 +59,9 @@ NOISE = [
 PHASE = {"xpath": "patching", "xml_field": "def_parse", "def_config": "def_parse", "def_load": "def_parse", "cross_ref": "def_resolve",
           "type_missing": "def_parse", "harmony": "mod_init", "init": "mod_init", "api_signature": "mod_init",
           "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
-PARSER_VERSION = "2"
+PARSER_VERSION = "3"
+MONO_FALLBACK = re.compile(r"^Fallback handler could not load library ")
+LOG_BOUNDARY = re.compile(r"^<color=[^>]+>\[[^\]]+\] \[(?:INFO|WARN|DEBUG|TRACE)\] ")
 
 def norm(s):
     s = WRAP.sub(lambda m: m.group("m"), s)
@@ -89,6 +91,11 @@ def read(path):
     with open(path, "rb") as f:
         return f.read().decode("utf-8", errors="replace").splitlines()
 
+def continues_event(line):
+    return (line.strip() and not LOG_BOUNDARY.match(line) and not MONO_FALLBACK.match(line)
+            and not (HEAD.search(line) and not STACK.match(line)))
+
+
 def parse(lines):
     """Group error events. Returns (groups dict, session_start_line)."""
     lines = [RIMLOGGING_ERROR.sub(r"[\1] ", line) for line in lines]
@@ -102,7 +109,7 @@ def parse(lines):
         l = lines[i]
         if l.strip() and not STACK.match(l) and HEAD.search(l):
             j = i + 1
-            while j < n and j - i < 80 and lines[j].strip() and not (HEAD.search(lines[j]) and not STACK.match(lines[j])):
+            while not MONO_FALLBACK.match(l) and j < n and j - i < 80 and continues_event(lines[j]):
                 j += 1
             if j < n and lines[j].startswith("(Filename:"): j += 1
             ev = lines[i:j]
@@ -111,8 +118,7 @@ def parse(lines):
             capped = bool(
                 j - i >= 80
                 and j < n
-                and lines[j].strip()
-                and not (HEAD.search(lines[j]) and not STACK.match(lines[j]))
+                and continues_event(lines[j])
             )
             g = groups.get(fp)
             if g is None:

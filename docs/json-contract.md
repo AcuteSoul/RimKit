@@ -22,6 +22,12 @@ is text wherever the command previously offered a text interface.
 }
 ```
 
+A7 graph records use this envelope and retain relation status
+(`exact`, `inferred`, `unchecked`, `unresolved` or `ambiguous`) plus evidence
+and provenance. `stale_index` prevents trusted records from being returned.
+Context packs expose stable ordering, deduplication, byte budget, returned and
+available counts, truncation and unknowns. No semantic score is present.
+
 `result_count` counts returned records. `truncated` signals that a display cap
 omitted records or assembly output. Consumers should check the actual exit
 code, `status`, the reported observations and `unknowns` together. The
@@ -72,10 +78,10 @@ levels left unestablished.
 |---|---|
 | `syntax_valid` | A successful compiler check or the XML syntax covered by `rwcheck`. |
 | `references_valid` | Compiler reference checks, or the limited Def and raw XPath checks against the selected XML corpus. Mod-layout checks leave references unchecked. |
-| `compiled` | Successful `rwcheck cs` compilation or a successful forced `rwcheck csproj` build. The latter uses the project's configured references. |
+| `compiled` | Successful `rwcheck cs` or forced `rwcheck csproj` compilation, or an `rwbuild` manifest with matching retained staging bytes. |
 | `load_tested` | An isolated `rwtest` startup reaching the idle observation window with verified clean triage and all requested readiness markers, or a passing `rwaccept` load check. A dry run only plans load order. |
 | `runtime_tested` | A passing Pickle run with exactly one match for the requested scenario name and successful process exit, or a passing acceptance report backed by that observation. |
-| `save_reload_tested` | A separate schema 1 save/reload report with a passing boolean verdict, a nonblank save name and an assertions array. Supply its bytes to the receipt with `--result save_reload=FILE`. |
+| `save_reload_tested` | A passing named scenario with non-empty observed assertions, a matching in-game log record and the retained save SHA-256. Supply both the acceptance and separate report to the receipt. |
 | `visual_tested` | No current producer establishes this level. |
 
 `rwcheck` keeps `diagnostics` and the top-level `syntax_valid`,
@@ -123,11 +129,82 @@ and selected filters.
 `readiness_marker`, `no_log_errors`, `map_loaded`, `scenario_passed`,
 `save_reload_passed`, the run's level aliases, `artifact_path`, `profile_hash`,
 `command` and `log_hash`. `stop_reason` distinguishes harness shutdown from
-a natural process exit. `map_loaded` and `save_reload_passed` remain `null`
-because this command does not check them. With no requested marker,
-`readiness_marker` remains false. Hashes are computed before optional
-artifact cleanup. Use `--keep` to retain the log and isolated profile.
-The Pickle record captures the summary hash and expected and matched names.
+a natural process exit. After shutdown the harness retains `Player.snapshot.log`
+at `log_path` and hashes those bytes. The live `Player.log` can still receive
+native helper output. Acceptance runs `rwlog` again on the retained snapshot.
+`map_loaded` and `save_reload_passed` remain `null`.
+With no requested marker, `readiness_marker` remains false. Use `--keep` to
+retain the log and isolated profile for independent verification.
+The run ID, process ID, isolated profile hash and load order identify that
+launch. The isolated config records all installed official expansions as
+known, while activating only the selected mods. A change to the planned
+active order fails the run. The Pickle record captures the summary hash, exit reason, failure
+and match counts, and the expected and matched names.
+
+`rwtest` and `rwaccept.py` record `installed_game_version` from `Version.txt`
+and `game_version` from the process log. Runtime requires the same numeric
+release. The reported revision suffix comes from the process. A capped or
+incomplete log, stale snapshot, version mismatch or failing scenario
+cannot establish runtime acceptance. A readiness text match alone leaves
+game state unchecked. `map_marker_observed` stores the legacy map text match.
+
+## Structured probe and save/reload
+
+`rwaccept.py --probe` reads two schema 1 `RIMKIT_PROBE` records, in log order,
+from the retained run snapshot. The normalized `probe.observations` rows have:
+
+| Field | Observation |
+|---|---|
+| `schema`, `sequence` | Integer schema 1 and consecutive observations 1 and 2. |
+| `run_id`, `process_id` | Launch ID and game PID. Both must match `rwtest`. |
+| `game_version`, `active_mods` | Version and package IDs from the game. Package IDs are compared case-insensitively in isolated profile order. |
+| `map_loaded`, `ticks_game`, `ready` | Booleans for a current map and readiness, and an integer game tick or `null` if unavailable. Passing observations require a map and increasing ticks. |
+| `target` | Optional object containing `def_name`, `field`, and an integer `value` or `null`. Unknown values are recorded in `probe.unknowns`. |
+
+`probe.errors` contains significant groups from `rwlog` on those same
+bytes, or `null` when the snapshot could not be verified. An empty map,
+incomplete observations, inconsistent targets or mod order, replayed run ID,
+and runtime errors fail the requested probe gate. `game_state_observed`
+requires a valid probe and a passing named Pickle run.
+
+A schema 1 save/reload report contains `run_id`, `process_id`, `scenario`,
+`save_name`, `save_sha256`, `save_reload_passed` and a non-empty
+`assertions` array of unique names with `expected` and `observed` strings.
+Acceptance verifies their equality, the exact report text in the same run's
+`RIMKIT_SAVE_RELOAD` record and the actual `Saves/SAVE_NAME.rws` bytes.
+A relative report path resolves inside that run. Receipt collection needs
+both `--result rwaccept=FILE` and `--result save_reload=FILE` to establish
+save/reload evidence.
+
+## Static XML history
+
+`rwcheck --json patch FILE` adds `patch_history`, `hotspots`, `last_values`
+and `unchecked_operations` to the existing envelope. `--history` requires a
+1.6 profile and replays its selected patch files in mod order through the
+named input, or appends an external candidate. For an external candidate
+use `--package ID` to attribute its operations. Set `--expect-matches N`
+for one candidate XPath operation. Without an explicit count, applicable
+operations record their minimum match requirement.
+
+Rows carry package, source path and line, load order, XPath, match counts,
+selected element IDs and paths, before/after XML and SHA-256, and evidence ID.
+A no-op can select nodes with `changed: false`. IDs track element identity
+and same-key one-for-one replacements in the replay. `last_values` holds
+the values of observed slots after the selected prefix. Starting at an
+unsupported or failed operation, the following effects are unchecked.
+The replay uses raw Defs and supported operations. It leaves inheritance
+and game-loader behavior unverified.
+
+Hotspots reference pairs of concrete operation evidence IDs. Normalized
+XPath provides candidates and live node identity can link different
+selectors. Outcomes include `same_result`, `overwrite` for a continuous
+different value, `conflicting_result` for a reversion or divergent
+transition, `different_target` for disjoint live selections, and
+`unchecked` for uncertain observations. Separate attributes do not imply
+a value conflict. The tool does not infer a conflict across distinct
+ancestor and descendant selections. `--history-limit N` caps returned
+records. Per-collection and per-value truncation records carry a reason,
+found count and returned count, and set the envelope's `truncated` flag.
 
 `rimtrace` retains its context and scoped lookup reports, checked paths and
 evidence IDs. Lexical matches are leads. Owner, caller, exact API and proposed
@@ -152,7 +229,8 @@ include a typed plan (`plan`), a build manifest (`rwbuild`), acceptance
 (`rwaccept`), the standalone save/reload report (`save_reload`), and
 existing policy and apply envelopes. The receipt's `results` keeps every
 supplied record. Its singular report fields reference the last supplied
-report of that kind. `diff_hash` covers the tracked Git diff against HEAD.
+report of that kind. `diff_hash` covers the tracked Git diff against HEAD and
+the bytes of every listed untracked `changed_file`.
 `changed_files` and `commands` preserve the entries supplied by the caller.
 Report hashes identify accepted bytes. They do not authenticate the producer.
 
@@ -162,6 +240,28 @@ The default location is `$XDG_CACHE_HOME/rimkit/receipts/TASK_ID.json` or
 and `--json` prints the saved envelope. An unreadable explicitly referenced
 report or an invalid report exits 2 and leaves the destination untouched.
 An omitted report leaves an unknown and cannot establish a level. The
-receipt only aggregates supported level claims backed by the supplied
-observations. `collected` confirms receipt assembly. A collected receipt can
-contain failed checks or leave all levels unchecked.
+receipt aggregates levels supported by the retained observations. The
+`observed` and `unchecked` fields show established and unestablished
+levels. `assumed` lists explicit assumptions and `blocked` records
+unavailable dependencies or setup. `collected` confirms receipt assembly.
+A collected receipt can contain failed checks or leave all levels unchecked.
+
+## Release validation
+
+`rimrelease.py check` returns a schema-1 report with `operation` equal to
+`rimrelease.check`, `status` equal to `checked` for a valid local package,
+`package_id`, `game_version`, absolute `source_path`, sorted `files` rows
+(`path`, `sha256`, `size`), `unexpected_files`, `missing_files`, `warnings`,
+`unknowns` and `evidence`. Invalid candidates use `invalid_input` and include
+`errors`. An optional local `diff` contains `added`, `removed`, `changed`,
+`unchanged`, `metadata_changes` and `dll_hash_changes`. Stable JSON and hashes
+prove inspected package bytes only; they do not prove runtime or publication.
+
+## MCP adapter envelope
+
+`bin/rimkit-mcp` negotiates MCP protocol `2025-11-25` (with the older local
+OpenCode-compatible versions accepted). A `tools/call` result contains the original
+RimKit report under `source_report`, plus `operation`, `status`, `ok`,
+`command_exit_code`, `evidence`, `unknowns`, `warnings`, `truncated`,
+`mutating`, and report hash/path fields. MCP `isError` is derived from the
+verified CLI exit code and envelope; it does not replace `status`.

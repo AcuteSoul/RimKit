@@ -17,6 +17,8 @@ class ToolTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.game = self.root / "steam/common/RimWorld"
+        self.game.mkdir(parents=True)
+        (self.game / "Version.txt").write_text("1.6.4871 rev598\n")
         self.add_mod("ludeon.rimworld", "Data/Core")
         self.add_mod("brrainz.harmony", "Mods/Harmony")
         self.target = self.add_mod("local.target", "Mods/Target")
@@ -53,7 +55,7 @@ import json, os, sys, time
 from pathlib import Path
 args = sys.argv
 log = Path(args[args.index("-logFile") + 1])
-log.write_text("ready marker\\n" + "quiet filler\\n" * 1800)
+log.write_text("RimWorld 1.6.4871 rev600\\nready marker\\n" + "quiet filler\\n" * 1800)
 mode = os.environ["FAKE_MODE"]
 if mode == "clean-idle":
     time.sleep(15)
@@ -104,6 +106,113 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         bad = self.tool("rwcheck", "patch", patch)
         self.assertEqual(bad.returncode, 1, bad.stdout)
         self.assertIn("XPath matches nothing", bad.stdout)
+
+    def patch_history_fixture(self):
+        defs = self.target / "Defs"
+        defs.mkdir()
+        (defs / "Thing.xml").write_text(
+            "<Defs><ThingDef><defName>Target</defName><stackLimit>10</stackLimit></ThingDef>"
+            "<ThingDef><defName>Other</defName><stackLimit>20</stackLimit></ThingDef></Defs>")
+        self.later = self.add_mod("local.later", "Mods/Later")
+        cfg = Path(self.env["RIMWORLD_MODSCONFIG"])
+        cfg.write_text(cfg.read_text().replace("</activeMods>", "<li>local.later</li></activeMods>"))
+
+    def patch_file(self, mod, klass, xpath, value="", name="Patch"):
+        base = mod / "Patches"
+        base.mkdir(exist_ok=True)
+        path = base / f"{name}.xml"
+        path.write_text(f'<Patch><Operation Class="{klass}"><xpath>{xpath}</xpath>'
+                        f'{value}</Operation></Patch>')
+        return path
+
+    def replacement(self, mod, xpath, value, name="Patch"):
+        return self.patch_file(mod, "PatchOperationReplace", xpath,
+                               f"<value><stackLimit>{value}</stackLimit></value>", name)
+
+    def history(self, candidate, *args, exitcode=0):
+        result = self.tool("rwcheck", "patch", candidate, "--json", "--history", *args)
+        self.assertEqual(result.returncode, exitcode, (result.stdout, result.stderr))
+        return json.loads(result.stdout)
+
+    def test_xml_history_tracks_live_nodes_across_mods_and_selectors(self):
+        self.patch_history_fixture()
+        first = self.replacement(self.target, "/Defs/ThingDef[defName='Target']/stackLimit", 20)
+        later = self.replacement(self.later, '/Defs/ThingDef[defName="Target"]/stackLimit', 30)
+        candidate = self.replacement(self.root, "/Defs/ThingDef[stackLimit=30]/stackLimit", 999)
+        report = self.history(candidate, "--package", "local.candidate", "--expect-matches", 1)
+        history = report["patch_history"]
+        self.assertEqual([row["source_file"] for row in history], list(map(str, (first, later, candidate))))
+        self.assertEqual([row["load_order"] for row in history], [3, 4, 5])
+        self.assertEqual([row["source_line"] for row in history], [1, 1, 1])
+        self.assertEqual([row["actual_matches"] for row in history], [1, 1, 1])
+        self.assertEqual(history[-1]["expected_matches"], {"exact": 1})
+        values = [row["selected_nodes"][0] for row in history]
+        self.assertEqual([v["before"]["xml"] for v in values],
+                         [f"<stackLimit>{n}</stackLimit>" for n in (10, 20, 30)])
+        self.assertEqual([v["after"]["xml"] for v in values],
+                         [f"<stackLimit>{n}</stackLimit>" for n in (20, 30, 999)])
+        node_id = values[0]["id"]
+        self.assertEqual({v["id"] for v in values}, {node_id})
+        self.assertEqual(report["last_values"][node_id]["value"]["xml"], "<stackLimit>999</stackLimit>")
+        pairs = {(spot["kind"], *spot["operations"]) for spot in report["hotspots"]}
+        self.assertIn(("overwrite", history[0]["evidence_id"], history[1]["evidence_id"]), pairs)
+        self.assertIn(("overwrite", history[1]["evidence_id"], history[2]["evidence_id"]), pairs)
+        self.assertEqual(report, self.history(candidate, "--package", "local.candidate", "--expect-matches", 1))
+        limited = self.history(candidate, "--history-limit", 1, "--package", "local.candidate")
+        self.assertTrue(limited["truncated"])
+        self.assertEqual(limited["history_truncation"]["patch_history"]["found"], 3)
+        self.assertEqual(limited["history_truncation"]["patch_history"]["returned"], 1)
+        self.assertEqual(limited["patch_history"][0]["evidence_id"], history[0]["evidence_id"])
+        mismatch = self.history(candidate, "--expect-matches", 2, exitcode=1)
+        self.assertEqual(mismatch["patch_history"][-1]["actual_matches"], 1)
+        self.assertEqual(mismatch["patch_history"][-1]["selected_nodes"][0]["after"]["xml"], "<stackLimit>30</stackLimit>")
+        self.assertIn("expected 2, found 1", mismatch["error"])
+
+    def test_xml_history_separates_same_result_reversion_and_disjoint_xpath(self):
+        self.patch_history_fixture()
+        path = "/Defs/ThingDef[defName='Target']/stackLimit"
+        self.replacement(self.target, path, 20)
+        candidate = self.replacement(self.later, path, 20)
+        report = self.history(candidate)
+        self.assertEqual([spot["kind"] for spot in report["hotspots"]], ["same_result"])
+        self.assertIs(report["patch_history"][1]["changed"], False)
+        self.replacement(self.later, path, 10)
+        report = self.history(candidate)
+        self.assertEqual([spot["kind"] for spot in report["hotspots"]], ["conflicting_result"])
+        self.assertEqual(report["hotspots"][0]["operations"],
+                         [row["evidence_id"] for row in report["patch_history"]])
+        self.replacement(self.later, "/Defs/ThingDef[stackLimit][1]/stackLimit", 30)
+        self.patch_file(self.target, "PatchOperationRemove", "/Defs/ThingDef[stackLimit][1]/stackLimit")
+        report = self.history(candidate)
+        self.assertEqual([spot["kind"] for spot in report["hotspots"]], ["different_target"])
+        self.assertEqual(report["patch_history"][0]["selected_nodes"][0]["after"]["xml"], "")
+        self.assertEqual(report["patch_history"][1]["selected_nodes"][0]["path"], "/Defs/ThingDef[2]/stackLimit")
+
+    def test_xml_history_order_insert_and_unchecked_prefix(self):
+        self.patch_history_fixture()
+        first = self.patch_file(self.target, "PatchOperationInsert",
+                                "/Defs/ThingDef[1]/stackLimit",
+                                "<value><customMarker>probe</customMarker></value>")
+        later = self.replacement(self.later, "/Defs/ThingDef[customMarker]/stackLimit", 30)
+        report = self.history(later)
+        selected = report["patch_history"][0]["selected_nodes"][0]
+        self.assertEqual(selected["before"]["xml"], "<stackLimit>10</stackLimit>")
+        self.assertEqual(selected["after"]["xml"], "<customMarker>probe</customMarker><stackLimit>10</stackLimit>")
+        self.assertTrue(selected["changed"])
+        self.assertEqual(report["patch_history"][1]["selected_nodes"][0]["id"], selected["id"])
+        cfg = Path(self.env["RIMWORLD_MODSCONFIG"])
+        original = cfg.read_text()
+        cfg.write_text(original.replace("<li>local.target</li>", "<li>local.later</li>", 1)
+                       .replace("<li>local.later</li></activeMods>", "<li>local.target</li></activeMods>"))
+        report = self.history(first, exitcode=2)
+        self.assertEqual([row["status"] for row in report["patch_history"]], ["failed", "checked"])
+        cfg.write_text(original)
+        self.patch_file(self.target, "SpecialOperation", "/Defs/ThingDef[customMarker]/stackLimit")
+        report = self.history(later, exitcode=2)
+        self.assertEqual(report["status"], "unchecked")
+        self.assertEqual(report["unchecked_operations"][0]["operation_type"], "SpecialOperation")
+        self.assertEqual(report["hotspots"][0]["kind"], "unchecked")
+        self.assertEqual(report["patch_history"][1]["actual_matches"], 0)
 
     def test_rwtest_keeps_inactive_extra(self):
         result = self.tool("rwtest", self.target, "--dry", "--with", "local.dependency")

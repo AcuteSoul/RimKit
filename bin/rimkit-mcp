@@ -1,0 +1,627 @@
+#!/usr/bin/env python3
+"""Local, stdlib-only MCP adapter for the RimKit 1.6 command line tools.
+
+The transport is deliberately small: one JSON-RPC message per input line and
+one response per request.  Commands remain the owners of validation and
+evidence; this file only validates the adapter boundary and preserves reports.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+PROTOCOL = "2025-06-18"
+LATEST_PROTOCOL = "2025-11-25"
+SUPPORTED = {LATEST_PROTOCOL, PROTOCOL, "2025-03-26", "2024-11-05", "2024-10-07"}
+MAX_BYTES = 128 * 1024
+MAX_PROGRAM = 16 * 1024
+MAX_CALLS = 16
+MAX_RESULTS = 64 * 1024
+MAX_TOTAL = 256 * 1024
+MAX_MUTATIONS = 1
+
+READONLY = {
+    "rimkit.get_context": ("rwfind", ("--json", "--context", "{mod}")),
+    "rimkit.search_source": ("rwfind", ("--json", "--in", "{mod}", "-s", "{term}")),
+    "rimkit.find_signature": ("rwfind", ("--json", "--signature", "{dll}", "{type}", "{member}")),
+    "rimkit.decompile_member": ("rwfind", ("--json", "--dll", "{dll}", "{type}", "{member}")),
+    "rimkit.trace": ("rimtrace.py", ("trace", "{mod}", "{term}", "--json")),
+    "rimkit.check": ("rwcheck", ("--json", "{mode}", "{path}")),
+    "rimkit.read_log": ("rwlog", ("{log}", "--json")),
+    "rimkit.list_templates": ("rwtemplates.py", ("{task}", "--version", "1.6")),
+    "rimkit.inspect_patch_effect": ("rwcheck", ("--json", "--history", "patch", "{path}")),
+    "rimkit.index_build": ("rimkit-index.py", ("index_build",)),
+    "rimkit.index_status": ("rimkit-index.py", ("index_status",)),
+    "rimkit.graph_query": ("rimkit-index.py", ("graph_query",)),
+    "rimkit.find_def_links": ("rimkit-index.py", ("find_def_links",)),
+    "rimkit.find_il_edges": ("rimkit-index.py", ("find_il_edges",)),
+    "rimkit.patch_history": ("rimkit-index.py", ("patch_history",)),
+    "rimkit.search_local_examples": ("rimkit-index.py", ("search_local_examples",)),
+    "rimkit.build_context_pack": ("rimkit-index.py", ("build_context_pack",)),
+    "rimkit.check_release": ("rimrelease.py", ("check", "{package}")),
+}
+MUTATING = {
+    "rimkit.build": "rwbuild.py",
+    "rimkit.stage": "rwstage.py",
+    "rimkit.test": "rwtest",
+    "rimkit.accept": "rwaccept.py",
+    "rimkit.create_plan": "rimplan.py",
+    "rimkit.dry_run": "rimapply.py",
+    "rimkit.apply": "rimapply.py",
+    "rimkit.rollback": "rimapply.py",
+    "rimkit.collect_receipt": "rimreceipt.py",
+}
+PREPARATION = {"rimkit.create_plan", "rimkit.dry_run", "rimkit.collect_receipt"}
+RUNTIME = {"rimkit.build", "rimkit.stage", "rimkit.test", "rimkit.accept"}
+DESTRUCTIVE = {"rimkit.apply", "rimkit.rollback"}
+ALL_TOOLS = tuple(READONLY) + tuple(MUTATING) + ("rimkit.get_receipt", "rimkit.run_workflow")
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+def safe_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+def allowed_roots():
+    roots = [ROOT, Path("/tmp/opencode/rimkit-a4-a6"),
+             Path("/tmp/opencode/rimkit-a8-a9"),
+              Path("/tmp/opencode/rimkit-a7-pre-embeddings"),
+              Path("/tmp/opencode/rimkit-a7-complete")]
+    for name in ("RIMWORLD_STEAMAPPS", "RIMWORLD_DECOMP", "RIMWORLD_MODSCONFIG"):
+        if os.environ.get(name):
+            roots.append(Path(os.environ[name]).expanduser())
+    roots.append(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rimkit")
+    return [path.resolve() for path in roots]
+
+def safe_path(value, required=True):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("path must be a non-empty string")
+    raw = Path(value).expanduser()
+    if any(part == ".." for part in raw.parts):
+        raise ValueError("path traversal is not allowed")
+    path = raw.resolve(strict=False)
+    if not any(path == root or root in path.parents for root in allowed_roots()):
+        raise ValueError("path is outside the RimKit allowlist")
+    if required and not path.exists():
+        raise FileNotFoundError(str(path))
+    if path.is_symlink():
+        raise ValueError("symlink paths are not accepted")
+    return str(path)
+
+def validate_schema(value, spec, label="arguments"):
+    if spec.get("type") == "object":
+        if not isinstance(value, dict):
+            raise ValueError(f"{label} must be an object")
+        unknown = set(value) - set(spec.get("properties", {}))
+        if spec.get("additionalProperties") is False and unknown:
+            raise ValueError(f"unknown arguments: {', '.join(sorted(unknown))}")
+        for key in spec.get("required", []):
+            if key not in value:
+                raise ValueError(f"missing required arguments: {key}")
+        for key, child in spec.get("properties", {}).items():
+            if key in value:
+                validate_schema(value[key], child, f"{label}.{key}")
+    if "const" in spec and value != spec["const"]:
+        raise ValueError(f"{label} must equal {spec['const']!r}")
+    if "enum" in spec and value not in spec["enum"]:
+        raise ValueError(f"{label} must be one of {spec['enum']}")
+    if spec.get("type") == "string" and (not isinstance(value, str) or
+                                          len(value) < spec.get("minLength", 0) or
+                                          len(value) > spec.get("maxLength", 2**31)):
+        raise ValueError(f"{label} must be a bounded string")
+    if spec.get("type") == "array":
+        if not isinstance(value, list) or len(value) < spec.get("minItems", 0) or len(value) > spec.get("maxItems", 2**31):
+            raise ValueError(f"{label} must be a bounded array")
+        for index, item in enumerate(value):
+            validate_schema(item, spec.get("items", {}), f"{label}[{index}]")
+    if spec.get("type") == "integer" and (type(value) is not int or
+                                           value < spec.get("minimum", -2**63)):
+        raise ValueError(f"{label} must be a bounded integer")
+
+def schema(properties, required=()):
+    return {
+        "type": "object", "properties": properties,
+        "required": list(required), "additionalProperties": False,
+    }
+
+STRING = {"type": "string", "minLength": 1, "maxLength": 4096}
+PATH = {"type": "string", "minLength": 1, "maxLength": 4096,
+        "description": "Existing path under an approved RimKit/game/cache root; traversal and symlink escape are rejected."}
+
+def tool_schema(name):
+    if name == "rimkit.check_release":
+        return schema({"package": PATH, "manifest": PATH, "previous": PATH}, ("package",))
+    if name == "rimkit.get_context":
+        return schema({"mod": STRING}, ("mod",))
+    if name == "rimkit.search_source":
+        return schema({"mod": STRING, "term": STRING}, ("mod", "term"))
+    if name in ("rimkit.find_signature", "rimkit.decompile_member"):
+        return schema({"dll": PATH, "type": STRING, "member": STRING}, ("dll", "type", "member"))
+    if name == "rimkit.trace":
+        return schema({"mod": STRING, "term": STRING}, ("mod", "term"))
+    if name == "rimkit.check":
+        return schema({"mode": {"type": "string", "enum": ["cs", "csproj", "def", "patch", "mod"]},
+                       "path": PATH}, ("mode", "path"))
+    if name == "rimkit.read_log":
+        return schema({"log": PATH}, ("log",))
+    if name == "rimkit.list_templates":
+        return schema({"task": STRING}, ("task",))
+    if name == "rimkit.inspect_patch_effect":
+        return schema({"path": PATH, "profile": PATH, "package": STRING,
+                       "expect_matches": {"type": "integer", "minimum": 0},
+                       "history_limit": {"type": "integer", "minimum": 1}}, ("path",))
+    if name in {"rimkit.index_build"}:
+        return schema({"assemblies": {"type": "array", "items": PATH, "maxItems": 16},
+                       "metadata_indexes": {"type": "array", "items": PATH, "maxItems": 16},
+                       "output": PATH}, ())
+    if name in {"rimkit.index_status", "rimkit.graph_query", "rimkit.find_il_edges"}:
+        return schema({"index": PATH, "inputs": {"type": "array", "items": PATH, "maxItems": 64},
+                       "query": STRING, "kind": STRING}, ("index",))
+    if name == "rimkit.find_def_links":
+        return schema({"roots": {"type": "array", "items": PATH, "maxItems": 32},
+                       "def_name": STRING,
+                       "metadata_indexes": {"type": "array", "items": PATH, "maxItems": 16},
+                       "known_types": {"type": "array", "items": STRING, "maxItems": 4096},
+                       "known_members": {"type": "array", "maxItems": 4096}}, ("roots",))
+    if name == "rimkit.patch_history":
+        return schema({"path": PATH, "profile": PATH, "history": {"type": "boolean"}}, ("path",))
+    if name == "rimkit.search_local_examples":
+        return schema({"query": STRING, "roots": {"type": "array", "items": PATH, "maxItems": 32},
+                       "active": STRING, "profile": PATH, "max_files": {"type": "integer", "minimum": 1},
+                       "max_matches": {"type": "integer", "minimum": 1}}, ("query", "roots"))
+    if name == "rimkit.build_context_pack":
+        return schema({"query": STRING, "items": {"type": "array", "maxItems": 256},
+                       "relations": {"type": "array", "maxItems": 256},
+                       "unknowns": {"type": "array", "items": STRING, "maxItems": 256},
+                       "profile": {"type": "object"},
+                       "max_bytes": {"type": "integer", "minimum": 1}}, ("query",))
+    if name == "rimkit.get_receipt":
+        return schema({"path": PATH}, ("path",))
+    if name == "rimkit.run_workflow":
+        return schema({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_CALLS,
+                                "items": schema({"tool": {"type": "string", "enum": list(READONLY) + list(MUTATING)},
+                                                 "arguments": {"type": "object"}})}}, ("steps",))
+    # Mutating command schemas intentionally require explicit paths and version.
+    if name == "rimkit.build":
+        return schema({"project": PATH, "references": PATH, "stage": PATH, "version": {"const": "1.6"}}, ("project", "references", "stage", "version"))
+    if name == "rimkit.stage":
+        return schema({"staging": PATH, "source_mod": PATH, "output": PATH,
+                       "version": {"const": "1.6"},
+                       "pickle_steps": {"type": "boolean"}},
+                      ("staging", "source_mod", "output", "version"))
+    if name == "rimkit.test":
+        return schema({"mod": PATH, "profile": PATH, "version": {"const": "1.6"},
+                       "ready": {"type": "array", "items": STRING, "maxItems": 8},
+                       "window": {"type": "boolean"}, "with": STRING, "pickle": STRING,
+                       "expect": STRING, "output": PATH, "max": {"type": "integer", "minimum": 1},
+                       "idle": {"type": "integer", "minimum": 1},
+                       "keep": {"type": "boolean"}}, ("mod", "profile", "version"))
+    if name == "rimkit.accept":
+        return schema({"mod": PATH, "profile": PATH, "version": {"const": "1.6"},
+                       "ready": {"type": "array", "items": STRING, "maxItems": 8},
+                       "window": {"type": "boolean"}, "with": STRING,
+                       "pickle_feature": STRING, "pickle_scenario": STRING,
+                       "probe": {"type": "boolean"}, "build_manifest": PATH,
+                       "save_reload_report": PATH, "require_save_reload": {"type": "boolean"},
+                       "output": PATH, "max": {"type": "integer", "minimum": 1},
+                       "idle": {"type": "integer", "minimum": 1}}, ("mod", "profile", "version"))
+    if name in ("rimkit.create_plan", "rimkit.dry_run"):
+        return schema({"plan": PATH, "allowlist": PATH, "ownership": PATH,
+                       "output": PATH, "report_dir": PATH}, ("plan", "allowlist", "ownership"))
+    if name == "rimkit.apply":
+        return schema({"plan": PATH, "allowlist": PATH, "ownership": PATH,
+                       "confirm": {"const": True},
+                       "confirmation_token": {"type": "string", "minLength": 16, "maxLength": 256}},
+                      ("plan", "allowlist", "ownership", "confirm"))
+    if name == "rimkit.rollback":
+        return schema({"backup": PATH, "confirm": {"const": True},
+                       "confirmation_token": {"type": "string", "minLength": 16, "maxLength": 256},
+                       "report_dir": PATH},
+                      ("backup", "confirm"))
+    if name == "rimkit.collect_receipt":
+        return schema({"request": STRING, "task_id": STRING, "results": {"type": "array", "items": PATH}}, ("request", "task_id"))
+    return schema({})
+
+def descriptors():
+    rows = []
+    for name in ALL_TOOLS:
+        mutating = name in MUTATING
+        workflow = name == "rimkit.run_workflow"
+        rows.append({"name": name,
+                     "description": ("Bounded RimKit workflow composition; steps retain their own mutation and approval rules."
+                                     if workflow else
+                                     "Mutating RimKit operation; explicit approval is required." if mutating
+                                     else "Read-only RimKit 1.6 evidence operation. Output is bounded and preserves provenance."),
+                     "inputSchema": tool_schema(name),
+                     "annotations": {"readOnlyHint": not mutating and not workflow,
+                                     "destructiveHint": mutating and name in DESTRUCTIVE},
+                     "x-rimkit": {"mutating": mutating, "workflow": workflow,
+                                   "maxBytes": MAX_BYTES,
+                                  "maxResults": MAX_CALLS,
+                                  "statuses": ["found", "checked", "compiled", "collected",
+                                               "invalid_input", "not_found", "profile_missing",
+                                               "source_missing", "unchecked", "approval_required",
+                                               "runtime_failed", "tool_failure", "stale_index",
+                                               "ambiguous"],
+                                  "unknowns": "Preserved from the producer report; truncation is explicit.",
+                                   "confirmationRequired": mutating and name in {"rimkit.apply", "rimkit.rollback"},
+                                   "mutationLimit": "one shared runtime/build mutation per workflow"
+                                   if workflow else None}})
+    return rows
+
+class Server:
+    def __init__(self):
+        self.session = "mcp-" + uuid.uuid4().hex
+        cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rimkit" / "mcp"
+        cache.mkdir(parents=True, exist_ok=True)
+        self.report_dir = cache / self.session
+        self.report_dir.mkdir()
+        self.audit = cache / f"{self.session}.jsonl"
+        self.approval_token = os.environ.get("RIMKIT_MCP_APPROVAL_TOKEN")
+
+    def persist_report(self, tool, raw):
+        path = self.report_dir / (tool.replace(".", "_") + ".json")
+        path.write_text(raw + ("" if raw.endswith("\n") else "\n"), encoding="utf-8")
+        return str(path), digest(path.read_bytes())
+
+    def record(self, tool, args, status, code, report=None, mutating=False, confirmation="none", parent=None):
+        row = {"schema": 1, "session_id": self.session, "call_id": uuid.uuid4().hex,
+               "tool": tool, "arguments_sha256": digest(safe_json(args).encode()),
+               "started_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+               "finished_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+               "status": status, "command_exit_code": code, "mutating": mutating,
+               "confirmation": confirmation}
+        if parent:
+            row["workflow_call_id"] = parent
+        if report and isinstance(report, dict):
+            row["report_path"] = report.get("report_path")
+            row["report_sha256"] = report.get("report_sha256")
+        with self.audit.open("a", encoding="utf-8") as stream:
+            stream.write(safe_json(row) + "\n")
+
+    def envelope(self, tool, status, ok, result=None, code=None, **extra):
+        result = result if result is not None else {}
+        payload = {"schema": 1, "operation": tool, "status": status, "ok": ok,
+                   "command_exit_code": code, "evidence": result.get("evidence", []),
+                   "unknowns": result.get("unknowns", []), "warnings": result.get("warnings", []),
+                   "truncated": False, "returned": 1, "available": 1,
+                   "continuation_unavailable": True, "mutating": tool in MUTATING,
+                   "source_report": result, "result": result}
+        payload.update(extra)
+        return payload
+
+    def validate_args(self, tool, args):
+        if not isinstance(args, dict):
+            raise ValueError("arguments must be an object")
+        validate_schema(args, tool_schema(tool))
+        for key in ("dll", "path", "log", "package", "manifest", "previous", "plan", "allowlist", "ownership", "backup",
+                     "project", "references", "stage", "staging", "source_mod", "output", "mod", "profile",
+                     "report_dir", "build_manifest", "save_reload_report"):
+            if key in args and isinstance(args[key], str) and ("/" in args[key] or args[key].startswith(".")):
+                args[key] = safe_path(args[key], required=key not in {"stage", "output", "report_dir", "manifest"})
+        for key in ("assemblies", "metadata_indexes", "inputs", "roots"):
+            if key in args:
+                args[key] = [safe_path(item) for item in args[key]]
+        if tool == "rimkit.collect_receipt":
+            args["results"] = [safe_path(item) for item in args.get("results", [])]
+        if "version" in args and args["version"] != "1.6":
+            raise ValueError("only RimWorld 1.6 is supported")
+        if tool in ("rimkit.apply", "rimkit.rollback") and args.get("confirm") is not True:
+            raise PermissionError("explicit confirmation is required")
+        if tool == "rimkit.get_receipt":
+            path = Path(args["path"])
+            if "receipt" not in path.name.lower() and "receipt" not in str(path.parent):
+                raise ValueError("receipt path must be in a receipt/cache area")
+        return args
+
+    def command(self, tool, args, parent=None, workflow=False):
+        mutating = tool in MUTATING
+        confirmation = "external_session" if args.get("confirm") is True and not workflow else "none"
+        if workflow and tool in DESTRUCTIVE:
+            result = self.envelope(tool, "approval_required", False, {"warnings": ["workflow cannot confirm mutating operations"]}, 1, confirmation_required=True)
+            self.record(tool, args, "approval_required", 1, result, True, "rejected", parent)
+            return result
+        if tool in ("rimkit.apply", "rimkit.rollback") and args.get("confirm") is not True:
+            result = self.envelope(tool, "approval_required", False,
+                                   {"warnings": ["explicit confirmation is required"]}, 1,
+                                   confirmation_required=True)
+            self.record(tool, args, "approval_required", 1, result, True, "rejected", parent)
+            return result
+        if tool in DESTRUCTIVE and (
+                not self.approval_token or args.get("confirmation_token") != self.approval_token):
+            result = self.envelope(tool, "approval_required", False,
+                                   {"warnings": ["host-issued session approval token is required"]}, 1,
+                                   confirmation_required=True)
+            self.record(tool, args, "approval_required", 1, result, True, "rejected", parent)
+            return result
+        try:
+            args = self.validate_args(tool, args)
+        except PermissionError as exc:
+            result = self.envelope(tool, "approval_required", False, {"warnings": [str(exc)]}, 1, confirmation_required=True)
+            self.record(tool, args, "approval_required", 1, result, mutating, confirmation, parent)
+            return result
+        except FileNotFoundError as exc:
+            result = self.envelope(tool, "not_found", False, {"warnings": [str(exc)]}, 1)
+            self.record(tool, args, "not_found", 1, result, mutating, confirmation, parent)
+            return result
+        except (ValueError, KeyError) as exc:
+            result = self.envelope(tool, "invalid_input", False, {"warnings": [str(exc)]}, 2)
+            self.record(tool, args, "invalid_input", 2, result, mutating, confirmation, parent)
+            return result
+        if tool == "rimkit.get_receipt":
+            try:
+                report = json.loads(Path(args["path"]).read_text())
+                result = self.envelope(tool, report.get("status", "collected"), report.get("ok", False),
+                                       report, report.get("command_exit_code", 0))
+            except (OSError, ValueError) as exc:
+                result = self.envelope(tool, "not_found", False, {"warnings": [str(exc)]}, 1)
+            self.record(tool, args, result["status"], result["command_exit_code"], result, False, confirmation, parent)
+            return result
+        if tool == "rimkit.collect_receipt":
+            return self.run_receipt(tool, args, parent)
+        argv = []
+        if tool in READONLY:
+            executable, template = READONLY[tool]
+            argv = [str(BIN / executable) if executable.endswith((".py",)) else str(BIN / executable)]
+            for item in template:
+                if item.startswith("{"):
+                    argv.append(str(args[item[1:-1]]))
+                else:
+                    argv.append(item)
+            if executable.endswith(".py"):
+                argv.insert(0, sys.executable)
+            if tool == "rimkit.inspect_patch_effect":
+                if args.get("profile"):
+                    argv += ["--profile", args["profile"]]
+                if args.get("package"):
+                    argv += ["--package", args["package"]]
+                if args.get("expect_matches") is not None:
+                    argv += ["--expect-matches", str(args["expect_matches"])]
+                if args.get("history_limit") is not None:
+                    argv += ["--history-limit", str(args["history_limit"])]
+            if tool == "rimkit.check_release":
+                argv += ["--json"]
+                if args.get("manifest"):
+                    argv += ["--manifest", args["manifest"]]
+                if args.get("previous"):
+                    argv += ["--previous", args["previous"]]
+            if tool.startswith("rimkit.") and tool in {
+                    "rimkit.index_build", "rimkit.index_status", "rimkit.graph_query",
+                    "rimkit.find_il_edges", "rimkit.find_def_links",
+                    "rimkit.patch_history", "rimkit.search_local_examples",
+                    "rimkit.build_context_pack"}:
+                argv += ["--request", safe_json(args)]
+        else:
+            executable = MUTATING[tool]
+            argv = [sys.executable if executable.endswith(".py") else str(BIN / executable)]
+            if executable.endswith(".py"):
+                argv.append(str(BIN / executable))
+            if tool == "rimkit.build":
+                argv += [args["project"], "--version", "1.6", "--references", args["references"], "--stage", args["stage"]]
+            elif tool == "rimkit.stage":
+                argv += [args["staging"], "--source-mod", args["source_mod"], "--output", args["output"], "--version", "1.6"]
+                if args.get("pickle_steps"):
+                    argv.append("--pickle-steps")
+            elif tool == "rimkit.create_plan":
+                argv += ["validate", args["plan"], "--allowlist", args["allowlist"], "--ownership", args["ownership"]]
+                if args.get("output"):
+                    argv += ["--output", args["output"]]
+                if args.get("report_dir"):
+                    argv += ["--report-dir", args["report_dir"]]
+            elif tool == "rimkit.dry_run":
+                argv += ["dry-run", args["plan"], "--allowlist", args["allowlist"], "--ownership", args["ownership"]]
+                if args.get("report_dir"):
+                    argv += ["--report-dir", args["report_dir"]]
+            elif tool == "rimkit.apply":
+                argv += ["apply", args["plan"], "--allowlist", args["allowlist"], "--ownership", args["ownership"]]
+            elif tool == "rimkit.rollback":
+                argv += ["rollback", args["backup"]]
+                if args.get("report_dir"):
+                    argv += ["--report-dir", args["report_dir"]]
+            elif tool in ("rimkit.test", "rimkit.accept"):
+                argv += [args["mod"], "--profile", args["profile"], "--version", "1.6"]
+                for key in ("ready",):
+                    for value in args.get(key, []):
+                        argv += ["--ready", value]
+                if args.get("window"):
+                    argv.append("--window")
+                if args.get("with"):
+                    argv += ["--with", args["with"]]
+                if tool == "rimkit.test":
+                    if args.get("pickle"):
+                        argv += ["--pickle", args["pickle"]]
+                    if args.get("expect"):
+                        argv += ["--expect", args["expect"]]
+                    if args.get("keep"):
+                        argv.append("--keep")
+                else:
+                    for key, flag in (("pickle_feature", "--pickle-feature"),
+                                      ("pickle_scenario", "--pickle-scenario"),
+                                      ("build_manifest", "--build-manifest"),
+                                      ("save_reload_report", "--save-reload-report")):
+                        if args.get(key):
+                            argv += [flag, args[key]]
+                    if args.get("probe"):
+                        argv.append("--probe")
+                    if args.get("require_save_reload"):
+                        argv.append("--require-save-reload")
+                for key in ("max", "idle", "output"):
+                    if args.get(key) is not None:
+                        argv += ["--" + key, str(args[key])]
+            else:
+                return self.envelope(tool, "invalid_input", False, {"warnings": ["unsupported adapter command"]}, 2)
+        try:
+            proc = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+            raw = proc.stdout.strip()
+            report_path, report_sha256 = self.persist_report(tool, raw)
+            report = json.loads(raw) if raw.startswith("{") else None
+            if report is None:
+                candidate = Path(raw.splitlines()[-1]) if raw else None
+                if candidate and candidate.is_file() and tool in {"rimkit.build", "rimkit.stage"}:
+                    report = {"manifest_path": str(candidate), "output": raw}
+                else:
+                    report = {"output": raw}
+            status = report.get("status")
+            if status is None:
+                status = {"rimkit.build": "compiled", "rimkit.stage": "collected",
+                          "rimkit.list_templates": "found"}.get(tool, "unchecked")
+            if status == "unchecked":
+                report.setdefault("unknowns", []).append("CLI did not provide a RimKit JSON envelope")
+                report.setdefault("warnings", []).append(raw[-2000:])
+            accepted = {"found", "clean", "checked", "compiled", "collected", "validated",
+                        "dry_run", "applied", "rolled_back", "PASS"}
+            ok = proc.returncode == 0 and (report.get("ok", False) or status in accepted)
+            if status in {"unchecked", "FAIL", "BLOCKED", "UNKNOWN"}:
+                ok = False
+            result = self.envelope(tool, status, ok, report, proc.returncode,
+                                   report_path=report.get("report_path") or report_path,
+                                   report_sha256=report.get("report_sha256") or report_sha256)
+        except subprocess.TimeoutExpired:
+            result = self.envelope(tool, "tool_failure", False, {"warnings": ["CLI timed out"]}, 124)
+        except (OSError, ValueError) as exc:
+            result = self.envelope(tool, "tool_failure", False, {"warnings": [str(exc)]}, 1)
+        self.record(tool, args, result["status"], result["command_exit_code"], result, mutating, confirmation, parent)
+        return result
+
+    def run_receipt(self, tool, args, parent=None):
+        argv = [sys.executable, str(BIN / "rimreceipt.py"), "--request", args["request"],
+                "--task-id", args["task_id"], "--json"]
+        for path in args.get("results", []):
+            argv += ["--result", str(path)]
+        return self._run_simple(tool, args, argv, parent)
+
+    def _run_simple(self, tool, args, argv, parent):
+        try:
+            proc = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+            raw = proc.stdout.strip()
+            report_path, report_sha256 = self.persist_report(tool, raw)
+            report = json.loads(raw)
+            result = self.envelope(tool, report.get("status", "tool_failure"),
+                                   proc.returncode == 0 and report.get("ok", False), report, proc.returncode)
+            result["report_path"] = report_path
+            result["report_sha256"] = report_sha256
+        except (OSError, ValueError) as exc:
+            result = self.envelope(tool, "tool_failure", False, {"warnings": [str(exc)]}, 1)
+        self.record(tool, args, result["status"], result["command_exit_code"], result, tool in MUTATING, "none", parent)
+        return result
+
+    def workflow(self, args):
+        if not isinstance(args, dict) or not isinstance(args.get("steps"), list):
+            return self.envelope("rimkit.run_workflow", "invalid_input", False,
+                                 {"warnings": ["steps must be an array"]}, 2)
+        if not args["steps"] or len(args["steps"]) > MAX_CALLS:
+            return self.envelope("rimkit.run_workflow", "invalid_input", False,
+                                 {"warnings": ["workflow call count is outside the allowed range"]}, 2)
+        raw = safe_json(args)
+        if len(raw.encode()) > MAX_PROGRAM:
+            return self.envelope("rimkit.run_workflow", "invalid_input", False, {"warnings": ["workflow is too long"]}, 2)
+        results, total, parent, mutation_calls = [], 0, uuid.uuid4().hex, 0
+        for step in args["steps"]:
+            tool = step.get("tool")
+            if tool not in ALL_TOOLS or tool in ("rimkit.run_workflow", "rimkit.get_receipt"):
+                results.append(self.envelope("rimkit.run_workflow", "invalid_input", False, {"warnings": ["unknown workflow tool"]}, 2))
+                break
+            try:
+                arguments = self.resolve_refs(step.get("arguments", {}), results)
+            except ValueError as exc:
+                results.append(self.envelope("rimkit.run_workflow", "invalid_input", False,
+                                             {"warnings": [str(exc)]}, 2))
+                break
+            if tool in RUNTIME | DESTRUCTIVE:
+                mutation_calls += 1
+                if mutation_calls > MAX_MUTATIONS:
+                    results.append(self.envelope("rimkit.run_workflow", "invalid_input", False,
+                                                 {"warnings": ["workflow mutation limit exceeded"]}, 2))
+                    break
+            result = self.command(tool, arguments, parent=parent, workflow=True)
+            blob = safe_json(result).encode()
+            total += len(blob)
+            results.append(result)
+            if len(results) >= MAX_CALLS or total > MAX_TOTAL or not result["ok"]:
+                break
+        ok = bool(results) and all(row["ok"] for row in results) and len(results) <= MAX_CALLS and total <= MAX_TOTAL
+        status = "found" if ok else ("tool_failure" if results and results[-1]["status"] == "tool_failure" else "unchecked")
+        return self.envelope("rimkit.run_workflow", status, ok, {"results": results, "audit_path": str(self.audit)}, 0 if ok else 1)
+
+    def resolve_refs(self, value, results):
+        if isinstance(value, dict) and set(value) == {"$from", "path"}:
+            index = value["$from"]
+            if type(index) is not int or index < 0 or index >= len(results):
+                raise ValueError("workflow result reference is out of range")
+            current = results[index]
+            for part in str(value["path"]).split("."):
+                if not isinstance(current, dict) or part not in current:
+                    raise ValueError("workflow result reference is missing")
+                current = current[part]
+            return current
+        if isinstance(value, dict):
+            return {key: self.resolve_refs(item, results) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.resolve_refs(item, results) for item in value]
+        return value
+
+def rpc_error(request_id, code, message, data=None):
+    response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+    if data is not None:
+        response["error"]["data"] = data
+    return response
+
+def main():
+    server = Server()
+    initialized = False
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            print(json.dumps(rpc_error(None, -32700, "Parse error")), flush=True)
+            continue
+        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or "method" not in request:
+            if "id" in request:
+                print(json.dumps(rpc_error(request.get("id"), -32600, "Invalid Request")), flush=True)
+            continue
+        method, request_id, params = request["method"], request.get("id"), request.get("params", {})
+        if request_id is None:
+            if method == "notifications/initialized":
+                initialized = True
+            continue
+        if method == "initialize":
+            version = params.get("protocolVersion")
+            if version not in SUPPORTED:
+                print(json.dumps(rpc_error(request_id, -32602, "Unsupported protocol version",
+                                            {"supported": sorted(SUPPORTED)})), flush=True)
+                continue
+            print(json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {
+                "protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "rimkit", "version": "1.6"}}}), flush=True)
+        elif method == "tools/list":
+            print(json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"tools": descriptors()}}), flush=True)
+        elif method == "tools/call":
+            name, arguments = params.get("name"), params.get("arguments", {})
+            if name not in ALL_TOOLS:
+                print(json.dumps(rpc_error(request_id, -32602, "Unknown tool", {"tool": name})), flush=True)
+                continue
+            if name == "rimkit.run_workflow":
+                result = server.workflow(arguments)
+            else:
+                result = server.command(name, arguments)
+            text = safe_json(result)
+            if len(text.encode()) > MAX_BYTES:
+                result["truncated"] = True
+                result["result"] = {"status": result["status"], "unknowns": ["MCP result exceeded output cap"]}
+                result["returned"] = 0
+                text = safe_json(result)
+            print(json.dumps({"jsonrpc": "2.0", "id": request_id,
+                              "result": {"isError": not result["ok"], "structuredContent": result,
+                                         "content": [{"type": "text", "text": text}]}}), flush=True)
+        else:
+            print(json.dumps(rpc_error(request_id, -32601, "Method not found")), flush=True)
+
+if __name__ == "__main__":
+    main()

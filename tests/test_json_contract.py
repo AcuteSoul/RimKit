@@ -90,13 +90,14 @@ class JsonFixture(unittest.TestCase):
         return compiler
 
     def fake_game(self):
+        self.write(self.game / "Version.txt", "1.6.1\n")
         return self.write(self.game / "RimWorldLinux", """#!/usr/bin/env python3
-import json, os, sys, time
+import hashlib, json, os, sys, time
 from pathlib import Path
 args = sys.argv
 mode = os.environ.get("FIXTURE_GAME", "startup")
 log = Path(args[args.index("-logFile") + 1])
-log.write_text("fixture ready\\n" + "clean filler\\n" * 1800)
+log.write_text("RimWorld 1.6.1\\nfixture ready\\n" + "clean filler\\n" * 1800)
 if mode == "crash":
     sys.exit(17)
 if mode == "startup":
@@ -104,10 +105,23 @@ if mode == "startup":
 else:
     reports = Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("-pickle-report-dir=")))
     reports.mkdir()
-    name = "Exact scenario" if mode == "pickle" else "Different scenario"
+    name = "Exact scenario" if mode in {"pickle", "save"} else "Different scenario"
     (reports / "summary.json").write_text(json.dumps({
         "exitReason": "passed", "failed": 0, "scenarios": [{"name": name, "outcome": "Passed"}]
     }))
+    if mode == "save":
+        save = reports.parent / "Saves/receipt.rws"
+        save.parent.mkdir()
+        save.write_text("<savegame/>")
+        observation = json.dumps({
+            "schema": 1, "process_id": os.getpid(), "run_id": os.environ["RIMKIT_RUN_ID"],
+            "save_reload_passed": True, "scenario": name, "save_name": "receipt",
+            "save_sha256": hashlib.sha256(save.read_bytes()).hexdigest(),
+            "assertions": [{"name": "persisted", "expected": "42", "observed": "42"}],
+        })
+        (reports.parent / "save-reload.json").write_text(observation)
+        with log.open("a") as stream:
+            stream.write("RIMKIT_SAVE_RELOAD " + observation + "\\n")
 """, executable=True)
 
 

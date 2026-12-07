@@ -13,6 +13,22 @@ from pathlib import Path
 from rwjson import envelope, error
 
 
+def record_identity(type_name, method, assembly_hash):
+    if not isinstance(method, dict):
+        return None
+    parameters = method.get("parameter_types", method.get("parameters", []))
+    return {
+        "assembly_sha256": assembly_hash,
+        "type_full_name": type_name,
+        "member_kind": method.get("member_kind", "method"),
+        "member_name": method.get("name", method.get("member", "")),
+        "parameter_types": parameters if isinstance(parameters, list) else [],
+        "return_type": method.get("return_type"),
+        "generic_arity": method.get("generic_arity", 0),
+        "metadata_token": method.get("metadata_token"),
+    }
+
+
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT = ROOT / "metadata/Index.csproj"
 BINARY = ROOT / "metadata/bin/Release/net8.0/Index.dll"
@@ -76,8 +92,10 @@ def main():
                     if member:
                         names.append(member)
                     if member and query in member.casefold():
+                        identity = record_identity(type_name, method, index.get("assembly_sha256"))
                         results.append({"type": type_name, "member": member,
-                                        "record": method})
+                                        "signature": method.get("signature") if isinstance(method, dict) else member,
+                                        "identity": identity, "record": method})
             if results:
                 payload = envelope("rwpeindex.search", "found",
                                    result_count=len(results), results=results)
@@ -127,7 +145,7 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n")
         payload = envelope(
-            "rwpeindex.build", "found", result_count=len(index["types"]),
+            "rwpeindex.build", "found", result_count=1,
             results=[{"index": str(destination), "types": len(index["types"]),
                       "assembly_sha256": digest}])
     except (OSError, ValueError, TypeError, AttributeError, RuntimeError, json.JSONDecodeError,

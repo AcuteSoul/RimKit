@@ -124,7 +124,9 @@ source layout of runtime assets. It retains custom load folders and adds the
 `1.6` entry in the output configuration when required. The packaging
 manifest records hashes for packaged source files, output files, the staged
 DLL and the build manifest. Reusing an output requires matching inputs,
-command and packaged files. An installed mod instead lives in the game's
+command and packaged files. Use `--pickle-steps` when the suite supplies
+custom Pickle steps. The build DLL then goes in `Pickle/Assemblies`, which
+must be enabled by the fixture's load folders. An installed mod instead lives in the game's
 Mods or Workshop directories. The build and packaging commands use separate
 outputs outside those directories.
 
@@ -170,6 +172,13 @@ rwcheck patch FILE.xml
 rwcheck mod MODDIR
 ```
 
+Use `rwcheck --profile ModsConfig.xml --json --history patch FILE` for
+a replay through the selected input. For an external candidate, provide
+its package ID with `--package`. Use `--expect-matches N` to assert an
+exact count for a candidate with one XPath operation. Compare evidence
+IDs and selected nodes before inferring an overlap. An unsupported or
+failed earlier operation leaves the following replay unchecked.
+
 For a real C# mod, `rwbuild.py` is the authoritative build path. `rwcheck cs`
 is the local 1.6 convenience compiler; both use the selected 1.6 references.
 
@@ -192,10 +201,13 @@ The build manifest opts into a preflight SHA-256 comparison of the DLL bytes
 in the mod directory. Without it, the report records provenance as unknown.
 A passing acceptance result always requires a readiness marker and verified
 clean log triage. Startup establishes `load_tested`. A named passing Pickle
-scenario establishes `runtime_tested`. Use `--map-marker` to check a map
-loading marker. For tasks requiring save/reload, use `--require-save-reload`
-and supply the external report. A supplied report is also mandatory to pass
-when `--save-reload-report` is used on its own.
+scenario with normal exit and a matching retained summary establishes
+`runtime_tested`. Use `--probe` with the named game-state scenario for
+`game_state_observed`. The legacy `--map-marker` records only the matched
+text. For save/reload, the named scenario must emit the separate report
+and retain its save. A relative `--save-reload-report` resolves inside the
+current run. Acceptance checks the report against that run's log and
+retained save bytes.
 
 Acceptance snapshots Player.log and retains the snapshot path and hash,
 error groups and parser verdict. Use `log_evidence.log_path` to recheck the
@@ -223,8 +235,45 @@ rimreceipt.py \
 The receipt must distinguish observed evidence from assumptions and must not
 claim an evidence level for a command that was not run.
 
+## Local MCP adapter
+
+`bin/rimkit-mcp` is an optional stdio adapter for the same sequence. Confirm
+`initialize` and `tools/list` before using it. Read-only calls preserve the
+CLI report and evidence IDs. Trace and typed plan remain required before an
+edit; apply is a separate confirmed call, and receipt collection follows
+apply or rollback. The CLI workflow remains the fallback.
+
 ## Supported profile
 
 This branch supports RimWorld 1.6 only: `net472`, Harmony 2, Unity game
 assemblies, ExtraMod 1.6 and Pickle 1.6. Future engine migrations are outside this
 workflow.
+
+## End-to-end local walkthrough
+
+| Step | Command | Expected status/artifact | Evidence/blocker |
+|---|---|---|---|
+| setup | `rwfind --context MOD --json` | `found`, context report | exact profile; missing game/profile blocks |
+| MCP | `bin/rimcode mcp list` | handshake and `tools/list` | transport discovery only |
+| lookup | `rwfind --in MOD -s TERM --json` | `found` or `not_found` | scoped source evidence |
+| graph | `rimkit-index.py graph_query --request ...` | checked or `stale_index` | stale index blocks trust |
+| XML | `rwcheck --json --history patch FILE` | checked or `unchecked` | raw replay, not loader proof |
+| examples | `rimkit-index.py search_local_examples --request ...` | bounded results | local provenance; empty is unknown |
+| context | `rimkit-index.py build_context_pack --request ...` | bounded pack | byte cap, IDs, truncation |
+| plan/allowlist | `rimplan.py validate PLAN ...`, `rimallow.py ...` | validated/allowed | typed ownership and policy |
+| checks/build/stage | `rwcheck`, `rwbuild.py`, `rwstage.py` | checked/compiled/collected | reports and staged hashes |
+| preview/apply | `rimapply.py dry-run ...`; explicit `apply` | dry_run; applied only with confirmation | backup location for rollback |
+| runtime | `rwtest`/`rwaccept.py` | observed process status | Pickle/runtime may be blocked |
+| receipt | `rimreceipt.py ...` | collected | report hashes and unknowns |
+| release | `rimrelease.py check PACKAGE --manifest REPORT` | checked or invalid_input | local package only; no publication |
+
+Read-only lookup, graph, history, examples, context and release validation do
+not modify their inputs. Preparation creates reports or staged artifacts.
+Apply and rollback are destructive, require explicit confirmation/token, and
+cannot be self-confirmed by workflow. Workshop publishing is not part of this
+walkthrough.
+
+For A7 retrieval use exact lookup, then graph facts, XML patch history, local
+examples and a bounded context pack. Every relation needs provenance and an
+evidence ID. Never promote inferred or unchecked facts to exact, or static IL
+to runtime evidence.
