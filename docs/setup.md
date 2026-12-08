@@ -21,27 +21,29 @@ generated indexes outside this repository.
 ### OpenCode (optional)
 
 `bin/rimcode` wraps `opencode` with `XDG_CONFIG_HOME=$RIMKIT_ROOT/oc-home`, so
-OpenCode reads `oc-home/opencode/opencode.json` and the `rimmod` agent from
-`oc-home/opencode/agents/`. Checked with OpenCode 1.19.6.
+OpenCode reads `oc-home/opencode/opencode.json` and the `rimmod` and
+`rimmod-strict` agents from `oc-home/opencode/agents/`. Checked with OpenCode 1.19.6.
 
 ```sh
 npm install -g opencode-ai        # or: curl -fsSL https://opencode.ai/install | bash
 llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 32768 --jinja
 bin/rimcode mcp list              # expect: rimkit connected
-bin/rimcode agent list            # expect: rimmod (primary)
-bin/rimcode run "..."             # default agent rimmod, model llama/qwen38-27b
+bin/rimcode agent list            # expect: rimmod, rimmod-strict (primary)
+bin/rimcode run "..."             # default agent rimmod, model llama/$RIMKIT_MODEL
 ```
 
-- The model ID in `opencode.json` is `qwen38-27b`; rename it there if your
-  server reports another name. Tool calling needs a chat template that
+- The model comes from `RIMKIT_MODEL` (default `qwen38-27b`) and the
+  endpoint from `RIMKIT_LLM_URL` (default `http://127.0.0.1:8080/v1`); set
+  them if your server reports another name or port. Tool calling needs a chat template that
   supports tools (`--jinja` in llama.cpp).
 - On the first start OpenCode installs `@opencode-ai/plugin` into
   `oc-home/opencode/node_modules` (ignored by Git). This needs npm registry
   access once. The OpenAI-compatible provider is built into OpenCode.
 - `opencode.json` loads `$RIMKIT_ROOT/AGENTS.md` as instructions, so the
   rules apply even when OpenCode runs from a mod directory.
-- The `rimmod` agent denies the MCP `apply`/`rollback` tools (they need a
-  host token the model cannot have); `rimapply.py` stays available through the
+- `rimmod` gets the MCP `lookup` toolset (`RIMKIT_MCP_TOOLSET`) and may edit
+  only outside RimKit, the decompilation, the game, Workshop and user data.
+  `rimmod-strict` cannot edit; `rimapply.py` applies its plans through the
   CLI after explicit confirmation.
 - `rimcode patch` sends its prompt through stdin. When scripting
   `rimcode run`/`opencode run` without a terminal, redirect stdin
@@ -50,8 +52,9 @@ bin/rimcode run "..."             # default agent rimmod, model llama/qwen38-27b
   `~/.claude` prompts/skills into the small model) and
   `OPENCODE_DISABLE_MODELS_FETCH=1` (no online model catalog). Export either
   as `0` to restore OpenCode defaults.
-- `RIMKIT_ROOT` must be set when `opencode` is started without `rimcode`; the
-  MCP command and permissions use `{env:RIMKIT_ROOT}`.
+- `RIMKIT_ROOT`, `RIMKIT_MODEL`, `RIMKIT_LLM_URL` and the `RIMKIT_PROTECT_*`
+  folders must be set when `opencode` is started without `rimcode`; the
+  config uses them through `{env:...}`.
 
 ## Paths
 

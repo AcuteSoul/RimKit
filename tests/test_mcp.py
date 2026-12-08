@@ -9,6 +9,10 @@ import tempfile
 import unittest
 
 
+# These tests call strict-layer and index tools, which only the full toolset lists.
+os.environ["RIMKIT_MCP_TOOLSET"] = "full"
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "bin/rimkit-mcp"
 

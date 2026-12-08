@@ -1,7 +1,9 @@
 # MCP tools
 
-All tools return a bounded MCP result containing the original RimKit report
-under `source_report`, status, exit code, evidence, unknowns, warnings,
+Which tools `tools/list` offers depends on `RIMKIT_MCP_TOOLSET` (`lookup`
+by default, `work`, `full`; see [mcp.md](mcp.md#toolsets)). All tools return a
+bounded MCP result containing the original RimKit report under `result`
+(the structured content also repeats it as `source_report`), status, exit code, evidence, unknowns, warnings,
 truncation state and mutation metadata. Paths are normalized and must remain
 inside approved RimKit/game/cache roots.
 
@@ -9,6 +11,8 @@ inside approved RimKit/game/cache roots.
 |---|---|---|---|
 | `rimkit.get_context` | read-only | `rwfind --context` | no |
 | `rimkit.search_source` | read-only | `rwfind --in -s` | no |
+| `rimkit.find_type` | read-only | `rwfind Type[.part]` (`all` → `--all`) | no |
+| `rimkit.find_def` | read-only | `rwfind -d` (`mod` → `--in MOD`) | no |
 | `rimkit.find_signature` | read-only | `rwfind --signature` | no |
 | `rimkit.decompile_member` | read-only | `rwfind --dll` | no |
 | `rimkit.trace` | read-only | `rimtrace.py` | no |

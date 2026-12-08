@@ -19,6 +19,33 @@ The server reads one JSON-RPC frame per stdin line and writes only responses
 to stdout. Diagnostics belong on stderr. The OpenCode configuration in
 `oc-home/opencode/opencode.json` starts it with a local stdio command.
 
+## Toolsets
+
+`RIMKIT_MCP_TOOLSET` selects what `tools/list` offers, so a small model does
+not pay for schemas it should not use:
+
+| toolset | tools | schemas the model sees |
+|---|---|---|
+| `lookup` (default) | 11 read-only: `get_context`, `search_source`, `find_type`, `find_def`, `find_signature`, `decompile_member`, `trace`, `check`, `inspect_patch_effect`, `read_log`, `list_templates` | ≈5 KB |
+| `work` | `lookup` + `build`, `stage`, `test` | ≈8 KB |
+| `full` | all 31, including plan, dry-run, apply, rollback, receipts, A7 index tools, release check and `run_workflow` | ≈23 KB |
+
+A call to a tool outside the selected set is an "Unknown tool" error whose
+data names the toolset that has it. `rimcode` sets `lookup` unless the
+variable is already set. Every tool has its own one-line description.
+
+## Other clients
+
+The server is plain stdio, so any MCP client can start it. Examples:
+[Claude Code `.mcp.json`](mcp-clients/claude-code.mcp.json) (expands
+`${RIMKIT_ROOT}`), [Cursor `.cursor/mcp.json`](mcp-clients/cursor.mcp.json)
+and [Codex `~/.codex/config.toml`](mcp-clients/codex.config.toml); replace
+`/path/to/RimKit` where the client does not expand variables. Tool names
+contain dots (`rimkit.find_type`); clients that only accept `[A-Za-z0-9_-]`
+rename them, as OpenCode does (`rimkit_rimkit_find_type`).
+`tests/test_mcp.py` checks the handshake and that these files point at
+`bin/rimkit-mcp`.
+
 ## Lifecycle
 
 The client sends `initialize`, then the `notifications/initialized`
@@ -54,8 +81,8 @@ stale status and unknowns. Use exact lookup, graph query, patch history and
 then a bounded context pack. These tools do not use embeddings, vector search,
 semantic ranking or an automatic model.
 
-`tools/list` exposes all nine A7/A9 read-only tools, including
-`rimkit.check_release`. They are path-validated;
+With `RIMKIT_MCP_TOOLSET=full`, `tools/list` exposes all nine A7/A9 read-only
+tools, including `rimkit.check_release`. They are path-validated;
 stale, unchecked, ambiguous and truncated statuses are preserved.
 
 ## Troubleshooting

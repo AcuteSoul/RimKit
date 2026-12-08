@@ -32,6 +32,8 @@ MAX_MUTATIONS = 1
 
 READONLY = {
     "rimkit.get_context": ("rwfind", ("--json", "--context", "{mod}")),
+    "rimkit.find_type": ("rwfind", ("--json", "{name}")),
+    "rimkit.find_def": ("rwfind", ("--json", "-d", "{name}")),
     "rimkit.search_source": ("rwfind", ("--json", "--in", "{mod}", "-s", "{term}")),
     "rimkit.find_signature": ("rwfind", ("--json", "--signature", "{dll}", "{type}", "{member}")),
     "rimkit.decompile_member": ("rwfind", ("--json", "--dll", "{dll}", "{type}", "{member}")),
@@ -65,6 +67,34 @@ PREPARATION = {"rimkit.create_plan", "rimkit.dry_run", "rimkit.collect_receipt"}
 RUNTIME = {"rimkit.build", "rimkit.stage", "rimkit.test", "rimkit.accept"}
 DESTRUCTIVE = {"rimkit.apply", "rimkit.rollback"}
 ALL_TOOLS = tuple(READONLY) + tuple(MUTATING) + ("rimkit.get_receipt", "rimkit.run_workflow")
+# Small models get a small tool list: RIMKIT_MCP_TOOLSET=lookup (default),
+# work (lookup + build/stage/test) or full (every tool, including plan/apply).
+LOOKUP = ("rimkit.get_context", "rimkit.search_source", "rimkit.find_type", "rimkit.find_def",
+          "rimkit.find_signature", "rimkit.decompile_member", "rimkit.trace", "rimkit.check",
+          "rimkit.inspect_patch_effect", "rimkit.read_log", "rimkit.list_templates")
+TOOLSETS = {"lookup": LOOKUP, "work": LOOKUP + ("rimkit.build", "rimkit.stage", "rimkit.test"),
+            "full": ALL_TOOLS}
+DESCRIPTIONS = {
+    "rimkit.get_context": "Loaded folders, DLLs, source roots and entry docs of a mod (packageId or path).",
+    "rimkit.search_source": "Search one mod's C# and XML for a term; file:line hits.",
+    "rimkit.find_type": "Real type from the game/source-package DLLs: base chain and members. name is Type or Type.part; all=true adds private members.",
+    "rimkit.find_def": "Real Def XML for a defName or abstract Name (Core, DLCs, source packages; mod limits it to one mod).",
+    "rimkit.find_signature": "Exact PE signature of a member in a DLL, including private overloads, with SHA-256.",
+    "rimkit.decompile_member": "Bounded decompiled C# of one member of a type in a DLL.",
+    "rimkit.trace": "Read-only task trace for a mod and a term: owner, callers, examples and unknowns.",
+    "rimkit.check": "rwcheck a file: cs compiles against the game DLLs, def checks fields on the Def class, patch checks XPath matches, mod checks About/LoadFolders.",
+    "rimkit.inspect_patch_effect": "Replay a patch file over the profile's Defs and show which nodes change.",
+    "rimkit.read_log": "Group errors in a Player.log with a category and the next step.",
+    "rimkit.list_templates": "Verified templates for a task and the lookups/checks they need.",
+    "rimkit.build": "Deterministic C# build with a pinned reference lock into a separate stage.",
+    "rimkit.stage": "Package a build and the source mod into a loadable 1.6 mod folder.",
+    "rimkit.test": "Load a mod in an isolated headless game and triage the log (game must be closed).",
+}
+
+
+def toolset():
+    name = os.environ.get("RIMKIT_MCP_TOOLSET", "").strip().lower() or "lookup"
+    return TOOLSETS.get(name, LOOKUP)
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()
@@ -118,6 +148,8 @@ def validate_schema(value, spec, label="arguments"):
                 validate_schema(value[key], child, f"{label}.{key}")
     if "const" in spec and value != spec["const"]:
         raise ValueError(f"{label} must equal {spec['const']!r}")
+    if "pattern" in spec and isinstance(value, str) and not __import__("re").fullmatch(spec["pattern"], value):
+        raise ValueError(f"{label} must match {spec['pattern']}")
     if "enum" in spec and value not in spec["enum"]:
         raise ValueError(f"{label} must be one of {spec['enum']}")
     if spec.get("type") == "string" and (not isinstance(value, str) or
@@ -140,6 +172,7 @@ def schema(properties, required=()):
     }
 
 STRING = {"type": "string", "minLength": 1, "maxLength": 4096}
+NAME = {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z_][A-Za-z0-9_.`]*$"}
 PATH = {"type": "string", "minLength": 1, "maxLength": 4096,
         "description": "Existing path under an approved RimKit/game/cache root; traversal and symlink escape are rejected."}
 
@@ -148,6 +181,10 @@ def tool_schema(name):
         return schema({"package": PATH, "manifest": PATH, "previous": PATH}, ("package",))
     if name == "rimkit.get_context":
         return schema({"mod": STRING}, ("mod",))
+    if name == "rimkit.find_type":
+        return schema({"name": NAME, "all": {"type": "boolean"}}, ("name",))
+    if name == "rimkit.find_def":
+        return schema({"name": NAME, "mod": STRING}, ("name",))
     if name == "rimkit.search_source":
         return schema({"mod": STRING, "term": STRING}, ("mod", "term"))
     if name in ("rimkit.find_signature", "rimkit.decompile_member"):
@@ -240,14 +277,14 @@ def tool_schema(name):
 
 def descriptors():
     rows = []
-    for name in ALL_TOOLS:
+    for name in toolset():
         mutating = name in MUTATING
         workflow = name == "rimkit.run_workflow"
         rows.append({"name": name,
                      "description": ("Bounded RimKit workflow composition; steps retain their own mutation and approval rules."
-                                     if workflow else
+                                     if workflow else DESCRIPTIONS.get(name) or (
                                      "Mutating RimKit operation; explicit approval is required." if mutating
-                                     else "Read-only RimKit 1.6 evidence operation. Output is bounded and preserves provenance."),
+                                     else "Read-only RimKit 1.6 evidence operation. Output is bounded and preserves provenance.")),
                      "inputSchema": tool_schema(name),
                      "annotations": {"readOnlyHint": not mutating and not workflow,
                                      "destructiveHint": mutating and name in DESTRUCTIVE},
@@ -386,6 +423,10 @@ class Server:
                     argv.append(item)
             if executable.endswith(".py"):
                 argv.insert(0, sys.executable)
+            if tool == "rimkit.find_type" and args.get("all"):
+                argv.insert(2, "--all")
+            if tool == "rimkit.find_def" and args.get("mod"):
+                argv[2:2] = ["--in", args["mod"]]
             if tool == "rimkit.inspect_patch_effect":
                 if args.get("profile"):
                     argv += ["--profile", args["profile"]]
@@ -629,14 +670,18 @@ def main():
             print(json.dumps({"jsonrpc": "2.0", "id": request_id, "result": {"tools": descriptors()}}), flush=True)
         elif method == "tools/call":
             name, arguments = params.get("name"), params.get("arguments", {})
-            if name not in ALL_TOOLS:
-                print(json.dumps(rpc_error(request_id, -32602, "Unknown tool", {"tool": name})), flush=True)
+            if name not in toolset():
+                data = {"tool": name}
+                if name in ALL_TOOLS:
+                    data["hint"] = "not in this toolset; set RIMKIT_MCP_TOOLSET=work or full"
+                print(json.dumps(rpc_error(request_id, -32602, "Unknown tool", data)), flush=True)
                 continue
             if name == "rimkit.run_workflow":
                 result = server.workflow(arguments)
             else:
                 result = server.command(name, arguments)
-            text = safe_json(result)
+            # source_report repeats result: keep it for structured clients only.
+            text = safe_json({key: value for key, value in result.items() if key != "source_report"})
             if len(text.encode()) > MAX_BYTES:
                 result["truncated"] = True
                 result["result"] = {"status": result["status"], "unknowns": ["MCP result exceeded output cap"]}

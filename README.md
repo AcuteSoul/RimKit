@@ -87,14 +87,11 @@ Python tools keep their `.py` suffix on `PATH` (`rimtrace.py`, not `rimtrace`).
 | `rimtrace.py` / `rimcode trace` | read-only task trace: context, scoped hits, unknown owner/caller |
 | `rwtemplates.py` | route a task to a template; C# needs `--references`, XML needs `--mods-config` |
 | `rwbuild.py` | deterministic C# build against a pinned DLL reference lock; `rwbuild.py lock` generates the lock |
+| `rimkit note/notes/check` | notes kept in the mod for the next session; the matching `rwcheck` per changed file |
 | `rimkit doctor` | check Python, lxml, rg, .NET, ILSpy, game, profile, Harmony, decomp snapshot; `--json` |
 | `rwenv.py` | print the resolved game, Workshop, user data and scratch paths |
 | `rwstage.py` | package build output into a loadable 1.6 mod directory |
-| `rimallow.py` | allowlist/policy gate for write targets |
-| `rimplan.py` | validate a typed plan (evidence IDs, XPath, ownership, checks) |
-| `rimapply.py` | `plan`, `check`, `dry-run`, `apply`, `rollback` with hash pins and backups |
 | `rwaccept.py` | runtime acceptance evidence (load, Pickle, probe, save/reload) |
-| `rimreceipt.py` | collect reports and hashes into a receipt outside Git |
 | `rimrelease.py` | read-only local release-candidate check and diff |
 | `rimkit-index.py` | exact metadata/IL index, graph query, Def links, local examples, context pack |
 | `rimkit-mcp` | stdio MCP adapter over the tools above |
@@ -102,19 +99,33 @@ Python tools keep their `.py` suffix on `PATH` (`rimtrace.py`, not `rimtrace`).
 
 ## Workflow
 
-Every change follows the loop in [AGENTS.md](AGENTS.md) and
-[docs/agent-workflow.md](docs/agent-workflow.md): trace → exact lookup →
-template → typed plan → allowlist → staged change → checks/build → dry-run →
-explicit apply → runtime test when needed → `rwlog` → receipt.
+The usual way is written in one place, [AGENTS.md](AGENTS.md): look up →
+edit your own mod → `rimkit check` → build/`rwtest` when needed. `rimkit note`
+keeps findings in the mod's `.rimkit/notes.md`, which OpenCode loads into
+every new session, so a small model does not lose them when its context is
+compacted.
 
 ```sh
+cd /path/to/YourMod
 rimtrace.py trace your.package.id Door
-rwtemplates.py patch-replace --version 1.6 --mods-config "$RIMWORLD_MODSCONFIG"
-rimallow.py --policy policy.json --path FILE --report-dir /path/to/evidence
-rimplan.py validate plan.json --output validated-plan.json --report-dir /path/to/evidence
-rimapply.py dry-run validated-plan.json --report-dir /path/to/evidence
-rimapply.py apply validated-plan.json --report-dir /path/to/evidence
+rimkit note "Data/Core/Defs/.../Doors.xml:12 Door has doorOpenSpeed"
+# edit files of the mod
+rimkit check             # the matching rwcheck for every changed file
 ```
+
+### Optional strict layer
+
+Typed plans, allowlist, apply with backup and receipts are a separate layer
+that the tools above do not need. It is offered only through the agent
+`rimmod-strict` and the MCP toolset `full`; see
+[docs/agent-workflow.md](docs/agent-workflow.md).
+
+| Tool | Purpose |
+|---|---|
+| `rimallow.py` | allowlist/policy gate for write targets |
+| `rimplan.py` | validate a typed plan (evidence IDs, XPath, ownership, checks) |
+| `rimapply.py` | `plan`, `check`, `dry-run`, `apply`, `rollback` with hash pins and backups |
+| `rimreceipt.py` | collect reports and hashes into a receipt outside Git |
 
 ### Build, stage and acceptance
 
@@ -158,22 +169,28 @@ clean: `OPENCODE_DISABLE_CLAUDE_CODE=1` (no `~/.claude` prompts/skills) and
 npm install -g opencode-ai     # checked with OpenCode 1.19.6
 llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 32768 --jinja
 bin/rimcode mcp list           # rimkit: connected
-bin/rimcode agent list         # rimmod (primary)
-bin/rimcode run "task"         # agent rimmod, model llama/qwen38-27b
+bin/rimcode agent list         # rimmod, rimmod-strict (primary)
+bin/rimcode run "task"         # agent rimmod, model llama/$RIMKIT_MODEL (default qwen38-27b)
 bin/rimcode patch your.package.id Door "task"   # prompt pre-filled with context and scoped hits
 ```
 
 - `opencode.json` declares the provider `llama` (OpenAI-compatible,
-  `http://127.0.0.1:8080/v1`, model `qwen38-27b`, 32K context), the local MCP
-  server `rimkit`, and loads `$RIMKIT_ROOT/AGENTS.md` as instructions, so the
-  rules reach the model even when OpenCode runs from a mod directory.
+  `RIMKIT_LLM_URL`, default `http://127.0.0.1:8080/v1`; model `RIMKIT_MODEL`,
+  default `qwen38-27b`; 32K context), the local MCP server `rimkit`, and loads
+  `$RIMKIT_ROOT/AGENTS.md` plus the mod's `.rimkit/notes.md` as instructions, so
+  the rules and the notes reach the model even after a restart.
+- Agent `rimmod` (default) edits the mod directly; the edit tool is denied
+  in RimKit, the decompilation, the game, Workshop and user data. Agent
+  `rimmod-strict` (optional strict layer) cannot edit and goes through plan
+  and apply.
 - The OpenAI-compatible provider is built into OpenCode. On first start
   OpenCode installs `@opencode-ai/plugin` into `oc-home/opencode/node_modules`
   (Git-ignored), which needs npm registry access once.
 - Tool calls need a model/chat template with tool support (`--jinja`).
-- With the MCP server `rimmod` sees 27 `rimkit_*` tools plus OpenCode's
-  built-ins: `apply` and `rollback` are denied to the agent and stay a CLI
-  step after explicit confirmation. The CLI remains the fallback.
+- The MCP server offers 11 read-only lookup tools by default
+  (`RIMKIT_MCP_TOOLSET=lookup`, ≈5 KB of schemas); `work` adds build, stage
+  and test, `full` all 31. `apply` and `rollback` stay a confirmed CLI step.
+  The CLI remains the fallback.
 - `rimcode patch` sends its prompt through stdin. In scripts, run
   `rimcode run ... </dev/null`: without a terminal `opencode run` waits for
   end of input.

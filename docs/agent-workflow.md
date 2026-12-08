@@ -1,50 +1,41 @@
-# RimKit agent workflow
+# RimKit strict layer (optional)
 
-This is the required workflow for an agent changing a mod. The local game,
-selected profile, DLLs and decompilation remain the source of truth. Prompts
-and JSON reports describe evidence; they do not replace it.
+RimKit is a toolkit for RimWorld modding; the usual way to work with it is in
+[AGENTS.md](../AGENTS.md) and is the only place it is written down. This
+document describes a separate, optional layer on top of the tools: typed
+plans, an allowlist, ownership manifests, dry-run, confirmed apply with
+backup and rollback, and receipts (`rimplan.py`, `rimallow.py`,
+`rimapply.py`, `rimreceipt.py`). Nothing else in RimKit depends on it. It is
+reached through the agent `rimmod-strict`, which cannot edit files directly,
+and through the MCP toolset `full`. Use it when someone needs that control,
+for example for changes outside your own mod or evidence handed to others.
 
-## Before editing
+The local game, selected profile, DLLs and decompilation remain the source of
+truth. Prompts and JSON reports describe evidence; they do not replace it.
 
-1. Read `docs/architecture.md`, `AGENTS.md`, the target mod's guide and project.
-2. Trace the task.
+## Strict sequence
 
-   ```sh
-   rimtrace trace MOD TERM
-   ```
-
-   Resolve any `UNKNOWN` owner, caller or API fields before using them to plan
-   a change.
-3. Use evidence from the selected 1.6 profile. Look up the exact API,
-   overload, Def, XML tag and nearest source example. Keep the evidence IDs.
-
-   ```sh
-   rwfind --context MOD --json
-   rwfind --in MOD -s TERM --json
-   ```
-
-4. Select a verified template.
-
-   ```sh
-   rwtemplates.py TASK --version 1.6 ...
-   ```
-
-5. Draft the typed plan. Record the owner, policy, ownership manifest,
-   evidence IDs, expected hashes, and the XML source, operation, XPath and
-   expected match count for each XML change.
-6. Pass every proposed path through the mandatory allowlist.
-
-   ```sh
-   rimallow.py --policy policy.json --path FILE --report-dir /path/to/evidence
-   ```
-
-7. Declare the policy's required checks in the plan with names, report
-   locations and accepted statuses.
-8. Prepare the owned changes in scratch staging. Direct shell writes to
-   owned mod files, paths outside the allowlist, Core, Workshop, the
-   installed game, and Saves are prohibited.
-9. Run the required checks and `rwcheck` or the pinned build on the staged
-   inputs. Save the check reports and then validate, dry-run and apply.
+1. Trace and look up as in the light mode (`rimtrace.py trace MOD TERM`,
+   `rwfind ... --json`). Keep the evidence IDs. Resolve any `UNKNOWN` owner,
+   caller or API field before planning a change.
+2. Select a verified template: `rwtemplates.py TASK --version 1.6 ...`.
+3. Draft the typed plan: owner, policy, ownership manifest, evidence IDs,
+   expected hashes and, for each XML change, the source, operation, XPath and
+   expected match count. Declare the policy's required checks with report
+   paths and accepted statuses.
+4. Prepare the owned changes in scratch staging. Direct writes to owned mod
+   files, paths outside the allowlist, Core, Workshop, the installed game and
+   Saves are prohibited.
+5. Run the required checks (`rwcheck`, or `rwbuild.py` with a pinned lock for
+   C#) on the staged inputs and keep their JSON reports.
+6. `rimplan.py validate`, then `rimapply.py dry-run`. `rimapply.py` checks the
+   allowlist itself; `rimallow.py --policy POLICY --path FILE` is only for a
+   quick scope question.
+7. `rimapply.py apply` only with the user's explicit confirmation. Keep the
+   backup location.
+8. `rwtest` or `rwaccept.py` when runtime evidence is required, then `rwlog`.
+9. `rimreceipt.py`: report and diff paths, hashes, unknowns, rollback location
+   and what was actually checked.
 
 ## Policy, ownership and required checks
 
@@ -238,7 +229,10 @@ claim an evidence level for a command that was not run.
 ## Local MCP adapter
 
 `bin/rimkit-mcp` is an optional stdio adapter for the same sequence. Confirm
-`initialize` and `tools/list` before using it. Read-only calls preserve the
+`initialize` and `tools/list` before using it. It offers only the read-only
+lookup tools unless `RIMKIT_MCP_TOOLSET=work` (adds build, stage, test) or
+`full` (adds plan, dry-run, apply, rollback, receipts, index and workflow) is
+set; see [mcp.md](mcp.md). Read-only calls preserve the
 CLI report and evidence IDs. Trace and typed plan remain required before an
 edit; apply is a separate confirmed call, and receipt collection follows
 apply or rollback. The CLI workflow remains the fallback.

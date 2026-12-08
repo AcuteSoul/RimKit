@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "rimkit": {
+      "command": "/path/to/RimKit/bin/rimkit-mcp",
+      "args": [],
+      "env": { "RIMKIT_MCP_TOOLSET": "lookup" }
+    }
+  }
+}

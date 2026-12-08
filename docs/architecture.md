@@ -10,15 +10,17 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Loadable 1.6 mod packaging | `bin/rwstage.py` | source and output hashes, atomic publication, `rwcheck mod` |
 | Validate Defs and replay supported XML patches | `bin/rwcheck` | `rwcheck def`, `rwcheck --json --history patch`, `rwcheck mod` |
 | Select and adapt reusable templates | `bin/rwtemplates.py` and `templates/catalog.json` | routing report plus `rwfind`/`rwcheck` commands |
-| Normalize paths and enforce workspace allowlists | `bin/rimallow.py` | policy schema, resolved paths, deny rules |
-| Validate typed and staged file-change plans | `bin/rimplan.py` | evidence IDs, 1.6 profile, XPath, ownership and check reports |
-| Apply and roll back owned file changes | `bin/rimapply.py` | dry-run, backup manifest, post-apply hashes, rollback |
+| Normalize paths and enforce workspace allowlists (optional strict layer) | `bin/rimallow.py` | policy schema, resolved paths, deny rules |
+| Validate typed and staged file-change plans (optional strict layer) | `bin/rimplan.py` | evidence IDs, 1.6 profile, XPath, ownership and check reports |
+| Apply and roll back owned file changes (optional strict layer) | `bin/rimapply.py` | dry-run, backup manifest, post-apply hashes, rollback |
 | Isolated game startup and Pickle scenarios | `bin/rwtest` | `rwtest MODDIR`, then `--pickle` for behavior |
 | Acceptance evidence and packaged DLL provenance | `bin/rwaccept.py` | observed version, selected DLL, retained log, exact Pickle result and linked save/reload report |
 | Game-state observations | `acceptance/RuntimeProbe`, validated by `bin/rwaccept.py` | process version, actual mod order, map, advancing ticks and Def sample |
 | Player.log grouping and next steps | `bin/rwlog` | `rwlog [LOG]`, `--show`, `--diff` |
+| Notes kept for the next session; matching rwcheck per changed file | `bin/rimnotes.py` (`rimkit note/notes/check`) | `.rimkit/notes.md`, `tests.test_light_mode` |
+| Receipt collection (optional strict layer) | `bin/rimreceipt.py` | report hashes, receipt schema |
 | JSON envelope, evidence IDs and level vocabulary | `bin/rwjson.py` | [JSON contract](json-contract.md) |
-| Trace and receipt collection | `bin/rimtrace.py`, `bin/rimreceipt.py` | checked sources, report hashes, receipt schema |
+| Task trace | `bin/rimtrace.py` | checked sources, unknown owner and caller |
 | Repeatable model evaluation | `bench/` | benchmark JSON plus independent `rwcheck` output |
 | Reusable mod shape | `templates/` | copy the closest template before writing a new file |
 | Local MCP transport and tool validation | `bin/rimkit-mcp` | MCP initialize, tools/list, tools/call and adapter tests |

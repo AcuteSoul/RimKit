@@ -4,17 +4,18 @@
     "llama": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "llama.cpp local",
-      "options": { "baseURL": "http://127.0.0.1:8080/v1" },
-      "models": { "qwen38-27b": { "name": "Qwen3.8 27B (local)", "limit": { "context": 32768, "output": 4096 } } }
+      "options": { "baseURL": "{env:RIMKIT_LLM_URL}" },
+      "models": { "{env:RIMKIT_MODEL}": { "name": "{env:RIMKIT_MODEL} (local)", "limit": { "context": 32768, "output": 4096 } } }
     }
   },
-  "model": "llama/qwen38-27b",
+  "model": "llama/{env:RIMKIT_MODEL}",
   "default_agent": "rimmod",
-  "instructions": ["{env:RIMKIT_ROOT}/AGENTS.md"],
+  "instructions": ["{env:RIMKIT_ROOT}/AGENTS.md", ".rimkit/notes.md"],
   "mcp": {
     "rimkit": {
       "type": "local",
       "command": ["{env:RIMKIT_ROOT}/bin/rimkit-mcp"],
+      "environment": { "RIMKIT_MCP_TOOLSET": "{env:RIMKIT_MCP_TOOLSET}" },
       "enabled": true
     }
   },
@@ -23,6 +24,14 @@
       "{env:RIMKIT_ROOT}/**": "allow",
       "{env:RIMWORLD_DECOMP}/**": "allow",
       "{env:RIMWORLD_STEAMAPPS}/**": "allow"
+    },
+    "edit": {
+      "*": "allow",
+      "{env:RIMKIT_ROOT}/**": "deny",
+      "{env:RIMWORLD_DECOMP}/**": "deny",
+      "{env:RIMKIT_PROTECT_GAME}/**": "deny",
+      "{env:RIMKIT_PROTECT_WORKSHOP}/**": "deny",
+      "{env:RIMKIT_PROTECT_DATA}/**": "deny"
     }
   }
 }

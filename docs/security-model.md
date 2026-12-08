@@ -1,5 +1,9 @@
 # MCP security model
 
+The plan/apply/receipt controls below belong to the optional strict layer
+([agent-workflow.md](agent-workflow.md)); the default MCP toolset `lookup`
+has only read-only tools.
+
 The MCP process is an adapter, not a general sandbox. It accepts only
 registered tools and validates arguments before starting a CLI. Path
 arguments reject traversal, symlink escape and roots outside the RimKit,

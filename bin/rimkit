@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """rimkit: RimKit entry point.
 
+  rimkit note "text"       append a fact or open question to MOD/.rimkit/notes.md
+  rimkit notes             print the notes (OpenCode loads them at session start)
+  rimkit check [PATH ...]  the matching rwcheck for each file (default: Git changes)
+
   rimkit doctor [--json]   check Python, lxml, rg, .NET, ILSpy, the game, the
                            mod profile, Harmony, the decompiled source snapshot,
                            OpenCode and llama-server. Exit 0 when nothing
@@ -204,6 +208,9 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["doctor"] and set(argv[1:]) <= {"--json"}:
         return doctor("--json" in argv)
+    if argv[:1] and argv[0] in ("note", "notes", "check"):
+        import rimnotes
+        return rimnotes.main(argv)
     print(__doc__.strip(), file=sys.stderr)
     return 2
 

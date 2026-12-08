@@ -1,0 +1,5 @@
+# Add to ~/.codex/config.toml
+[mcp_servers.rimkit]
+command = "/path/to/RimKit/bin/rimkit-mcp"
+args = []
+env = { RIMKIT_MCP_TOOLSET = "lookup" }

@@ -24,6 +24,22 @@ export OPENCODE_DISABLE_CLAUDE_CODE="${OPENCODE_DISABLE_CLAUDE_CODE:-1}"
 # model catalog so offline starts do not wait on network retries.
 export OPENCODE_DISABLE_MODELS_FETCH="${OPENCODE_DISABLE_MODELS_FETCH:-1}"
 export PATH="$RIMKIT_ROOT/bin:$HOME/.local/bin:$PATH"
+# Model and endpoint are parameters (opencode.json reads them).
+export RIMKIT_MODEL="${RIMKIT_MODEL:-qwen38-27b}"
+export RIMKIT_LLM_URL="${RIMKIT_LLM_URL:-http://127.0.0.1:8080/v1}"
+# MCP tools offered to the model: lookup (default), work or full.
+export RIMKIT_MCP_TOOLSET="${RIMKIT_MCP_TOOLSET:-lookup}"
+# Folders opencode's edit tool must not write (game, Workshop, user data).
+# An unknown location gets a path that matches nothing.
+for pair in GAME:game WORKSHOP:workshop DATA:data; do
+    var=RIMKIT_PROTECT_${pair%%:*}
+    value="$(python3 "$RIMKIT_ROOT/bin/rwenv.py" "${pair#*:}" 2>/dev/null || true)"
+    eval "$var=\${value:-/nonexistent-rimkit-protect}"
+    export "$var"
+done
+RIMWORLD_STEAMAPPS="${RIMWORLD_STEAMAPPS:-$(python3 "$RIMKIT_ROOT/bin/rwenv.py" steamapps 2>/dev/null || true)}"
+RIMWORLD_STEAMAPPS="${RIMWORLD_STEAMAPPS:-/nonexistent-rimkit-steamapps}"
+export RIMWORLD_STEAMAPPS
 
 if [ "${1:-}" = patch ]; then
     shift
@@ -37,28 +53,25 @@ if [ "${1:-}" = patch ]; then
     hits=$(rwfind --in "$mod" -s "$term" 2>&1) || true
     game_dll="$(python3 "$RIMKIT_ROOT/bin/rwenv.py" managed_dir)/Assembly-CSharp.dll"
 
+    notes=$(rimkit notes 2>/dev/null) || notes=""
+
     # The prompt goes through stdin: `opencode run` quotes and escapes a
-    # multi-word argument, stdin reaches the model verbatim.
+    # multi-word argument, stdin reaches the model verbatim. The loop and the
+    # rules come from AGENTS.md; this prompt only adds the task's context.
     prompt="Task: $task
 
 Target: $mod
 Search term: $term
+Game DLL: $game_dll
 $context
 
-Game DLL: $game_dll
-
-Start with these exact commands:
-rwfind --context \"$mod\"
-rwfind --in \"$mod\" -s \"$term\"
-
-Initial scoped results (up to eight lines):
+Initial scoped results (rwfind --in \"$mod\" -s \"$term\", up to eight lines):
 $(printf '%s\n' "$hits" | head -n 8)
 
-Read the matched files and trace calls, including outside the target mod where needed. Before editing, give four file:line references in the transcript: caller, behavior owner, nearest existing patch, and invariant.
-For Harmony use rwfind --signature DLL Namespace.Type Member to confirm the declaring type and overload. Pass the DLL, type and member as three separate arguments, for example:
-rwfind --signature \"$game_dll\" RimWorld.Building_Door PawnCanOpen
-Use rwfind --dll DLL Namespace.Type Member to read C#.
-For XML show the source Def and count matches of the XPath you change. Reuse successful lookups. Continue looking or report missing evidence if you cannot identify the owner. Extend the existing path; justify a new class or layer by a specific limit of that path."
+$notes
+
+Before editing, note (rimkit note) four facts with file:line: caller, behavior owner, nearest existing patch, invariant. Example signature lookup:
+rwfind --signature \"$game_dll\" RimWorld.Building_Door PawnCanOpen"
     printf '%s\n' "$prompt" | opencode run "$@"
     exit $?
 fi

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "rimkit": {
+      "type": "stdio",
+      "command": "${RIMKIT_ROOT}/bin/rimkit-mcp",
+      "args": [],
+      "env": { "RIMKIT_MCP_TOOLSET": "${RIMKIT_MCP_TOOLSET:-lookup}" }
+    }
+  }
+}
