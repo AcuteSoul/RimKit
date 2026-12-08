@@ -86,6 +86,13 @@ class DefSchema:
     def is_def(self, found):
         return DEF_ROOT in self.chain_names(found)
 
+    def incomplete(self, found):
+        """External base type name when the chain leaves the indexed assemblies, else None."""
+        order, last = self.index.chain(*found)[-1]
+        if order is None and plain(last) not in ("System.Object", "System.ValueType", "System.Enum"):
+            return plain(last)
+        return None
+
     def custom_loaded(self, found):
         return any(m.get("name") == CUSTOM_LOADER for order, record in self.index.chain(*found)
                    if order is not None for m in record.get("methods", []))
@@ -107,18 +114,26 @@ class DefSchema:
         return self._fields[key]
 
     # -- checking --------------------------------------------------------
-    def check(self, def_el, corpus_fields=frozenset()):
+    def check(self, def_el, corpus_fields=frozenset(), corpus_tags=frozenset(), partial=False):
         """(errors, unknown subtree notes) for one top-level Def element.
 
         CORPUS_FIELDS holds (Def tag, child tag) pairs that loaded game data
         uses; a missing field that is in it is reported as unknown (likely a
         [LoadAlias] name, which metadata without attributes cannot see).
+        CORPUS_TAGS and PARTIAL (some assembly could not be indexed) turn an
+        unresolved Def class into an unknown instead of an error.
         """
         self._corpus = corpus_fields
         errors, unknowns = [], []
         name = def_el.get("Class") or def_el.tag
         found = self.resolve(name)
         label = describe(def_el, line=False)
+        if found is not None and not self.is_def(found) and self.incomplete(found):
+            unknowns.append(f"{label}: base {self.incomplete(found)} of {name!r} is not indexed; fields unknown")
+            return errors, unknowns
+        if found is None and (partial or def_el.tag in corpus_tags):
+            unknowns.append(f"{label}: Def class {name!r} is not in the indexed assemblies")
+            return errors, unknowns
         if found is None or not self.is_def(found):
             names = sorted({short(r["name"]) for _, r in self.index.records
                             if r.get("base_type") and "Def" in short(r["name"])})
@@ -135,6 +150,7 @@ class DefSchema:
         table = self.fields(found)
         folded = {key.casefold(): key for key in table}
         type_short = short(found[1]["name"])
+        external = self.incomplete(found)
         for child in el:
             if not isinstance(child.tag, str):
                 continue
@@ -144,8 +160,10 @@ class DefSchema:
                 real = folded[child.tag.casefold()]
                 errors.append(f"line {child.sourceline}: {where}: {type_short} field is spelled {real!r}")
                 field = table[real]
-            if field is None and (el.getparent() is None or el.getparent().getparent() is None) \
-                    and (el.tag, child.tag) in getattr(self, "_corpus", ()):
+            if field is None and external:
+                unknowns.append(f"{where}: {type_short} derives from {external}, which is not indexed")
+                continue
+            if field is None and (el.get("Class") or el.tag, child.tag) in getattr(self, "_corpus", ()):
                 unknowns.append(f"{where}: not a field of {type_short} in metadata but used by game Defs "
                                 "(LoadAlias?)")
                 continue
@@ -205,106 +223,128 @@ def describe(def_el, line=True):
 
 
 # -- inheritance (P6) -------------------------------------------------------------
-NOT_INHERITED = ("Name", "Abstract")
+def _forget(element, origin):
+    for node in element.iter():
+        origin.pop(node, None)
 
 
-def _merge(parent, child, origin, owner):
-    """Copy of PARENT overlaid with CHILD the way XmlInheritance does it."""
+def _merge(current, child, origin):
+    """Overlay CHILD onto CURRENT (a parent copy) the way XmlInheritance does it."""
     if (child.get("Inherit") or "").casefold() == "false":
-        return deepcopy(child)
-    result = parent
-    for key, value in child.attrib.items():
-        result.set(key, value)
+        _forget(current, origin)
+        for old in list(current):
+            current.remove(old)
+        current.text = child.text
+        current.extend(deepcopy(c) for c in child)
+        return
+    current.attrib.clear()
+    current.attrib.update(child.attrib)
     elements = [c for c in child if isinstance(c.tag, str)]
     if not elements:
         if (child.text or "").strip():
-            for old in list(result):
-                result.remove(old)
-            result.text = child.text
-        return result
-    if all(c.tag == "li" for c in elements):
-        result.extend(deepcopy(c) for c in elements)
-        return result
+            _forget(current, origin)
+            for old in list(current):
+                current.remove(old)
+            current.text = child.text
+        return
     for c in elements:
-        existing = next((e for e in result if e.tag == c.tag), None)
+        if c.tag == "li":
+            current.append(deepcopy(c))
+            continue
+        existing = next((e for e in current if e.tag == c.tag), None)
         if existing is None:
-            result.append(deepcopy(c))
+            current.append(deepcopy(c))
         else:
-            result.replace(existing, _merge(existing, c, origin, owner))
-    return result
+            _merge(existing, c, origin)
+            origin.pop(existing, None)  # the child declares this node itself
+
+
+class Inheritance:
+    """Resolved (ParentName-merged) copies of a Def tree, built lazily per Def."""
+
+    def __init__(self, tree):
+        self.named = {el.get("Name"): el for el in tree if isinstance(el.tag, str) and el.get("Name")}
+        self.resolved = {}
+        self.origin = {}
+
+    def get(self, el, stack=frozenset()):
+        if el in self.resolved:
+            return self.resolved[el]
+        name = el.get("ParentName")
+        parent = self.named.get(name) if name else None
+        if parent is None or name in stack or parent is el:
+            copy = deepcopy(el)
+        else:
+            source = self.get(parent, stack | {name, el.get("Name")})
+            copy = deepcopy(source)
+            for a, b in zip(source.iter(), copy.iter()):
+                self.origin[b] = self.origin.get(a, name)
+            _merge(copy, el, self.origin)
+            self.origin.pop(copy, None)
+        self.resolved[el] = copy
+        return copy
 
 
 def resolve_inheritance(tree):
-    """(resolved copy of TREE, {resolved element: parent Name it was inherited from}).
-
-    Every top-level Def with ParentName is replaced by the merge of its resolved
-    parent and itself. Elements that came from a parent and were not overridden
-    are mapped to the Name of the nearest parent that declares them.
-    """
-    named = {}
-    for el in tree:
-        if isinstance(el.tag, str) and el.get("Name"):
-            named[el.get("Name")] = el
-    resolved = {}
-    origin = {}
-
-    def build(el, stack):
-        if el in resolved:
-            return resolved[el]
-        parent_name = el.get("ParentName")
-        parent = named.get(parent_name) if parent_name else None
-        if parent is None or parent_name in stack:
-            copy = deepcopy(el)
-        else:
-            base = deepcopy(build(parent, stack | {parent_name}))
-            # Nodes of the parent copy: remember the parent that owns them.
-            for source, target in zip(build(parent, stack | {parent_name}).iter(), base.iter()):
-                origin[target] = origin.get(source, parent_name)
-            for key in NOT_INHERITED:
-                base.attrib.pop(key, None)
-            copy = _merge(base, el, origin, parent_name)
-            for key in NOT_INHERITED:
-                if el.get(key) is not None:
-                    copy.set(key, el.get(key))
-            origin.pop(copy, None)
-        resolved[el] = copy
-        return copy
-
+    """(resolved copy of TREE, {resolved element: Name of the parent it was inherited from})."""
+    inheritance = Inheritance(tree)
     out = etree.Element(tree.tag)
     for el in tree:
         if isinstance(el.tag, str):
-            out.append(build(el, frozenset([el.get("Name")]) if el.get("Name") else frozenset()))
+            out.append(deepcopy(inheritance.get(el)))
+    # deepcopy above loses identity; rebuild the map against the copies.
+    origin = {}
+    for el, copy in zip([e for e in tree if isinstance(e.tag, str)], out):
+        for a, b in zip(inheritance.get(el).iter(), copy.iter()):
+            if a in inheritance.origin:
+                origin[b] = inheritance.origin[a]
     return out, origin
 
 
+TOP_STEP = re.compile(r"^/?/?(?:Defs/)?([A-Za-z_][\w.]*)")
+
+
 def inherited_hint(tree, xpath):
-    """Message when XPATH matches only after ParentName inheritance, else None."""
-    resolved, origin = resolve_inheritance(tree)
+    """Message when XPATH matches only after ParentName inheritance, else None.
+
+    Only Defs with the XPath's first element name (or all, if that cannot be
+    read) and a ParentName are resolved, so a miss stays cheap.
+    """
+    step = TOP_STEP.match(xpath.strip())
+    tag = step.group(1) if step and step.group(1) not in ("Defs", "node", "text") else None
+    candidates = [el for el in tree if isinstance(el.tag, str) and el.get("ParentName")
+                  and (tag is None or el.tag == tag)]
+    if not candidates:
+        return None
+    inheritance = Inheritance(tree)
+    out = etree.Element(tree.tag)
+    origin = {}
+    for el in candidates:
+        resolved = inheritance.get(el)
+        copy = deepcopy(resolved)
+        for a, b in zip(resolved.iter(), copy.iter()):
+            if a in inheritance.origin:
+                origin[b] = inheritance.origin[a]
+        out.append(copy)
     try:
-        nodes = resolved.xpath(xpath)
+        nodes = out.xpath(xpath)
     except etree.XPathError:
         return None
     if not isinstance(nodes, list) or not nodes:
         return None
     owners = {}
     for node in nodes:
-        if not isinstance(node, etree._Element):
+        if not isinstance(node, etree._Element) or node not in origin:
             continue
-        current = node
-        while current is not None and current not in origin and current.getparent() is not resolved:
-            current = current.getparent()
-        if current is None or current not in origin:
-            continue
-        top = node
-        steps = []
-        while top.getparent() is not None and top.getparent() is not resolved:
+        top, steps = node, []
+        while top.getparent() is not None and top.getparent() is not out:
             steps.append(top.tag)
             top = top.getparent()
-        owners.setdefault(origin[current], (top.tag, list(reversed(steps))))
+        owners.setdefault(origin[node], (top.tag, list(reversed(steps))))
     if not owners:
         return None
-    parent, (tag, steps) = next(iter(owners.items()))
-    target = f'Defs/{tag}[@Name="{parent}"]' + "".join(f"/{s}" for s in steps)
+    parent, (top_tag, steps) = next(iter(owners.items()))
+    target = f'Defs/{top_tag}[@Name="{parent}"]' + "".join(f"/{s}" for s in steps)
     others = [name for name in owners if name != parent]
     return (f"after ParentName inheritance it matches {len(nodes)} node(s) inherited from "
             f"{parent!r}{' (also ' + ', '.join(map(repr, others)) + ')' if others else ''}; "

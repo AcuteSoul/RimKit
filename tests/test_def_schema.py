@@ -179,6 +179,40 @@ class DefSchemaToolTests(unittest.TestCase):
         self.assertEqual(report["schema_source"], "corpus_tags")
         self.assertFalse(report["evidence_levels"]["references_valid"])
         self.assertIn("references_valid", report["unchecked"])
+        self.assertIsNone(report["references_valid"])
+
+    def write_index(self, dll, types):
+        digest = hashlib.sha256(dll.read_bytes()).hexdigest()
+        (self.root / f"cache/rimkit/type-index/{digest}.json").write_text(json.dumps(
+            {"type_schema": 2, "assembly_sha256": digest, "types": types}))
+
+    def test_def_class_from_the_input_mods_own_assembly(self):
+        mod = self.add_mod("local.own", "Mods/Own")
+        (mod / "1.6/Assemblies").mkdir(parents=True)
+        dll = mod / "1.6/Assemblies/Own.dll"
+        dll.write_bytes(b"fixture own")
+        self.write_index(dll, [cls("Own.FancyDef", "Verse.Def", fields=[("power", "System.Int32")]),
+                               cls("Own.LibraryDef", "Lib.ExternalBase")])
+        (mod / "Defs").mkdir()
+        path = mod / "Defs/Own.xml"
+        path.write_text("<Defs><Own.FancyDef><defName>Own_A</defName><power>2</power></Own.FancyDef>"
+                        "<Own.LibraryDef><defName>Own_B</defName><libField>1</libField></Own.LibraryDef></Defs>")
+        report = json.loads(self.tool("rwcheck", "--json", "def", path).stdout)
+        self.assertEqual(report["status"], "checked", report)
+        self.assertTrue(any("Lib.ExternalBase" in item for item in report["unknowns"]), report)
+        path.write_text("<Defs><Own.FancyDef><defName>Own_A</defName><powr>2</powr></Own.FancyDef></Defs>")
+        report = json.loads(self.tool("rwcheck", "--json", "def", path).stdout)
+        self.assertIn("FancyDef has no field 'powr'; closest: power", "\n".join(report["warnings"]))
+        self.assertEqual(report["schema_source"], "pe_metadata")
+
+    def test_nested_field_used_by_game_defs_is_unknown(self):
+        (self.game / "Data/Core/Defs/Alias.xml").write_text(
+            "<Defs><ThingDef><defName>AliasUser</defName><graphicData><oldTex>a</oldTex></graphicData>"
+            "</ThingDef></Defs>")
+        report = self.check("def", "<Defs><ThingDef><defName>Fixture_G</defName><graphicData>"
+                                   "<oldTex>b</oldTex></graphicData></ThingDef></Defs>")
+        self.assertEqual(report["status"], "checked", report)
+        self.assertTrue(any("graphicData/oldTex" in item for item in report["unknowns"]), report)
 
 
 class InheritanceTests(unittest.TestCase):
@@ -206,6 +240,23 @@ class InheritanceTests(unittest.TestCase):
         self.assertEqual(origin[child.find("tags/li")], "Base")
         self.assertNotIn(child.find("defName"), origin)
         self.assertEqual(origin[resolved[1].find("stats/A")], "Base")
+        self.assertEqual(origin[child.find("stats/B")], "Mid")  # Mid overrides Base
+        self.assertNotIn(child.find("label"), origin)  # child overrides
+        self.assertNotIn(child.find("comps/li"), origin)  # Inherit="False"
+
+    def test_mixed_list_children_append_and_attributes_replaced(self):
+        resolved, origin = self.resolve("""<Defs>
+          <ThingDef Name="Base" Abstract="True" Class="A"><comps><li>a</li></comps>
+            <graphicData Class="G"><x>1</x></graphicData></ThingDef>
+          <ThingDef ParentName="Base"><defName>C</defName><comps><li>b</li><foo/></comps>
+            <graphicData><y>2</y></graphicData></ThingDef>
+        </Defs>""")
+        child = resolved[1]
+        self.assertEqual(child.xpath("comps/li/text()"), ["a", "b"])
+        self.assertIsNone(child.get("Class"))
+        self.assertIsNone(child.find("graphicData").get("Class"))
+        self.assertEqual(child.findtext("graphicData/x"), "1")
+        self.assertEqual(origin[child.find("comps/li")], "Base")
 
     def test_hint(self):
         tree = etree.fromstring("""<Defs><ThingDef Name="Base" Abstract="True"><stats><A>1</A></stats>
@@ -213,6 +264,10 @@ class InheritanceTests(unittest.TestCase):
         hint = rwschema.inherited_hint(tree, '/Defs/ThingDef[defName="C"]/stats/A')
         self.assertIn('Defs/ThingDef[@Name="Base"]/stats/A', hint)
         self.assertIsNone(rwschema.inherited_hint(tree, '/Defs/ThingDef[defName="C"]/missing'))
+        overridden = etree.fromstring("""<Defs><ThingDef Name="P" Abstract="True"><stats><A>1</A></stats>
+          </ThingDef><ThingDef ParentName="P"><defName>C</defName><stats><A>2</A><M>1</M></stats>
+          </ThingDef></Defs>""")
+        self.assertIsNone(rwschema.inherited_hint(overridden, '/Defs/ThingDef[defName="C"]/stats[M]/A'))
 
 
 if __name__ == "__main__":
