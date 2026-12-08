@@ -25,6 +25,7 @@ from pathlib import Path
 
 from lxml import etree
 from rwprofile import CONFIG, WORKSHOP, Profile, read_xml
+import rwenv
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence
 
 HOME = os.path.expanduser("~")
@@ -36,8 +37,8 @@ ExtraMod_SRC = f"{GAME}/Mods/extra/1.6/Source"
 CS_ROOTS = [DECOMP, ExtraMod_SRC]
 DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs") + [f"{GAME}/Mods/extra/1.6/Defs"]
 CAP = 90
-ILSPY = Path(HOME) / ".dotnet/tools/ilspycmd"
-ILSPY_ENV = {**os.environ, "DOTNET_ROOT": f"{HOME}/.dotnet", "DOTNET_ROLL_FORWARD": "Major"}
+ILSPY = rwenv.ilspycmd()
+ILSPY_ENV = rwenv.ilspy_env()
 SIGNATURE_HELPER = Path(KIT) / "metadata/bin/Release/net8.0/Signatures.dll"
 json_output = False
 
@@ -485,7 +486,7 @@ def assembly_signature(args, dll):
     helper = Path(KIT) / "metadata"
     project = helper / "Signatures.csproj"
     binary = SIGNATURE_HELPER
-    dotnet = Path(HOME) / ".dotnet/dotnet"
+    dotnet = rwenv.dotnet()
     (helper / "obj").mkdir(exist_ok=True)
     with (helper / "obj/.rwfind.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

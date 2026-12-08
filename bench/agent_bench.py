@@ -60,7 +60,8 @@ for name, fname, kind, task in TASKS:
         prompt = f"{task} Save it as {fname} in the current directory. Verify it with rwcheck before you finish."
         t = time.time(); timed_out = False
         try:
-            subprocess.run([f"{KIT}/bin/rimcode", "run", prompt], cwd=d, capture_output=True, timeout=TMO)
+            subprocess.run([f"{KIT}/bin/rimcode", "run", prompt], cwd=d, capture_output=True, timeout=TMO,
+                           stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             timed_out = True
         wall = time.time() - t

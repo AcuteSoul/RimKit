@@ -134,8 +134,8 @@ def main():
             timed_out = False
             start = time.monotonic()
             with (folder / "events.jsonl").open("w") as events, (folder / "stderr.log").open("w") as err:
-                proc = subprocess.Popen(cmd, cwd=tree, env=env, stdout=events,
-                                        stderr=err, start_new_session=True)
+                proc = subprocess.Popen(cmd, cwd=tree, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=events, stderr=err, start_new_session=True)
                 try:
                     proc.wait(timeout=args.seconds)
                 except subprocess.TimeoutExpired:

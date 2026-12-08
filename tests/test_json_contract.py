@@ -195,7 +195,7 @@ class JsonContractTests(JsonFixture):
         self.assertEqual(row["provenance"]["tool_version"], "8.2.0")
         scratch_bin = self.root / "fixture-kit/bin"
         scratch_bin.mkdir(parents=True)
-        for name in ("rwfind", "rwjson.py", "rwprofile.py"):
+        for name in ("rwfind", "rwjson.py", "rwprofile.py", "rwenv.py"):
             shutil.copy2(BIN / name, scratch_bin / name)
         for name in ("Signatures.csproj", "Program.cs", "IndexProgram.cs"):
             self.write(f"fixture-kit/metadata/{name}", b"fixture helper")

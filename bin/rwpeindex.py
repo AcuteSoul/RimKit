@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from rwjson import envelope, error
+import rwenv
 
 
 def record_identity(type_name, method, assembly_hash):
@@ -129,13 +130,13 @@ def main():
             print(json.dumps(payload))
             return 0 if payload["ok"] else 1
         build = subprocess.run(
-            [str(Path.home() / ".dotnet/dotnet"), "build", str(PROJECT),
+            [rwenv.dotnet(), "build", str(PROJECT),
              "-c", "Release", "-v", "q", "--nologo"],
             capture_output=True, text=True, timeout=120)
         if build.returncode:
             raise RuntimeError((build.stderr or build.stdout).strip()[-1000:])
         probe = subprocess.run(
-            [str(Path.home() / ".dotnet/dotnet"), str(BINARY), str(dll)],
+            [rwenv.dotnet(), str(BINARY), str(dll)],
             capture_output=True, text=True, timeout=120)
         if probe.returncode:
             raise RuntimeError((probe.stderr or probe.stdout).strip()[-1000:])

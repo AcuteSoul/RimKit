@@ -45,5 +45,10 @@ Pickle runtime are external blockers.
 * `rimkit.list_templates` returns `tool_failure`: pass `references` (pinned
   DLL lock) for C# tasks or `mods_config` for XML tasks; the CLI reason is in
   `warnings`.
-* `rwcheck cs`/`rwfind --dll` cannot find .NET: both expect
-  `~/.dotnet/dotnet` and `~/.dotnet/tools/ilspycmd`.
+* `rwcheck cs`/`rwfind --dll` cannot find .NET: set `RIMKIT_DOTNET` and
+  `RIMKIT_ILSPYCMD`, or put `dotnet`/`ilspycmd` on `PATH`; `~/.dotnet` is
+  checked first.
+* `opencode run` hangs in a script: it reads stdin until EOF without a
+  terminal; add `</dev/null` or pipe the prompt in.
+* MCP `path is outside the RimKit allowlist`: place generated files under
+  `$RIMKIT_SCRATCH` (default `/tmp/opencode/rimkit`) or `$XDG_CACHE_HOME/rimkit`.

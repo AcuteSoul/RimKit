@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import rwenv
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "templates/catalog.json"
@@ -304,7 +306,7 @@ def build(args, argv):
     if any(part.casefold() == "assemblies" for part in stage.parts):
         raise ValueError("use a staging root outside Assemblies")
     pins = pinned_dlls(args.references.resolve(strict=True), profile)
-    dotnet = args.dotnet or shutil.which("dotnet") or str(Path.home() / ".dotnet/dotnet")
+    dotnet = args.dotnet or rwenv.dotnet()
     dotnet = str(Path(dotnet).expanduser().resolve(strict=True))
     revision = run(["git", "rev-parse", "--verify", "HEAD"], project.parent)
     project_hash = sha256(project)

@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 from rwjson import envelope, error, file_hash, provenance, with_evidence
+import rwenv
 
 SCHEMA = 1
 INDEX_SCHEMA = 1
@@ -82,8 +83,7 @@ def exact_index(request):
         raw = path.read_bytes()
         digest = digest_bytes(raw)
         try:
-            scratch = Path("/tmp/opencode/rimkit-a7-complete")
-            scratch.mkdir(parents=True, exist_ok=True)
+            scratch = rwenv.scratch_root(create=True)
             with tempfile.NamedTemporaryFile(
                     prefix="rimkit-pe-", suffix=".json",
                     dir=str(scratch),

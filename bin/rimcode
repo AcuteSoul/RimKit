@@ -31,7 +31,9 @@ if [ "${1:-}" = patch ]; then
     context=$(rwfind --context "$mod")
     hits=$(rwfind --in "$mod" -s "$term" 2>&1) || true
 
-    exec opencode run "$@" "Task: $task
+    # The prompt goes through stdin: `opencode run` quotes and escapes a
+    # multi-word argument, stdin reaches the model verbatim.
+    prompt="Task: $task
 
 Target: $mod
 Search term: $term
@@ -51,6 +53,8 @@ For Harmony use rwfind --signature DLL Namespace.Type Member to confirm the decl
 rwfind --signature \"$RIMWORLD_STEAMAPPS/common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll\" RimWorld.Building_Door PawnCanOpen
 Use rwfind --dll DLL Namespace.Type Member to read C#.
 For XML show the source Def and count matches of the XPath you change. Reuse successful lookups. Continue looking or report missing evidence if you cannot identify the owner. Extend the existing path; justify a new class or layer by a specific limit of that path."
+    printf '%s\n' "$prompt" | opencode run "$@"
+    exit $?
 fi
 
 if [ "${1:-}" = trace ]; then

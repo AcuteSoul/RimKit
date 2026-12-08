@@ -11,8 +11,8 @@ generated indexes outside this repository.
 | Python ≥ 3.9 | all `bin/` tools | `graphlib` is used by `rwtest`; tested with 3.13 |
 | `lxml` (Python) | `rwfind`, `rwcheck`, `rwtest`, `rwaccept.py`, `rimplan.py`, `rimapply.py`, index | `pip install lxml`; only `rimkit-mcp` itself is stdlib-only |
 | ripgrep (`rg`) | `rwfind -s`, `rwfind --in`, `rimtrace.py` | must be on `PATH` |
-| .NET SDK 8+ at `~/.dotnet/dotnet` | `rwcheck cs/csproj`, `rwfind --signature/--dll`, `rwbuild.py` | `rwcheck` uses this fixed path; `rwbuild.py` also accepts `dotnet` on `PATH` or `--dotnet` |
-| `ilspycmd` 8.2 at `~/.dotnet/tools/ilspycmd` | `rwfind --dll`, decompiled snapshot | see [decompilation.md](decompilation.md) |
+| .NET SDK 8+ | `rwcheck cs/csproj`, `rwfind --signature`, `rwpeindex.py`, `rwbuild.py` | found via `RIMKIT_DOTNET`, then `~/.dotnet/dotnet`, then `dotnet` on `PATH`; `rwbuild.py --dotnet` overrides |
+| `ilspycmd` 8.2 | `rwfind --dll`, decompiled snapshot | `RIMKIT_ILSPYCMD`, then `~/.dotnet/tools/ilspycmd`, then `PATH`; see [decompilation.md](decompilation.md) |
 | RimWorld 1.6 (+ DLC, ExtraMod 1.6) | every game/profile lookup and check | external, never committed |
 | Pickle 1.6 runtime (`RimWorks.Pickle.dll`) | named scenarios in `rwtest`/`rwaccept.py` | optional |
 | OpenCode CLI | `bin/rimcode`, benchmarks | optional, see below |
@@ -40,6 +40,12 @@ bin/rimcode run "..."             # default agent rimmod, model llama/qwen38-27b
   access once. The OpenAI-compatible provider is built into OpenCode.
 - `opencode.json` loads `$RIMKIT_ROOT/AGENTS.md` as instructions, so the
   rules apply even when OpenCode runs from a mod directory.
+- The `rimmod` agent denies the MCP `apply`/`rollback` tools (they need a
+  host token the model cannot have); `rimapply.py` stays available through the
+  CLI after explicit confirmation.
+- `rimcode patch` sends its prompt through stdin. When scripting
+  `rimcode run`/`opencode run` without a terminal, redirect stdin
+  (`</dev/null`): otherwise `opencode run` waits for end of input.
 - `rimcode` sets `OPENCODE_DISABLE_CLAUDE_CODE=1` (do not inject
   `~/.claude` prompts/skills into the small model) and
   `OPENCODE_DISABLE_MODELS_FETCH=1` (no online model catalog). Export either
@@ -77,8 +83,10 @@ bin/rimkit-index.py build_context_pack --request '{"query":"Fixture","max_bytes"
 
 `RIMWORLD_MODSCONFIG` selects the 1.6 profile, and `RIMKIT_ROOT` must contain
 `bin/rimkit-mcp`. MCP stdout is JSON-RPC only. Generated indexes, reports,
-scratch packages and receipts belong under `/tmp/opencode/rimkit-a8-a9/` or
-the cache directory, never in Git. Pickle runtime is installed separately:
+scratch packages and receipts belong under `$RIMKIT_SCRATCH` (default
+`/tmp/opencode/rimkit`) or the cache directory, never in Git. The MCP server
+accepts paths below `$RIMKIT_SCRATCH`, `$XDG_CACHE_HOME/rimkit` and, for
+existing reports, the older `/tmp/opencode/rimkit-a4-a6`, `-a7-*` and `-a8-a9`. Pickle runtime is installed separately:
 the reference assembly does not provide `RimWorks.Pickle.dll` at runtime.
 
 Pickle runtime is optional external runtime evidence; the index and context-pack pipeline does not require

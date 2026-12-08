@@ -35,8 +35,8 @@ environment variables and explicit paths.
 |---|---|
 | Python ≥ 3.9 with `lxml` | all tools (`pip install lxml`; only `rimkit-mcp` is stdlib-only) |
 | ripgrep (`rg`) | `rwfind -s`, `rwfind --in`, `rimtrace.py` |
-| .NET SDK 8+ at `~/.dotnet/dotnet` | `rwcheck cs/csproj`, `rwfind --signature`, `rwbuild.py` |
-| `ilspycmd` 8.2 at `~/.dotnet/tools/ilspycmd` | `rwfind --dll` and the decompiled snapshot |
+| .NET SDK 8+ (`RIMKIT_DOTNET`, `~/.dotnet`, or `PATH`) | `rwcheck cs/csproj`, `rwfind --signature`, `rwbuild.py` |
+| `ilspycmd` 8.2 (`RIMKIT_ILSPYCMD`, `~/.dotnet/tools`, or `PATH`) | `rwfind --dll` and the decompiled snapshot |
 | RimWorld 1.6 (+ DLC, ExtraMod 1.6 as needed) | every profile lookup and game check |
 | Pickle 1.6 runtime | optional, named in-game scenarios |
 | OpenCode CLI + llama.cpp server | optional, the `rimmod` agent |
@@ -66,6 +66,8 @@ python3 -m unittest discover -s tests     # tool tests, no game required
 | `RIMWORLD_DECOMP` | `$RIMKIT_ROOT/decomp/Assembly-CSharp` | ILSpy snapshot of `Assembly-CSharp.dll` |
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
 | `XDG_CACHE_HOME` | `~/.cache` | MCP audit, `rwtest` runs, reports |
+| `RIMKIT_SCRATCH` | `/tmp/opencode/rimkit` | generated indexes, reports and staging; accepted by MCP |
+| `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` | `~/.dotnet/...`, then `PATH` | .NET host and ILSpy CLI |
 | `RIMKIT_MCP_APPROVAL_TOKEN` | unset | host token that allows MCP `apply`/`rollback` |
 
 ## Tools
@@ -161,8 +163,12 @@ bin/rimcode patch your.package.id Door "task"   # prompt pre-filled with context
   OpenCode installs `@opencode-ai/plugin` into `oc-home/opencode/node_modules`
   (Git-ignored), which needs npm registry access once.
 - Tool calls need a model/chat template with tool support (`--jinja`).
-- With the MCP server the model sees 29 `rimkit_*` tools plus OpenCode's
-  built-ins; the CLI remains the fallback.
+- With the MCP server `rimmod` sees 27 `rimkit_*` tools plus OpenCode's
+  built-ins: `apply` and `rollback` are denied to the agent and stay a CLI
+  step after explicit confirmation. The CLI remains the fallback.
+- `rimcode patch` sends its prompt through stdin. In scripts, run
+  `rimcode run ... </dev/null`: without a terminal `opencode run` waits for
+  end of input.
 
 ## MCP server
 
@@ -177,8 +183,8 @@ See [docs/mcp.md](docs/mcp.md), [docs/mcp-tools.md](docs/mcp-tools.md),
 ## Generated data
 
 Generated files, game-derived data, local model state, reports, release
-manifests and build products stay outside Git, preferably below
-`/tmp/opencode/rimkit-a8-a9/` (an MCP-allowed scratch root) or
+manifests and build products stay outside Git, below `$RIMKIT_SCRATCH`
+(default `/tmp/opencode/rimkit`, an MCP-allowed root) or
 `$XDG_CACHE_HOME/rimkit/`. `decomp/`, `bench/.runs/`, `metadata/bin|obj` and
 OpenCode's `node_modules` are ignored.
 
@@ -195,7 +201,8 @@ OpenCode's `node_modules` are ignored.
 | [docs/graph-and-rag.md](docs/graph-and-rag.md) | exact graph, context packs, evidence levels |
 | [docs/templates.md](docs/templates.md) | template verification |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | common failures |
-| [docs/doc-audit.md](docs/doc-audit.md) | documentation and prompt audit, open recommendations (Russian) |
+| [docs/doc-audit.md](docs/doc-audit.md) | documentation and prompt audit with recommendation status (Russian) |
+| [docs/improvement-plan.md](docs/improvement-plan.md) | roadmap for portability and universality (Russian) |
 | [acceptance/README.md](acceptance/README.md) | in-game fixtures (Russian) |
 | [bench/README.md](bench/README.md) | local-model benchmarks (Russian) |
 

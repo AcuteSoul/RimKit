@@ -26,11 +26,14 @@ worktree. Задания проверяют перегрузку резерва�
 существующий Harmony-патч ExtraMod.
 
 ```sh
-python3 -I bench/architecture_bench.py --model llama/qwen35-4b \
+python3 -I bench/architecture_bench.py --model llama/qwen38-27b \
   --profile /path/to/ModsConfig.xml --seconds 150
 ```
 
-Модель должна быть объявлена в конфигурации OpenCode. Локальный адрес
+Модель должна быть объявлена в конфигурации OpenCode: в
+`oc-home/opencode/opencode.json` есть только `llama/qwen38-27b`. Для другой
+модели (например, прежних прогонов `llama/qwen35-4b`) добавь её в `models`
+провайдера `llama` или передай через `OPENCODE_CONFIG_CONTENT`. Локальный адрес
 сервера и объявление модели можно передать через `OPENCODE_CONFIG_CONTENT`.
 В `.runs/architecture-*/` сохраняются аргументы запуска, события OpenCode,
 диффы и независимый вывод `rwcheck`. Счётчик `edit_calls` считает вызовы

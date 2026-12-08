@@ -20,7 +20,9 @@ CORE = f"{STEAMAPPS}/common/RimWorld/Data/Core/Defs"
 CSDIR = os.path.join(ROOT, "cs")
 os.makedirs(CSDIR)
 shutil.copy(f"{KIT}/bench/cs/t.csproj", CSDIR)
-DOTNET = f"{HOME}/.dotnet/dotnet"
+sys.path.insert(0, os.path.join(KIT, "bin"))
+import rwenv  # noqa: E402
+DOTNET = rwenv.dotnet()
 URL = "http://127.0.0.1:8080/v1/chat/completions"
 
 SYS = ("You are an expert RimWorld 1.6 modder. Answer with exactly one fenced code block "

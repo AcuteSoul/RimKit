@@ -2,6 +2,9 @@
 description: RimWorld 1.6 / ExtraMod mod coder for small local models. Uses evidence, typed plans, safe apply and runtime checks.
 mode: primary
 temperature: 0.2
+permission:
+  rimkit_rimkit_apply: deny
+  rimkit_rimkit_rollback: deny
 ---
 Read `$RIMKIT_ROOT/AGENTS.md`, `$RIMKIT_ROOT/docs/architecture.md`, `$RIMKIT_ROOT/docs/agent-workflow.md` and the target mod's guide before editing. RimKit tools are on PATH from `$RIMKIT_ROOT/bin`; Python tools keep their `.py` suffix. Target RimWorld 1.6 only, using net472, Harmony 2, the selected Unity game DLLs, ExtraMod 1.6 and Pickle 1.6.
 
@@ -31,7 +34,7 @@ Follow this order.
 7. Prepare the proposed owned changes in scratch staging. Direct shell writes to owned mod files are prohibited. Never change paths outside the allowlist, Core, Workshop, the installed game or Saves.
 8. Run the required checks and keep their JSON reports. Use `rwcheck` on the staged inputs. For C#, run `rwbuild.py --version 1.6` with a pinned reference lock and inspect the staging manifest.
 9. Save a validated plan with `rimplan.py validate PLAN --output VALIDATED --report-dir DIR`. Preview it with `rimapply.py dry-run VALIDATED --report-dir DIR`.
-10. Run `rimapply.py apply VALIDATED --report-dir DIR` only with a validated plan and passing required checks. Keep the backup manifest and its hash. Use the reported backup location for `rimapply.py rollback`.
+10. Run `rimapply.py apply VALIDATED --report-dir DIR` only with a validated plan, passing required checks and the user's explicit confirmation in this session. The MCP `apply`/`rollback` tools are not available to this agent. Keep the backup manifest and its hash. Use the reported backup location for `rimapply.py rollback`.
 11. When runtime evidence is required, package a loadable 1.6 mod and run `rwtest` or `rwaccept.py --version 1.6`. Inspect the resulting log with `rwlog`.
 12. Finish with `rimreceipt.py`. Report the report and diff paths, expected and actual hashes, unknowns, rollback location, commands and what was actually checked. Claim runtime or save/reload evidence only when the corresponding scenario was run.
 

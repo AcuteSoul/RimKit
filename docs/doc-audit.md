@@ -27,35 +27,26 @@ MCP/bash. Игра, ExtraMod, Pickle, .NET и реальная модель в �
 | `docs/mcp-tools.md` | Заголовок `# A7…` приклеен к блоку кода; новые аргументы не описаны | `##`-заголовок, описаны аргументы и тайм-ауты |
 | `README.md` | Дубли разделов, нет зависимостей, переменных и справочника команд | Переписан |
 
-## Не исправлено (рекомендации)
+## Рекомендации: статус
 
-1. `rwcheck` и `rwfind` жёстко используют `~/.dotnet/dotnet` и
-   `~/.dotnet/tools/ilspycmd`. Стоит брать `dotnet`/`ilspycmd` из `PATH` или
-   переменной, как это уже делает `rwbuild.py --dotnet`.
-2. MCP разрешает только корни `/tmp/opencode/rimkit-a4-a6`, `-a8-a9`,
-   `-a7-*` и `$XDG_CACHE_HOME/rimkit`; имена этапов разработки (A4–A9)
-   стоит заменить одной настраиваемой переменной.
-3. Бюджет контекста: при 32K у `qwen38-27b` около 11K символов системного
-   промпта и ~44 КБ схем 39 инструментов уходят до первого шага.
-   `rimkit_rimkit_apply`/`rollback` модель вызвать не может (нужен токен
-   хоста) — их можно скрыть у агента `rimmod` через `tools` в frontmatter.
-4. `opencode run` (upstream) сам оборачивает многословный аргумент в кавычки
-   и экранирует внутренние `"` — промпт `rimcode patch` приходит модели как
-   `"Task: …"`. На работу не влияет; при желании можно передавать промпт
-   через stdin.
-5. `bench/README.md` использует модель `llama/qwen35-4b`, которой нет в
-   `opencode.json`; её нужно объявить через `OPENCODE_CONFIG_CONTENT`.
-6. `docs/rimkit-local-model-tools.md` — историческая заметка из памяти
-   Claude (frontmatter, `~/rimkit`, `~/ref/`); кандидат на удаление.
-7. Документация на двух языках (EN: README, AGENTS, workflow, MCP; RU:
-   modding, decompilation, acceptance, bench).
-8. `docs/templates.md` утверждает, что девять проверок проходят; без игры
-   и .NET это здесь не перепроверялось.
+| # | Рекомендация | Статус |
+|---|---|---|
+| 1 | `dotnet`/`ilspycmd` не только из `~/.dotnet` | Сделано: `bin/rwenv.py` — `RIMKIT_DOTNET`/`RIMKIT_ILSPYCMD`, затем `~/.dotnet`, затем `PATH`; используют `rwcheck`, `rwfind`, `rwpeindex.py`, `rwbuild.py`, `bench/bench.py` |
+| 2 | Scratch-корни A4–A9 → одна переменная | Сделано: `RIMKIT_SCRATCH` (по умолчанию `/tmp/opencode/rimkit`) в MCP-allowlist и `rimkit-index.py`; старые корни оставлены для совместимости |
+| 3 | Скрыть MCP `apply`/`rollback` от `rimmod` | Сделано: `permission: deny` в frontmatter; проверено — модель видит 37 инструментов вместо 39 |
+| 4 | Кавычки в промпте `rimcode patch` | Сделано: промпт идёт через stdin и приходит модели без экранирования; bench закрывает stdin у `opencode` (без этого `opencode run` ждёт EOF) |
+| 5 | Модель `qwen35-4b` в bench не объявлена | Сделано: пример на `llama/qwen38-27b`, описано, как объявить другую |
+| 6 | Историческая заметка `docs/rimkit-local-model-tools.md` | Удалена |
+| 7 | Два языка документации | Перенесено в [план улучшений](improvement-plan.md) |
+| 8 | Перепроверить `docs/templates.md` | Не сделано: нужны игра и .NET; см. план |
+
+Тесты: `tests/test_env.py` (порядок поиска, `RIMKIT_SCRATCH` в MCP);
+всего 163 теста, 1 пропущен.
 
 ## Как воспроизвести
 
 ```sh
-python3 -m unittest discover -s tests          # 157 тестов, без игры
+python3 -m unittest discover -s tests          # 163 теста, без игры
 bin/rimcode mcp list                           # rimkit connected
 bin/rimcode agent list                         # rimmod (primary)
 ```
