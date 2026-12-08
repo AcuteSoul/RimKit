@@ -22,7 +22,7 @@ is text wherever the command previously offered a text interface.
 }
 ```
 
-A7 graph records use this envelope and retain relation status
+Index and graph records use this envelope and retain relation status
 (`exact`, `inferred`, `unchecked`, `unresolved` or `ambiguous`) plus evidence
 and provenance. `stale_index` prevents trusted records from being returned.
 Context packs expose stable ordering, deduplication, byte budget, returned and

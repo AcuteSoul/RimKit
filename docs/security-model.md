@@ -30,7 +30,7 @@ apply or rollback. Evidence IDs and producer reports are claims about the
 bytes and commands observed; unavailable runtime/profile dependencies remain
 unknown.
 
-A7 read-only graph tools preserve path validation, evidence IDs, stale status
+Read-only index and graph tools preserve path validation, evidence IDs, stale status
 and unknowns; they cannot write game, Workshop, Mods, Saves or logs.
 
 Path normalization is checked before command launch, including symlink escape

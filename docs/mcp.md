@@ -28,7 +28,7 @@ not pay for schemas it should not use:
 |---|---|---|
 | `lookup` (default) | 11 read-only: `get_context`, `search_source`, `find_type`, `find_def`, `find_signature`, `decompile_member`, `trace`, `check`, `inspect_patch_effect`, `read_log`, `list_templates` | ≈5 KB |
 | `work` | `lookup` + `build`, `stage`, `test` | ≈8 KB |
-| `full` | all 31, including plan, dry-run, apply, rollback, receipts, A7 index tools, release check and `run_workflow` | ≈23 KB |
+| `full` | all 31, including plan, dry-run, apply, rollback, receipts, index tools, release check and `run_workflow` | ≈23 KB |
 
 A call to a tool outside the selected set is an "Unknown tool" error whose
 data names the toolset that has it. `rimcode` sets `lookup` unless the
@@ -69,11 +69,11 @@ A CLI that fails without a JSON envelope is reported as `tool_failure`
 (`invalid_input` for usage errors) with its stdout/stderr in `warnings`.
 
 The stage adapter supports `pickle_steps` and passes it to
-`rwstage.py --pickle-steps` for Pickle/RuntimeProbe packages.
+`rimkit stage --pickle-steps` for Pickle/RuntimeProbe packages.
 
 ## Exact graph tools
 
-The A7 read-only tools are `rimkit.index_build`, `rimkit.index_status`,
+The read-only index tools are `rimkit.index_build`, `rimkit.index_status`,
 `rimkit.graph_query`, `rimkit.find_def_links`, `rimkit.find_il_edges`,
 `rimkit.patch_history`, `rimkit.search_local_examples` and
 `rimkit.build_context_pack`. They preserve provenance, evidence IDs, limits,
@@ -81,7 +81,7 @@ stale status and unknowns. Use exact lookup, graph query, patch history and
 then a bounded context pack. These tools do not use embeddings, vector search,
 semantic ranking or an automatic model.
 
-With `RIMKIT_MCP_TOOLSET=full`, `tools/list` exposes all nine A7/A9 read-only
+With `RIMKIT_MCP_TOOLSET=full`, `tools/list` exposes all nine read-only index
 tools, including `rimkit.check_release`. They are path-validated;
 stale, unchecked, ambiguous and truncated statuses are preserved.
 
@@ -92,7 +92,7 @@ Use the CLI fallback when a dependency or profile is unavailable. A blocked
 or unchecked report remains blocked or unchecked; it is never promoted to
 PASS by the adapter.
 
-`rimkit.check_release` invokes `bin/rimrelease.py check`, returns hashes,
+`rimkit.check_release` invokes `rimkit release`, returns hashes,
 warnings, unknowns and an optional local diff, and never modifies the package,
 reads credentials or calls a network/Workshop API. Apply and rollback cannot
 be performed through workflow composition; they require a separate confirmation

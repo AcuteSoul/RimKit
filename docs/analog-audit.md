@@ -12,7 +12,7 @@ the local RimKit implementation remains authoritative.
 | Codex | Sandbox and approval policies | Treat workspace boundaries and approval as enforcement controls | [Agent approvals](https://developers.openai.com/codex/agent-approvals-security) |
 | OpenCode | Ordered allow/ask/deny permissions and configured agents/skills | Preserve local policy as the control plane; transports remain adapters | [Permissions](https://opencode.ai/docs/permissions), [Agents](https://opencode.ai/docs/agents) |
 
-## Not carried into P0
+## Not carried into the first version
 
 - `rimworld-mod-mcp` has no canonical path allowlist in its published security
   guidance; its write model is therefore insufficient for RimKit's safety gate.

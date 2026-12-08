@@ -1,0 +1,148 @@
+"""rimkit new, rimkit decomp and the template catalog, without the game."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+CATALOG = json.loads((ROOT / "templates/catalog.json").read_text(encoding="utf-8"))
+
+FAKE_ILSPY = """#!/bin/sh
+if [ "$1" = --version ]; then echo "ilspycmd 8.2.0"; exit 0; fi
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+mkdir -p "$out/Verse" && echo "public class Pawn {}" > "$out/Verse/Pawn.cs"
+echo run >> "$(dirname "$0")/runs"
+"""
+
+
+def run(*argv, env=None):
+    return subprocess.run([sys.executable, *map(str, argv)], capture_output=True, text=True,
+                          env={**os.environ, **(env or {})}, timeout=60)
+
+
+class NewModTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def test_csharp_mod_passes_mod_check(self):
+        target = self.root / "Glow Lamps"
+        result = run(BIN / "rimkit", "new", target, "--package", "me.glowlamps", "--csharp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        about = ElementTree.parse(target / "About/About.xml").getroot()
+        self.assertEqual(about.findtext("packageId"), "me.glowlamps")
+        self.assertEqual(about.findtext("author"), "me")
+        self.assertEqual([li.text for li in about.findall("supportedVersions/li")], ["1.6"])
+        self.assertEqual(about.findtext("modDependencies/li/packageId"), "brrainz.harmony")
+        project = (target / "Source/GlowLamps/GlowLamps.csproj").read_text()
+        self.assertIn("<TargetFramework>net472</TargetFramework>", project)
+        self.assertIn('new Harmony("me.glowlamps")', (target / "Source/GlowLamps/Startup.cs").read_text())
+        for folder in ("1.6/Defs", "1.6/Patches", "1.6/Assemblies", ".rimkit"):
+            self.assertTrue((target / folder).is_dir(), folder)
+        check = run(BIN / "rwcheck", "mod", target)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("0 warning(s)", check.stdout)
+
+    def test_xml_only_mod_has_no_csharp(self):
+        target = self.root / "xml"
+        self.assertEqual(run(BIN / "rimkit", "new", target, "--package", "me.xml", "--name", "XML & More").returncode, 0)
+        self.assertFalse((target / "Source").exists())
+        self.assertIsNone(ElementTree.parse(target / "About/About.xml").getroot().find("modDependencies"))
+        self.assertEqual(ElementTree.parse(target / "About/About.xml").getroot().findtext("name"), "XML & More")
+
+    def test_rejects_bad_package_and_nonempty_folder(self):
+        result = run(BIN / "rimkit", "new", self.root / "a", "--package", "nodot")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("author.modname", result.stderr)
+        (self.root / "b").mkdir()
+        (self.root / "b/keep.txt").write_text("mine")
+        result = run(BIN / "rimkit", "new", self.root / "b", "--package", "me.b")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(sorted(p.name for p in (self.root / "b").iterdir()), ["keep.txt"])
+
+
+@unittest.skipIf(os.name == "nt", "the fake ilspycmd is a shell script")
+class DecompTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.managed = self.root / "game/Managed"
+        self.managed.mkdir(parents=True)
+        (self.managed / "Assembly-CSharp.dll").write_bytes(b"dll v1")
+        (self.root / "game/Version.txt").write_text("1.6.4871 rev598\r\n")
+        self.ilspy = self.root / "tools/ilspycmd"
+        self.ilspy.parent.mkdir()
+        self.ilspy.write_text(FAKE_ILSPY)
+        self.ilspy.chmod(0o755)
+        sys.path.insert(0, str(ROOT / "lib"))
+        self.addCleanup(sys.path.remove, str(ROOT / "lib"))
+        from rimkit import decomp
+        self.decomp = decomp
+
+    def make(self, force=False):
+        return self.decomp.decompile(self.root / "out", force, ilspy=self.ilspy,
+                                     managed=self.managed, game=self.root / "game")
+
+    def runs(self):
+        return len((self.ilspy.parent / "runs").read_text().split())
+
+    def test_snapshot_is_pinned_and_reused_until_the_dll_changes(self):
+        output, sha, made = self.make()
+        self.assertTrue(made)
+        self.assertTrue((output / "Assembly-CSharp/Verse/Pawn.cs").is_file())
+        self.assertEqual((output / "assembly.sha256").read_text().split()[0], sha)
+        self.assertEqual((output / "Version.txt").read_text(), "1.6.4871 rev598\n")
+        self.assertEqual((output / "ilspy-version.txt").read_text(), "ilspycmd 8.2.0\n")
+        self.assertFalse(self.make()[2])
+        self.assertEqual(self.runs(), 1)
+        (self.managed / "Assembly-CSharp.dll").write_bytes(b"dll v2")
+        _, new_sha, made = self.make()
+        self.assertTrue(made)
+        self.assertNotEqual(new_sha, sha)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["game", "out", "tools"])
+
+    def test_failed_decompile_keeps_the_old_snapshot(self):
+        output, sha, _ = self.make()
+        self.ilspy.write_text("#!/bin/sh\necho broken >&2\nexit 3\n")
+        with self.assertRaisesRegex(ValueError, "broken"):
+            self.make(force=True)
+        self.assertEqual((output / "assembly.sha256").read_text().split()[0], sha)
+        self.assertTrue((output / "Assembly-CSharp/Verse/Pawn.cs").is_file())
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["game", "out", "tools"])
+
+
+class CatalogTests(unittest.TestCase):
+    def test_every_template_file_has_a_route_and_parses(self):
+        files = {entry["file"] for entry in CATALOG["templates"].values()}
+        on_disk = {p.name for p in (ROOT / "templates").iterdir() if p.suffix in (".cs", ".xml")}
+        self.assertEqual(files, on_disk)
+        for task, entry in CATALOG["templates"].items():
+            with self.subTest(task=task):
+                text = (ROOT / "templates" / entry["file"]).read_text(encoding="utf-8")
+                for token in entry["adapt"].values():
+                    self.assertIn(token, text)
+                if entry["file"].endswith(".xml"):
+                    root = ElementTree.fromstring(text.encode("utf-8"))
+                    expected = {"def": "Defs", "patch": "Patch", "language": "LanguageData"}[entry["xml"]]
+                    self.assertEqual(root.tag, expected)
+                else:
+                    self.assertIn("namespace MyMod", text)
+
+    def test_language_templates_route_without_a_profile(self):
+        result = run(BIN / "rwtemplates.py", "translation-keyed", "--version", "1.6", "--set", "prefix=Glow")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        route = json.loads(result.stdout)
+        self.assertEqual(route["required_checks"], [])
+        self.assertIn("<Glow_Greeting>", route["content"])
+
+
+if __name__ == "__main__":
+    unittest.main()

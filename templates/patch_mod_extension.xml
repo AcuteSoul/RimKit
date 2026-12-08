@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Attach a DefModExtension (def_mod_extension.cs) to an existing Def. AddModExtension creates <modExtensions> if missing.
+     In a new Def of your own write <modExtensions><li Class="MyMod.MyExtension">…</li></modExtensions> directly. -->
+<Patch>
+  <Operation Class="PatchOperationAddModExtension">
+    <xpath>/Defs/ThingDef[defName="Steel"]</xpath>
+    <value>
+      <li Class="MyMod.MyExtension">
+        <bonus>1.5</bonus>
+        <special>true</special>
+      </li>
+    </value>
+  </Operation>
+</Patch>

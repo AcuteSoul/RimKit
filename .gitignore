@@ -1,5 +1,6 @@
 # Game-derived and local machine state
 /decomp/
+/docs/local/
 /bench/.runs/
 /.agent-scratch/
 /metadata/bin/

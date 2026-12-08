@@ -61,12 +61,15 @@ def select_profile(config, version, mods):
 
 
 def xml_route(template, version, config, mods):
+    if template["xml"] == "language":
+        # LanguageData has no Def schema; the file only has to be well-formed.
+        return {"mods": mods}, []
     if config is None:
         raise ValueError("XML routing requires --mods-config")
     config = config.resolve(strict=True)
     profile = select_profile(config, version, mods)
     commands = [
-        {"argv": ["rwfind", "--in", CORE, "-d", name],
+        {"argv": ["rimkit", "find", "--in", CORE, "-d", name],
          "env": {"RIMWORLD_MODSCONFIG": str(config)}}
         for name in template.get("core_defs", [])
     ]
@@ -84,12 +87,12 @@ def xml_route(template, version, config, mods):
             selected[filename] = matches[0]
         dependencies["selected_dlls"] = selected
         commands.extend([
-            {"argv": ["rwfind", "--in", "author.extra", "-s", "class RaceGroupDef"],
+            {"argv": ["rimkit", "find", "--in", "author.extra", "-s", "class RaceGroupDef"],
              "env": {"RIMWORLD_MODSCONFIG": str(config)}},
-            {"argv": ["rwfind", "--in", "ludeon.rimworld.anomaly", "-d", "Gorehulk"],
+            {"argv": ["rimkit", "find", "--in", "ludeon.rimworld.anomaly", "-d", "Gorehulk"],
              "env": {"RIMWORLD_MODSCONFIG": str(config)}},
         ])
-    commands.append({"argv": ["rwcheck", "--profile", str(config), template["xml"], "{source}"]})
+    commands.append({"argv": ["rimkit", "check", "--profile", str(config), template["xml"], "{source}"]})
     return dependencies, commands
 
 
@@ -107,14 +110,14 @@ def csharp_route(template, version, build_profile, references, config, mods):
         config = config.resolve(strict=True)
         profile = select_profile(config, version, mods)
         dependencies.update(mods_config=str(config), game_build=profile.build)
-    commands = [{"argv": ["rwfind", "--dll", game, name]} for name in template.get("lookup", [])]
+    commands = [{"argv": ["rimkit", "find", "--dll", game, name]} for name in template.get("lookup", [])]
     if "brrainz.harmony" in mods:
         commands.extend([
-            {"argv": ["rwfind", "--signature", game, "Verse.Pawn", "Kill"]},
-            {"argv": ["rwfind", "--dll", game, "Verse.Pawn", "Kill"]},
-            {"argv": ["rwfind", "--dll", pins["0Harmony.dll"]["path"], "HarmonyLib.Harmony"]},
+            {"argv": ["rimkit", "find", "--signature", game, "Verse.Pawn", "Kill"]},
+            {"argv": ["rimkit", "find", "--dll", game, "Verse.Pawn", "Kill"]},
+            {"argv": ["rimkit", "find", "--dll", pins["0Harmony.dll"]["path"], "HarmonyLib.Harmony"]},
         ])
-    commands.append({"argv": ["rwbuild.py", "{project}", "--version", version,
+    commands.append({"argv": ["rimkit", "build", "{project}", "--version", version,
                                "--references", str(lock), "--stage", "{stage}"]})
     return dependencies, commands
 
@@ -151,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", help="task or exact template filename. Tasks: " + ", ".join(catalog["templates"]))
     parser.add_argument("--version", required=True, help=f"RimWorld version (only {GAME_VERSION})")
-    parser.add_argument("--references", type=Path, help="pinned DLL lock from rwbuild.py")
+    parser.add_argument("--references", type=Path, help="pinned DLL lock from rimkit lock")
     parser.add_argument("--mods-config", type=Path, help="selected ModsConfig.xml (required for XML)")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="adapt a listed template slot")
     args = parser.parse_args()

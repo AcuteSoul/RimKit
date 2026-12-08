@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- JobDef + WorkGiverDef for job_driver.cs. Compare with real ones: rimkit find -d Repair
+     workType must be a real WorkTypeDef (rimkit find -d Hauling); priorityInType orders givers inside it. -->
+<Defs>
+  <JobDef>
+    <defName>MyMod_Inspect</defName>
+    <driverClass>MyMod.JobDriver_Inspect</driverClass>
+    <reportString>inspecting TargetA.</reportString>
+  </JobDef>
+  <WorkGiverDef>
+    <defName>MyMod_Inspect</defName>
+    <label>inspect buildings</label>
+    <giverClass>MyMod.WorkGiver_Inspect</giverClass>
+    <workType>Hauling</workType>
+    <verb>inspect</verb>
+    <gerund>inspecting</gerund>
+    <priorityInType>5</priorityInType>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+  </WorkGiverDef>
+</Defs>

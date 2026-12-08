@@ -31,7 +31,7 @@ Workshop должны быть Harmony, Prisoner Work Manager, PrisonerDoorsAlwa
 и [Pickle 6.7.5](https://github.com/RimWorks/Rimworld-Pickle/releases/tag/v6.7.5).
 Достаточно одного экземпляра каждого `packageId`. В тестовой установке
 Steam-дерево должно иметь структуру `steamapps/common/RimWorld`.
-Тестовый мод подключает `rwtest` на время прогона.
+Тестовый мод подключает `rimkit test` на время прогона.
 Для сценария ExtraMod установи в ту же тестовую библиотеку ExtraMod и
 AnomalyCompat. При сбое графической инициализации на основном дисплее
 можно использовать оконный запуск на Xvfb с `LIBGL_ALWAYS_SOFTWARE=1`.
@@ -44,17 +44,17 @@ test_game="$RIMWORLD_STEAMAPPS/common/RimWorld"
 "$HOME/.dotnet/dotnet" build acceptance/DoorStartup/Source/DoorStartup.csproj \
   -c Release -p:PickleAssembly="$test_game/Mods/Pickle/1.6/Assemblies/RimWorks.Pickle.dll"
 
-bin/rwtest acceptance/DoorStartup --pickle door-startup.feature \
+rimkit test acceptance/DoorStartup --pickle door-startup.feature \
   --expect 'Door patch is loaded' --max 120 --keep
 
 # Фикстура test-colony из Pickle 6.7.5 использует все пять DLC.
 fixture_dlcs=ludeon.rimworld.royalty,ludeon.rimworld.ideology,ludeon.rimworld.biotech,ludeon.rimworld.anomaly,ludeon.rimworld.odyssey
-bin/rwtest acceptance/DoorStartup --with "$fixture_dlcs" \
+rimkit test acceptance/DoorStartup --with "$fixture_dlcs" \
   --pickle door-access.feature --expect 'Prisoner door access survives save and reload' --max 160 --keep
 
 "$HOME/.dotnet/dotnet" build acceptance/AnomalyContainment/Source/AnomalyContainment.csproj \
   -c Release -p:PickleAssembly="$test_game/Mods/Pickle/1.6/Assemblies/RimWorks.Pickle.dll"
-bin/rwtest acceptance/AnomalyContainment --with "$fixture_dlcs" --window \
+rimkit test acceptance/AnomalyContainment --with "$fixture_dlcs" --window \
   --pickle anomaly-extra-containment.feature --expect 'ExtraMod need update is paused only during containment' --max 140 --keep
 ```
 
@@ -62,7 +62,7 @@ bin/rwtest acceptance/AnomalyContainment --with "$fixture_dlcs" --window \
 `1.6/Assemblies/RimWorks.Pickle.dll`. Шаг для RimWorld 1.6 собирается под
 `net472` против этой DLL, а при запуске игра берёт её из установленного Pickle.
 
-`rwtest` сохраняет `Player.log`, профиль и отчёты в каталоге прогона.
+`rimkit test` сохраняет `Player.log`, профиль и отчёты в каталоге прогона.
 Успех требует кода выхода 0, финальной `summary.json` и прохождения
 конкретного сценария из `--expect`. Неудачный запуск, отсутствие
 отчёта или пропущенный сценарий дают ненулевой код.
@@ -82,21 +82,21 @@ artifacts=/path/to/test/reports
 profile=/path/to/test/ModsConfig.xml
 dlcs=ludeon.rimworld.royalty,ludeon.rimworld.ideology,ludeon.rimworld.biotech,ludeon.rimworld.anomaly,ludeon.rimworld.odyssey
 
-bin/rwbuild.py acceptance/RuntimeProbe/Source/RuntimeProbe.csproj \
+rimkit build acceptance/RuntimeProbe/Source/RuntimeProbe.csproj \
   --version 1.6 --references "$artifacts/references-1.6.json" --stage "$artifacts/build"
-bin/rwstage.py "$artifacts/build" --source-mod acceptance/RuntimeProbe \
+rimkit stage "$artifacts/build" --source-mod acceptance/RuntimeProbe \
   --output "$artifacts/mod" --version 1.6 --pickle-steps
-bin/rwcheck mod "$artifacts/mod"
-bin/rwtest "$artifacts/mod" --profile "$profile" --version 1.6 --window \
+rimkit check mod "$artifacts/mod"
+rimkit test "$artifacts/mod" --profile "$profile" --version 1.6 --window \
   --ready RIMKIT_RUNTIME_READY --keep --output "$artifacts/rwtest.json"
 
-bin/rwaccept.py "$artifacts/mod" --profile "$profile" --version 1.6 \
+rimkit accept "$artifacts/mod" --profile "$profile" --version 1.6 \
   --build-manifest "$artifacts/build/manifest.json" --ready RIMKIT_RUNTIME_READY \
   --with "$dlcs" --pickle-feature probe-state.feature \
   --pickle-scenario 'RimKit observes live game state' --probe \
   --output "$artifacts/probe.json"
 
-bin/rwaccept.py "$artifacts/mod" --profile "$profile" --version 1.6 \
+rimkit accept "$artifacts/mod" --profile "$profile" --version 1.6 \
   --build-manifest "$artifacts/build/manifest.json" --ready RIMKIT_RUNTIME_READY \
   --with "$dlcs" --pickle-feature probe-save.feature \
   --pickle-scenario 'RimKit verifies persisted game state' \
@@ -107,7 +107,7 @@ bin/rwaccept.py "$artifacts/mod" --profile "$profile" --version 1.6 \
 `--pickle-steps` кладёт единственную DLL в `Pickle/Assemblies`. Этот каталог
 использует обнаружение пользовательских шагов Pickle. Файл
 `save-reload.json` создаётся самой игрой в отдельной папке прогона и
-проверяется вместе с сохранением. Запусти `rwlog --json` для
+проверяется вместе с сохранением. Запусти `rimkit log --json` для
 `log_evidence.log_path` из отчёта. Для итогового receipt передай отчёты
 приёмки и путь к отдельному save/reload отчёту из
 `save_reload.evidence.path`. Формат описан в [JSON-контракте](../docs/json-contract.md).

@@ -74,6 +74,90 @@
       "mods": ["brrainz.harmony", "ludeon.rimworld.anomaly", "author.extra"],
       "adapt": {"prefix": "LocalAnomalyCompat"},
       "checks": ["Verify the RaceGroupDef fields and part Def identifiers against the selected ExtraMod source and Defs. The sample raceNames belong to Anomaly. Look up replacement races in the selected profile."]
+    },
+    "patch-add-if-missing": {
+      "file": "patch_add_if_missing.xml",
+      "versions": ["1.6"],
+      "xml": "patch",
+      "core_defs": ["Steel"],
+      "adapt": {},
+      "checks": ["The test xpath and the nomatch xpath must point at the same Def; check both against raw Def XML."]
+    },
+    "patch-optional-mod": {
+      "file": "patch_optional_mod.xml",
+      "versions": ["1.6"],
+      "xml": "patch",
+      "core_defs": ["Steel"],
+      "adapt": {},
+      "checks": ["FindMod takes display names from About.xml <name>, not packageIds. Check the patch with the profile that has the mod active and with one that has not."]
+    },
+    "hediff": {
+      "file": "def_hediff.xml",
+      "versions": ["1.6"],
+      "xml": "def",
+      "core_defs": ["Flu"],
+      "adapt": {"prefix": "MyMod", "label": "fatigue"},
+      "checks": ["Compare stages and comps with a real HediffDef. A comp from hediff_comp.cs needs hediffClass HediffWithComps."]
+    },
+    "hediff-comp": {
+      "file": "hediff_comp.cs",
+      "versions": ["1.6"],
+      "lookup": ["Verse.HediffComp", "Verse.HediffCompProperties"],
+      "adapt": {"prefix": "MyMod", "component": "Mark"},
+      "checks": ["Check the override signatures against the selected DLL. Preserve the save key for existing saves."]
+    },
+    "job-driver": {
+      "file": "job_driver.cs",
+      "versions": ["1.6"],
+      "lookup": ["Verse.AI.JobDriver", "RimWorld.WorkGiver_Scanner", "Verse.AI.Toils_General"],
+      "adapt": {"prefix": "MyMod", "job": "Inspect"},
+      "checks": ["Keep HasJobOnThing, reservations and the toils' fail conditions in step, or the job is reissued every tick. The JobDef defName in JobOnThing must exist."]
+    },
+    "job-defs": {
+      "file": "def_job_workgiver.xml",
+      "versions": ["1.6"],
+      "xml": "def",
+      "core_defs": ["Repair", "Hauling"],
+      "adapt": {"prefix": "MyMod", "job": "Inspect"},
+      "checks": ["driverClass and giverClass must name the classes from job_driver.cs; workType must be a real WorkTypeDef."]
+    },
+    "translation-keyed": {
+      "file": "lang_keyed.xml",
+      "versions": ["1.6"],
+      "xml": "language",
+      "adapt": {"prefix": "MyMod"},
+      "checks": ["Keys need the mod prefix and must match the C# Translate() calls; arguments are {0}, {1}…"]
+    },
+    "translation-definjected": {
+      "file": "lang_definjected.xml",
+      "versions": ["1.6"],
+      "xml": "language",
+      "adapt": {"prefix": "MyMod"},
+      "checks": ["The folder is the Def class and the key is defName.field; check the defName and the field path against the Def."]
+    },
+    "mod-extension": {
+      "file": "def_mod_extension.cs",
+      "versions": ["1.6"],
+      "lookup": ["Verse.DefModExtension", "Verse.Def"],
+      "adapt": {"prefix": "MyMod", "extension": "MyExtension"},
+      "checks": ["GetModExtension returns null when the Def has no extension; keep the fallback."]
+    },
+    "mod-extension-patch": {
+      "file": "patch_mod_extension.xml",
+      "versions": ["1.6"],
+      "xml": "patch",
+      "core_defs": ["Steel"],
+      "adapt": {"prefix": "MyMod", "extension": "MyExtension"},
+      "checks": ["Class must name the extension class from def_mod_extension.cs with its namespace."]
+    },
+    "optional-content": {
+      "file": "def_may_require.xml",
+      "versions": ["1.6"],
+      "xml": "def",
+      "core_defs": ["Chemfuel"],
+      "mods": ["ludeon.rimworld.biotech"],
+      "adapt": {"prefix": "MyMod", "label": "gene dust"},
+      "checks": ["MayRequire takes a packageId; verify the parent and categories with the DLC active."]
     }
   }
 }

@@ -7,33 +7,30 @@
 
 ## 1. Окружение и пути (RimWorld 1.6)
 
-Проверено 2026-11-13. Перепроверяй версии перед обновлениями.
+Где лежат игра, моды и данные, RimKit находит сам; `rimkit doctor` показывает,
+что найдено и как починить остальное, `rimkit env` печатает пути. Если
+что-то не нашлось, задай переменную из таблицы.
 
-| Назначение | Путь |
-|---|---|
-| Игра | `~/.local/share/Steam/steamapps/common/RimWorld` (`$RIMWORLD_STEAMAPPS/common/RimWorld`) |
-| Локальные моды | `Mods/` относительно игры |
-| Workshop | `~/.local/share/Steam/steamapps/workshop/content/294100` |
-| Данные игры | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios` |
-| Активные моды и порядок | `Config/ModsConfig.xml` относительно данных игры |
-| Сохранения | `Saves/` относительно данных игры |
-| Логи | `Player.log`, `Player-prev.log` относительно данных игры |
-| Сборки игры | `RimWorldLinux_Data/Managed/` относительно игры |
-| Основная игровая DLL | `RimWorldLinux_Data/Managed/Assembly-CSharp.dll` |
-| Определения DLC | `Data/<DLC>/Defs/` |
-| Исходники ExtraMod | `Source/` в папке загрузки мода `author.extra` (в `Mods/` или Workshop; ищется по packageId, см. `rwfind --context author.extra`) |
-| Сборка ExtraMod | `Assemblies/Extra.dll` там же |
-| Исходники нашего addon | `AnomalyCompat` — отдельный репозиторий/папка мода, в RimKit не входит |
-| .NET SDK 8 | `~/.dotnet/dotnet` (путь зашит в `rwcheck`/`rwfind`) |
-| Декомпилятор | `~/.dotnet/tools/ilspycmd` (путь зашит в `rwfind`) |
+| Назначение | Где искать | Переменная |
+|---|---|---|
+| Игра | Steam-библиотека `common/RimWorld` или любая папка | `RIMWORLD_GAME`, `RIMWORLD_STEAMAPPS` |
+| Локальные моды | `Mods/` в папке игры | — |
+| Workshop | `<библиотека>/workshop/content/294100` | `RIMWORLD_WORKSHOP` |
+| Данные игры | Linux `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios` | `RIMWORLD_DATA` |
+| Активные моды и порядок | `Config/ModsConfig.xml` в данных игры | `RIMWORLD_MODSCONFIG` |
+| Сохранения и логи | `Saves/`, `Player.log`, `Player-prev.log` в данных игры | — |
+| Сборки игры | `Managed/` в `RimWorldLinux_Data` (`RimWorldWin64_Data` на Windows) | — |
+| Определения DLC | `Data/<DLC>/Defs/` в папке игры | — |
+| Исходники мода-источника (ExtraMod) | `Source/` в папке мода `author.extra`; `rimkit find --context author.extra` | `RIMKIT_SOURCE_PACKAGES` |
+| Слепок C# игры | `rimkit decomp` | `RIMKIT_DECOMP` |
+| .NET SDK 8 и ILSpy | `~/.dotnet`, затем `PATH` | `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` |
 
-`Version.txt` показывает `1.6.4871 rev598`; в тестовом запуске лог показывал
-`1.6.4871 rev600`. При диагностике записывай и содержимое файла, и версию
-фактически запущенной игры из лога, не считай их автоматически одинаковыми.
+`Version.txt` в папке игры и версия в начале `Player.log` могут отличаться
+ревизией (например, `rev598` и `rev600`). При диагностике записывай обе, не
+считай их одинаковыми.
 
-Проверка процесса: `pgrep -x RimWorldLinux`. Не используй `pgrep -f` с именем
-игры в собственной командной строке: можно получить PID самой проверки.
-Не завершай пользовательский процесс ради теста.
+`rimkit test` сам проверяет, что игра закрыта. Не завершай запущенную
+игру пользователя ради теста.
 
 ## 2. Порядок работы
 
@@ -235,10 +232,10 @@ DOTNET_ROOT="$HOME/.dotnet" DOTNET_ROLL_FORWARD=Major \
   проверки поведения требуются нормальный выход процесса и успешный
   результат конкретного сценария Pickle.
 - Для тестового запуска задай `RIMWORLD_STEAMAPPS` на отдельное дерево
-  Steam и `XDG_CACHE_HOME` на каталог с артефактами теста. `rwtest` создаёт
+  Steam и `XDG_CACHE_HOME` на каталог с артефактами теста. `rimkit test` создаёт
   собственный `ModsConfig.xml`, каталог сохранений и `Player.log`.
   Сохрани их через `--keep`. `--window` включает оконный startup.
-- `rwaccept.py --probe` проверяет версию из процесса, идентификаторы модов
+- `rimkit accept --probe` проверяет версию из процесса, идентификаторы модов
   в фактическом порядке, карту, изменение тика и запись о Def. Для проверки
   сохранения используй отдельный сценарий с отчётом и сохранённым `.rws`.
   Команды и имена сценариев описаны в [acceptance/README.md](../acceptance/README.md).
@@ -251,17 +248,13 @@ DOTNET_ROOT="$HOME/.dotnet" DOTNET_ROLL_FORWARD=Major \
 поведения в игре, save/reload, наблюдение игрового состояния и визуальную
 проверку. Последняя остаётся непроверенной в автоматической приёмке.
 
-## 9. Особенности этой установки
+## 9. Правила своей установки
 
-- Есть моды из Workshop, цифровых папок локального `Mods/` и собственные моды.
-  Не определяй источник или режим обновления только по числовому имени папки.
-- RimSort перезаписывает ModsConfig при сохранении. После ручного изменения
-  конфигурации обнови состояние в RimSort перед последующим сохранением.
-- Локальные `PrisonerDoorsAlways`, `PrisonDigPatch`, `StrataRimefellerFix` и
-  изменённый PrisonerWorkManager нельзя удалять или обновлять попутно.
-- Для правок дверей/еды/доступа заключённых действует ранее заданное правило:
-  затрагивать только `IsPrisonerOfColony`, сохраняя поведение остальных пешек.
-- Нельзя переносить специфические правила одного addon на все моды установки.
+Правила конкретной машины (какие моды нельзя трогать, как менеджер модов
+перезаписывает ModsConfig, особые правила для отдельных модов) держи в
+`docs/local/` — эта папка не попадает в Git. Агенту их можно передать через
+`.rimkit/notes.md` мода (`rimkit note "…"`). Не переноси правило одного мода
+на все моды установки.
 
-Статический A7-граф использует только provenance-подтверждённые факты;
+Статический граф индекса использует только provenance-подтверждённые факты;
 непроверенные связи не заменяют проверку выбранного DLL, профиля и загрузки.

@@ -1,7 +1,7 @@
 # Exact graph and bounded context
 
 RimKit uses deterministic retrieval: PE metadata, C# source, Def XML, static IL
-facts and `rwcheck --json --history patch` reports are indexed as facts. It
+facts and `rimkit check --json --history patch` reports are indexed as facts. It
 does not implement embeddings, a vector database, semantic ranking or an
 automatic model.
 

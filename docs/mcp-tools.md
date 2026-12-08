@@ -9,22 +9,22 @@ inside approved RimKit/game/cache roots.
 
 | Tool | Mode | CLI owner | Confirmation |
 |---|---|---|---|
-| `rimkit.get_context` | read-only | `rwfind --context` | no |
-| `rimkit.search_source` | read-only | `rwfind --in -s` | no |
-| `rimkit.find_type` | read-only | `rwfind Type[.part]` (`all` → `--all`) | no |
-| `rimkit.find_def` | read-only | `rwfind -d` (`mod` → `--in MOD`) | no |
-| `rimkit.find_signature` | read-only | `rwfind --signature` | no |
-| `rimkit.decompile_member` | read-only | `rwfind --dll` | no |
-| `rimkit.trace` | read-only | `rimtrace.py` | no |
-| `rimkit.check` | read-only | `rwcheck` (`cs`, `csproj`, `def`, `patch`, `mod`) | no |
-| `rimkit.read_log` | read-only | `rwlog --json` | no |
-| `rimkit.list_templates` | read-only | `rwtemplates.py` | no |
-| `rimkit.inspect_patch_effect` | read-only | `rwcheck --history patch` | no |
+| `rimkit.get_context` | read-only | `rimkit find --context` | no |
+| `rimkit.search_source` | read-only | `rimkit find --in -s` | no |
+| `rimkit.find_type` | read-only | `rimkit find Type[.part]` (`all` → `--all`) | no |
+| `rimkit.find_def` | read-only | `rimkit find -d` (`mod` → `--in MOD`) | no |
+| `rimkit.find_signature` | read-only | `rimkit find --signature` | no |
+| `rimkit.decompile_member` | read-only | `rimkit find --dll` | no |
+| `rimkit.trace` | read-only | `rimkit trace` | no |
+| `rimkit.check` | read-only | `rimkit check` (`cs`, `csproj`, `def`, `patch`, `mod`) | no |
+| `rimkit.read_log` | read-only | `rimkit log --json` | no |
+| `rimkit.list_templates` | read-only | `rimkit template` | no |
+| `rimkit.inspect_patch_effect` | read-only | `rimkit check --history patch` | no |
 | `rimkit.get_receipt` | read-only | receipt file read | no |
-| `rimkit.build` | mutating artifact | `rwbuild.py` | host policy |
-| `rimkit.stage` | mutating artifact | `rwstage.py` | host policy |
-| `rimkit.test` | runtime | `rwtest` | host policy |
-| `rimkit.accept` | runtime | `rwaccept.py` | host policy |
+| `rimkit.build` | mutating artifact | `rimkit build` | host policy |
+| `rimkit.stage` | mutating artifact | `rimkit stage` | host policy |
+| `rimkit.test` | runtime | `rimkit test` | host policy |
+| `rimkit.accept` | runtime | `rimkit accept` | host policy |
 | `rimkit.create_plan` | preparation | `rimplan.py validate` | no |
 | `rimkit.dry_run` | plan preview | `rimapply.py dry-run` | no apply |
 | `rimkit.apply` | mutating | `rimapply.py apply` | `confirm: true` + host token |
@@ -36,11 +36,11 @@ inside approved RimKit/game/cache roots.
 feature/scenario, probe, build manifest, save/reload report, isolated extras,
 output and timing parameters. `rimkit.inspect_patch_effect` exposes
 `profile`, `package`, `expect_matches` and `history_limit`.
-`rimkit.stage` exposes `pickle_steps`, which maps to `rwstage.py
+`rimkit.stage` exposes `pickle_steps`, which maps to `rimkit stage
 --pickle-steps`. `rimkit.list_templates` exposes `references` (pinned DLL
 lock, required for C# tasks), `mods_config` (required for XML tasks) and
 `set` (`KEY=VALUE` template slots). `rimkit.test` always requests the JSON
-report from `rwtest`.
+report from `rimkit test`.
 
 Tool schemas are returned by `tools/list`. Every call preserves CLI failures
 such as `invalid_input`, `not_found`, `profile_missing`, `unchecked`,
@@ -54,7 +54,7 @@ Example:
 {"name":"rimkit.search_source","arguments":{"mod":"ExampleMod","term":"CompThing"}}
 ```
 
-## A7 deterministic read-only tools
+## Index and graph tools (read-only)
 
 The adapter exposes these additional read-only tools:
 
@@ -65,7 +65,7 @@ The adapter exposes these additional read-only tools:
 | `rimkit.graph_query` | Query indexed graph facts |
 | `rimkit.find_def_links` | Return Def/class links with exact/inferred/unchecked status |
 | `rimkit.find_il_edges` | Query static IL edge records |
-| `rimkit.patch_history` | Preserve `rwcheck --json --history patch` operations |
+| `rimkit.patch_history` | Preserve `rimkit check --json --history patch` operations |
 | `rimkit.search_local_examples` | Bounded exact source/XML search |
 | `rimkit.build_context_pack` | Build a deterministic byte-bounded evidence pack |
 | `rimkit.check_release` | Check a local 1.6 release candidate and hashes |

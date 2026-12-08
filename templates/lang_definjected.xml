@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Languages/<Language>/DefInjected/ThingDef/MyMod.xml: translate a Def's text fields.
+     The folder is the Def class (ThingDef, HediffDef, …); the key is defName.field. Do not use it for English: edit the Def. -->
+<LanguageData>
+  <MyMod_ObsidianKnife.label>обсидиановый нож</MyMod_ObsidianKnife.label>
+  <MyMod_ObsidianKnife.description>Острый как бритва нож из вулканического стекла.</MyMod_ObsidianKnife.description>
+  <MyMod_ObsidianKnife.tools.blade.label>лезвие</MyMod_ObsidianKnife.tools.blade.label>
+</LanguageData>

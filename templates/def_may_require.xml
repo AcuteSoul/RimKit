@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Content that exists only when a DLC or mod is active: MayRequire="packageId" on the Def or on one <li>.
+     The packageId must be real: see the About.xml of the DLC or mod. For patches use patch_optional_mod.xml. -->
+<Defs>
+  <ThingDef ParentName="ResourceBase" MayRequire="Ludeon.RimWorld.Biotech">
+    <defName>MyMod_GeneDust</defName>
+    <label>gene dust</label>
+    <description>Fine residue left over from gene work.</description>
+    <graphicData>
+      <texPath>Things/Item/Resource/Chemfuel</texPath>
+      <graphicClass>Graphic_StackCount</graphicClass>
+    </graphicData>
+    <stackLimit>75</stackLimit>
+    <statBases>
+      <MarketValue>2</MarketValue>
+      <Mass>0.05</Mass>
+    </statBases>
+    <thingCategories>
+      <li>Manufactured</li>
+    </thingCategories>
+    <tradeTags>
+      <li MayRequire="Ludeon.RimWorld.Biotech">ExoticMisc</li>
+    </tradeTags>
+  </ThingDef>
+</Defs>

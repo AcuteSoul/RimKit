@@ -8,69 +8,46 @@
 
 ## Получить слепок текущей версии
 
-На этой машине ILSpy CLI 8.2.0.7535 стоит в `~/.dotnet/tools/ilspycmd`. Если
-его ещё нет и SDK установлен в `~/.dotnet`, проверенную версию можно
-установить так:
+Нужен ILSpy CLI (`ilspycmd`, проверен 8.2.0.7535). Его ищут в
+`RIMKIT_ILSPYCMD`, `~/.dotnet/tools/ilspycmd`, затем в `PATH`. Установить:
 
 ```sh
-"$HOME/.dotnet/dotnet" tool install ilspycmd --tool-path "$HOME/.dotnet/tools" --version 8.2.0.7535
+dotnet tool install -g ilspycmd --version 8.2.0.7535
 ```
 
-Из корня репозитория в оболочке, из которой будешь запускать агента или
-`rwfind`:
+Слепок делается одной командой:
 
 ```sh
-game="$(python3 bin/rwenv.py game)"           # RIMWORLD_GAME / RIMWORLD_STEAMAPPS / Steam
-managed="$(python3 bin/rwenv.py managed_dir)"
-assembly="$managed/Assembly-CSharp.dll"
-cache="$HOME/.cache/rimkit/decomp"
-
-ilspy() {
-  DOTNET_ROOT="$HOME/.dotnet" DOTNET_ROLL_FORWARD=Major \
-    "$HOME/.dotnet/tools/ilspycmd" --disable-updatecheck "$@"
-}
-
-if mkdir -p "$cache" &&
-  snapshot="$(mktemp -d "$cache/rimworld.XXXXXXXX")" &&
-  ilspy -r "$managed" -p -o "$snapshot/Assembly-CSharp" "$assembly" &&
-  test -s "$snapshot/Assembly-CSharp/Verse/Pawn.cs" &&
-  sha256sum "$assembly" > "$snapshot/assembly.sha256" &&
-  tr -d '\r' < "$game/Version.txt" > "$snapshot/Version.txt" &&
-  ilspy --version > "$snapshot/ilspy-version.txt"
-then
-  export RIMWORLD_DECOMP="$snapshot/Assembly-CSharp"
-  printf 'RIMWORLD_DECOMP=%s\n' "$RIMWORLD_DECOMP"
-  bin/rwfind Building_Door.PawnCanOpen
-else
-  printf 'Не удалось создать слепок для %s\n' "$assembly" >&2
-fi
+rimkit decomp
 ```
 
-`DOTNET_ROLL_FORWARD=Major` позволяет проверенному ILSpy работать с
-установленным более новым .NET. Этот параметр применяется к ILSpy.
-`-r` указывает, где искать зависимости сборки. Для повторного
-использования слепка экспортируй показанный `RIMWORLD_DECOMP`.
-После обновления игры выполни
-`sha256sum -c "$RIMWORLD_DECOMP/../assembly.sha256"`. Если хеш изменился
-или отметки о происхождении нет, создай свежий слепок. Новый запуск
-команды пишет в отдельный каталог, поэтому старое дерево и ссылка
-`rimkit/decomp` остаются доступны. Текущая DLL с `Version.txt`
-`1.6.4871 rev598` дала **9 213 файлов C#**. При проверке 22 ноября 2026
-года все эти файлы совпали с прежним деревом побайтово.
+Она декомпилирует `Assembly-CSharp.dll` установленной игры в
+`$RIMKIT_ROOT/decomp/Assembly-CSharp` и рядом пишет `assembly.sha256`,
+`Version.txt` и `ilspy-version.txt`. Эту папку все инструменты читают без
+настройки. Другая папка: `rimkit decomp --output DIR`, тогда команда
+напечатает строку `export RIMKIT_DECOMP=…` (старое имя `RIMWORLD_DECOMP`
+тоже читается).
+
+Если слепок уже сделан из той же DLL (совпадает SHA-256), команда его не
+трогает; `--force` пересоздаёт. Новое дерево собирается рядом и заменяет
+старое только целиком, поэтому прерванный запуск не портит рабочий слепок.
+После обновления игры `rimkit doctor` покажет, что слепок устарел, и
+достаточно снова запустить `rimkit decomp`. Текущая DLL с `Version.txt`
+`1.6.4871 rev598` даёт около 9 200 файлов C#.
 
 ## Найти место для патча
 
-1. Начни с точки входа. Например, `bin/rwfind Building_Door.PawnCanOpen`
+1. Начни с точки входа. Например, `rimkit find Building_Door.PawnCanOpen`
    показывает `RimWorld.Building_Door` и сигнатуру `bool PawnCanOpen(Pawn p)`.
    Открой найденный файл и проследи, кто вызывает метод и при каких условиях.
 2. Для приватных членов используй поиск по тексту. Например,
-   `bin/rwfind -s 'RespectsReservationsOf('` показывает вызовы и
+   `rimkit find -s 'RespectsReservationsOf('` показывает вызовы и
    определения в `Verse.AI/ReservationManager.cs`. При большом числе
    совпадений ищи по конкретному файлу:
-   `rg -n 'RespectsReservationsOf\(' "$RIMWORLD_DECOMP/Verse.AI/ReservationManager.cs"`.
+   `rg -n 'RespectsReservationsOf\(' "$RIMKIT_DECOMP/Verse.AI/ReservationManager.cs"`.
    Там есть перегрузки с `Faction, Pawn` и `Pawn, Pawn`. Для Harmony
    указывай именно нужные типы аргументов.
-   `rwfind --signature` читает сигнатуры напрямую из PE-метаданных, включая
+   `rimkit find --signature` читает сигнатуры напрямую из PE-метаданных, включая
    приватные методы. Он показывает объявляющий тип и хеш DLL.
 3. Если быстрый поиск ничего не дал, проверь путь к слепку, имя с
    пространством имён, уровень доступа и саму DLL. Для точечной проверки
@@ -78,17 +55,17 @@ fi
    принадлежит стороннему моду, используй его фактически загружаемую
    сборку и соответствующие зависимости. Например, у ExtraMod могут
    разойтись локальные исходники, XML и установленная DLL.
-4. Сверь Def и применение патчей по XML. `rwfind -d` и `rwfind -t`
+4. Сверь Def и применение патчей по XML. `rimkit find -d` и `rimkit find -t`
    ищут в Core, DLC и ExtraMod. Для остальных модов открывай их
    `About.xml`, `LoadFolders.xml`, `Defs` и `Patches` из активной версии.
-   Проверь сигнатуру с `rwcheck`. Применение Harmony и поведение
+   Проверь сигнатуру с `rimkit check`. Применение Harmony и поведение
    под полным набором модов проверяются отдельно при запуске.
 
 ```sh
-bin/rwfind --signature "$assembly" Verse.AI.ReservationManager \
+assembly="$(rimkit env managed_dir)/Assembly-CSharp.dll"
+rimkit find --signature "$assembly" Verse.AI.ReservationManager \
   RespectsReservationsOf --params Verse.Pawn Verse.Pawn
-ilspy -r "$managed" -t Verse.AI.ReservationManager "$assembly"
-ilspy -r "$managed" -il -t Verse.AI.ReservationManager "$assembly"
+rimkit find --dll "$assembly" Verse.AI.ReservationManager RespectsReservationsOf
 ```
 
 Без `--params` выводятся все одноимённые методы этого типа. Пустой

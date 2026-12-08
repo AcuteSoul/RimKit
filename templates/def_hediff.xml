@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HediffDef with a vanilla comp. Compare with a real one: rimkit find -d Flu
+     A C# comp from hediff_comp.cs goes into <comps> as <li Class="MyMod.HediffCompProperties_Mark"/>. -->
+<Defs>
+  <HediffDef>
+    <defName>MyMod_Fatigue</defName>
+    <label>fatigue</label>
+    <description>Tired muscles. Fades over a few days.</description>
+    <hediffClass>HediffWithComps</hediffClass>
+    <defaultLabelColor>(0.8, 0.8, 0.35)</defaultLabelColor>
+    <initialSeverity>0.5</initialSeverity>
+    <maxSeverity>1</maxSeverity>
+    <comps>
+      <li Class="HediffCompProperties_SeverityPerDay">
+        <severityPerDay>-0.25</severityPerDay>
+      </li>
+    </comps>
+    <stages>
+      <li>
+        <label>minor</label>
+        <painOffset>0.05</painOffset>
+      </li>
+      <li>
+        <minSeverity>0.6</minSeverity>
+        <label>major</label>
+        <painOffset>0.1</painOffset>
+      </li>
+    </stages>
+  </HediffDef>
+</Defs>

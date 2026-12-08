@@ -305,6 +305,7 @@ class RoutingTests(unittest.TestCase):
         self.packages = {
             "ludeon.rimworld": game / "Data/Core",
             "ludeon.rimworld.anomaly": game / "Data/Anomaly",
+            "ludeon.rimworld.biotech": game / "Data/Biotech",
             "brrainz.harmony": game / "Mods/Harmony",
             "author.extra": self.extra,
         }
@@ -333,10 +334,8 @@ class RoutingTests(unittest.TestCase):
                       self.folder, {**environment(self.folder), "RIMWORLD_STEAMAPPS": str(self.steamapps)})
 
     def test_routes_every_required_template_with_checks(self):
-        self.assertEqual({entry["file"] for entry in CATALOG["templates"].values()}, {
-            "comp.cs", "game_component.cs", "harmony_postfix.cs", "stat_part.cs", "mod_settings.cs",
-            "def_melee_weapon.xml", "patch_replace.xml", "extra_racegroup.xml",
-        })
+        self.assertEqual({entry["file"] for entry in CATALOG["templates"].values()},
+                         {p.name for p in (ROOT / "templates").iterdir() if p.suffix in (".cs", ".xml")})
         for task, entry in CATALOG["templates"].items():
             with self.subTest(task=task):
                 option = ("--mods-config", self.config) if "xml" in entry else ("--references", self.lock)
@@ -346,12 +345,15 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(Path(report["template"]).name, entry["file"])
                 self.assertEqual(report["task"], task)
                 self.assertTrue(report["adaptation_checks"])
+                if entry.get("xml") == "language":
+                    self.assertEqual(report["required_checks"], [])
+                    continue
                 self.assertTrue(report["required_checks"])
                 if "xml" in entry:
                     self.assertEqual(report["required_checks"][-1]["argv"],
-                                     ["rwcheck", "--profile", str(self.config), entry["xml"], "{source}"])
+                                     ["rimkit", "check", "--profile", str(self.config), entry["xml"], "{source}"])
                 else:
-                    self.assertEqual(report["required_checks"][-1]["argv"][0], "rwbuild.py")
+                    self.assertEqual(report["required_checks"][-1]["argv"][:2], ["rimkit", "build"])
                     self.assertEqual(set(report["dependencies"]["dlls"]), set(CATALOG["profiles"]["1.6"]["dlls"]))
 
     def test_adapts_comp_patch_and_extra(self):

@@ -68,7 +68,7 @@ RimKit intentionally keeps game assemblies, decompiled source, Workshop mods,
 saves, and logs outside version control. The repository consumes those inputs
 through environment variables and explicit command-line paths.
 
-The A7 corpus is the selected profile, installed local Mods, explicit
+The index corpus is the selected profile, installed local Mods, explicit
 Workshop content and the `Source/` of source packages (`bin/rwsources.py`, ExtraMod by default) when present. Stale hashes block
 trusted results. Exact, inferred and unchecked graph facts remain separate;
 static IL and raw XML replay do not establish runtime execution or complete

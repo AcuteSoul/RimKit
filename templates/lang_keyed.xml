@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Languages/English/Keyed/MyMod.xml: strings for C#. Use: "MyMod_Greeting".Translate(pawn.LabelShort)
+     Keys need the mod prefix; {0} is the first Translate argument. Other languages: same keys under Languages/<Language>/Keyed. -->
+<LanguageData>
+  <MyMod_Greeting>{0} says hello.</MyMod_Greeting>
+  <MyMod_SettingsTitle>My Mod settings</MyMod_SettingsTitle>
+</LanguageData>
