@@ -390,16 +390,91 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(json.loads(result.stdout)["truncated"])
 
-    def test_rwfind_json_labels_extra_source_provenance(self):
-        extra_source = self.game / "Mods/extra/1.6/Source"
-        extra_source.mkdir(parents=True)
-        (extra_source / "ExtraOnly.cs").write_text("public class ExtraOnly {\n}\n")
+    def activate(self, *packages):
+        (self.root / "ModsConfig.xml").write_text(
+            "<ModsConfigData><version>1.6.4871 rev598</version><activeMods>"
+            + "".join(f"<li>{pid}</li>" for pid in
+                      ("brrainz.harmony", "ludeon.rimworld", "local.target", *packages))
+            + "</activeMods></ModsConfigData>")
+
+    def add_source_package(self, pid, relative, type_name):
+        mod = self.add_mod(pid, relative)
+        (mod / "1.6/Source").mkdir(parents=True)
+        (mod / "1.6/Source" / f"{type_name}.cs").write_text(f"public class {type_name} {{\n}}\n")
+        (mod / "1.6/Defs").mkdir(parents=True)
+        (mod / "1.6/Defs/Defs.xml").write_text(
+            f"<Defs><ThingDef><defName>{type_name}Def</defName></ThingDef></Defs>")
+        return mod
+
+    def test_rwfind_json_labels_source_package_provenance(self):
+        # ExtraMod is only the default entry of the source package list: found by
+        # packageId in the active profile, here installed from the Workshop.
+        workshop = self.root / "steam/workshop/content/294100"
+        workshop.mkdir(parents=True)
+        self.game, game = workshop, self.game
+        try:
+            self.add_source_package("author.extra", "2009463077", "ExtraOnly")
+        finally:
+            self.game = game
+        self.activate("author.extra")
         result = self.tool("rwfind", "--json", "ExtraOnly",
                            RIMWORLD_DECOMP=self.root / "absent")
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "found")
-        self.assertEqual(report["results"][0]["source_kind"], "extra_source")
+        self.assertEqual(report["results"][0]["source_kind"], "package_source")
+        self.assertEqual(report["results"][0]["package"], "author.extra")
+        self.assertEqual(report["source_packages"], ["author.extra"])
+        found = self.tool("rwfind", "--json", "-d", "ExtraOnlyDef")
+        self.assertEqual(json.loads(found.stdout)["status"], "found", found.stdout)
+
+        # Inactive default packages are not searched.
+        self.activate()
+        result = self.tool("rwfind", "--json", "ExtraOnly", RIMWORLD_DECOMP=self.root / "absent")
+        self.assertEqual(json.loads(result.stdout)["status"], "source_missing")
+        # --extra is an alias for --with-source author.extra and warns when inactive.
+        result = self.tool("rwfind", "--json", "--extra", "ExtraOnly",
+                           RIMWORLD_DECOMP=self.root / "absent")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "found")
+        self.assertTrue(any("not active" in w for w in report["warnings"]))
+
+    def test_rwfind_source_packages_are_configurable(self):
+        self.add_source_package("other.framework", "Mods/Other", "OtherOnly")
+        self.activate("other.framework")
+        absent = self.root / "absent"
+        default = self.tool("rwfind", "--json", "OtherOnly", RIMWORLD_DECOMP=absent)
+        self.assertEqual(json.loads(default.stdout)["status"], "source_missing")
+        explicit = self.tool("rwfind", "--json", "--with-source", "other.framework", "OtherOnly",
+                             RIMWORLD_DECOMP=absent)
+        self.assertEqual(json.loads(explicit.stdout)["results"][0]["package"], "other.framework")
+        configured = self.tool("rwfind", "--json", "OtherOnly", RIMWORLD_DECOMP=absent,
+                               RIMKIT_SOURCE_PACKAGES="other.framework")
+        self.assertEqual(json.loads(configured.stdout)["status"], "found")
+        missing = self.tool("rwfind", "--json", "--with-source", "not.installed", "OtherOnly",
+                            RIMWORLD_DECOMP=absent)
+        self.assertTrue(any("not installed" in w for w in json.loads(missing.stdout)["warnings"]))
+        bad = self.tool("rwfind", "--json", "--with-source")
+        self.assertEqual(json.loads(bad.stdout)["status"], "invalid_input")
+
+    def test_rwcheck_cs_resolves_source_package_assemblies(self):
+        source = self.root / "Probe.cs"
+        source.write_text("public class Probe {}\n")
+        missing = self.tool("rwcheck", "--json", "cs", source, "--with-source", "not.installed")
+        report = json.loads(missing.stdout)
+        self.assertEqual(report["status"], "source_missing")
+        self.assertIn("not.installed is not installed", report["warnings"][0])
+        mod = self.add_source_package("author.extra", "Mods/ExtraMod-Fork", "ExtraOnly")
+        self.activate("author.extra")
+        empty = json.loads(self.tool("rwcheck", "--json", "cs", source, "--extra").stdout)
+        self.assertIn("author.extra has no assemblies", empty["warnings"][0])
+        (mod / "1.6/Assemblies").mkdir()
+        (mod / "1.6/Assemblies/Extra.dll").write_bytes(b"fixture")
+        found = json.loads(self.tool("rwcheck", "--json", "cs", source, "--extra").stdout)
+        # Fixture game has no Managed DLLs; the package DLL is resolved, the game ones are missing.
+        self.assertEqual(found["status"], "source_missing")
+        self.assertNotIn("Extra.dll", found["warnings"][0])
+        self.assertIn("Assembly-CSharp.dll", found["warnings"][0])
 
     def test_rwfind_json_context_reports_profile_provenance(self):
         result = self.tool("rwfind", "--json", "--context", self.target)

@@ -14,6 +14,7 @@
       ]
     }
   },
+  "source_packages": ["author.extra"],
   "templates": {
     "thing-comp": {
       "file": "comp.cs",

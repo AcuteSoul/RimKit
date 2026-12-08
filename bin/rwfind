@@ -26,6 +26,7 @@ from pathlib import Path
 from lxml import etree
 from rwprofile import CONFIG, WORKSHOP, Profile, read_xml
 import rwenv
+import rwsources
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence
 
 HOME = os.path.expanduser("~")  # only shortens displayed paths
@@ -33,9 +34,11 @@ ENV = rwenv.environment()
 GAME = str(ENV.game)
 KIT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 DECOMP = os.environ.get("RIMWORLD_DECOMP", f"{KIT}/decomp/Assembly-CSharp")
-ExtraMod_SRC = f"{GAME}/Mods/extra/1.6/Source"
-CS_ROOTS = [DECOMP, ExtraMod_SRC]
-DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs") + [f"{GAME}/Mods/extra/1.6/Defs"]
+# Filled by configure_sources() from rwsources: the decompiled game plus the
+# Source/ and Defs/ folders of the configured source packages (ExtraMod by default).
+PACKAGES = []
+CS_ROOTS = [DECOMP]
+DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs")
 CAP = 90
 ILSPY = rwenv.ilspycmd()
 ILSPY_ENV = rwenv.ilspy_env()
@@ -187,6 +190,7 @@ def source_results(operation, rows, profile=None):
             if expected is not None and (number > len(lines) or lines[number - 1] != expected):
                 raise LookupFailure("stale_index", f"source changed during lookup: {path}")
             fields["line"] = number
+        row.update(package_fields(path))
         results.append(with_evidence(row, provenance(
             operation, row.get("source_kind", source_kind(path)), path, digest, **fields)))
     return results
@@ -225,7 +229,7 @@ def json_type(arg):
                                "declaration": declaration, "chain": [item[0] for item in ch]})]
         digest = sha256(raw)
         rows.extend(with_evidence(
-            {**row, "file": path, "line": number, "source_kind": kind},
+            {**row, "file": path, "line": number, "source_kind": kind, **package_fields(path)},
             provenance(operation, kind, path, digest, line=number))
             for number, row in matches)
     if not rows:
@@ -252,15 +256,29 @@ def fuzzy(sub, locations=None):
     return sorted(names, key=lambda name: (len(name), name))
 
 
+def configure_sources(explicit=()):
+    """Add the Source/ and Defs/ folders of the configured source packages."""
+    global PACKAGES, CS_ROOTS, DEF_ROOTS
+    PACKAGES = rwsources.resolve(explicit)
+    CS_ROOTS = [DECOMP, *(str(p) for package in PACKAGES for p in package.sources)]
+    DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs") + [
+        str(p) for package in PACKAGES for p in package.defs]
+    return [warning for package in PACKAGES for warning in package.warnings]
+
+
 def source_kind(path):
     resolved = os.path.realpath(path)
     decomp = os.path.realpath(DECOMP)
-    extra_source = os.path.realpath(ExtraMod_SRC)
     if resolved == decomp or resolved.startswith(decomp + os.sep):
         return "decomp"
-    if resolved == extra_source or resolved.startswith(extra_source + os.sep):
-        return "extra_source"
+    if rwsources.owner(path, PACKAGES):
+        return "package_source"
     return "source"
+
+
+def package_fields(path):
+    package = rwsources.owner(path, PACKAGES)
+    return {"package": package} if package else {}
 
 
 def load_profile():
@@ -314,10 +332,7 @@ def cmd_tag(tag):
 
 
 def source_dirs(mod, folders):
-    return list(dict.fromkeys(
-        p for folder in [mod.path, *folders]
-        for name in ("Source", "src", "Sources") if (p := folder / name).is_dir()
-    ))
+    return rwsources.source_dirs(mod.path, folders)
 
 
 def scoped(args):
@@ -636,6 +651,16 @@ def main():
     json_output = "--json" in a
     if json_output:
         a = [arg for arg in a if arg != "--json"]
+    try:
+        a, explicit = rwsources.split_args(a)
+    except ValueError as exc:
+        if json_output:
+            return emit(error("rwfind", "invalid_input", str(exc)), 2)
+        sys.exit(f"FAIL {exc}")
+    warnings = configure_sources(explicit)
+    if not json_output:
+        for warning in warnings:
+            print(f"warning: {warning}", file=sys.stderr)
     if a in (["--help"], ["-h"]) or not a and not json_output:
         print(__doc__)
         return 0 if a else 2
@@ -660,6 +685,9 @@ def main():
                 fields["input_path"] = str(Path(a[1]).expanduser().resolve())
             payload = error(operation, getattr(exc, "status", "tool_failure"), str(exc),
                             unknowns=["lookup did not establish a result"], **fields)
+        if warnings:
+            payload["warnings"] = [*payload.get("warnings", []), *warnings]
+        payload["source_packages"] = [package.id for package in PACKAGES if package.found]
         return emit(payload)
     if a[0] in ("--context", "--in", "--dll", "--signature"):
         try:

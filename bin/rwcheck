@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """rwcheck: mechanical checks for RimWorld 1.6 mod code. Exit 0 = pass, 1 = fail.
 
-  rwcheck cs <file.cs|dir> [--extra]   compile against Assembly-CSharp, Unity, Harmony (+ExtraMod)
+  rwcheck cs <file.cs|dir> [--with-source PKG]  compile against Assembly-CSharp, Unity, Harmony
+                                     (+ DLLs of mod PKG; --extra = --with-source author.extra)
   rwcheck def <file.xml>             Defs file: well-formed, known tags, ParentName/refs exist
   rwcheck patch <file.xml>           Check common operations and XPath against raw Def XML
   rwcheck csproj <Source/x.csproj>   build an existing mod project
   rwcheck mod <ModDir>               About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
 
-Default XML corpus: Core + DLCs + ExtraMod. Set RIMWORLD_MODSCONFIG (or use
+Default XML corpus: Core + DLCs + source packages (rwsources.py; ExtraMod by default). Set RIMWORLD_MODSCONFIG (or use
 --profile PATH before the subcommand) to check the installed mods in that load
 order. Use --json for structured diagnostics and evidence. For patch history
 across a selected profile, add --history to replay installed patch files before
@@ -24,14 +25,13 @@ from pathlib import Path
 from lxml import etree
 from rwprofile import Profile, mod_assembly, read_xml
 import rwenv
+import rwsources
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence, with_levels
 
 ENV = rwenv.environment()
 GAME = str(ENV.game)
 MANAGED = str(ENV.managed_dir)
 HARMONY_PACKAGE = "brrainz.harmony"
-ExtraMod_DLL = f"{GAME}/Mods/extra/1.6/Assemblies/Extra.dll"
-ExtraMod_DEFS = f"{GAME}/Mods/extra/1.6/Defs"
 DOTNET = rwenv.dotnet()
 
 CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
@@ -53,6 +53,7 @@ CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
 """
 
 json_output = False
+source_config = None  # --profile or RIMWORLD_MODSCONFIG; source packages resolve against it
 json_operation = None
 selected_profile = None
 
@@ -158,11 +159,30 @@ def harmony_dll():
     return mod_assembly(HARMONY_PACKAGE, "0Harmony.dll", env=ENV)
 
 
+def package_references(explicit):
+    """DLLs of the explicitly requested source packages, minus ones RimKit pins itself."""
+    pinned = {"assembly-csharp.dll", "0harmony.dll"}
+    refs = []
+    for package in rwsources.resolve(explicit, config=source_config, include_defaults=False):
+        if not package.found:
+            fail(f"source package {package.id} is not installed", "source_missing")
+        for warning in package.warnings:
+            print(f"warning: {warning}", file=sys.stderr)
+        dlls = [path for path in package.assemblies if path.name.casefold() not in pinned]
+        if not dlls:
+            fail(f"source package {package.id} has no assemblies for this profile", "source_missing")
+        refs.extend(dlls)
+    return refs
+
+
 def cmd_cs(args):
-    extra = "--extra" in args
+    try:
+        args, explicit = rwsources.split_args(args)
+    except ValueError as exc:
+        fail(str(exc))
     src = [a for a in args if not a.startswith("--")]
     if not src: fail("no file")
-    if json_output and any(arg.startswith("--") and arg != "--extra" for arg in args):
+    if json_output and any(arg.startswith("--") for arg in args):
         fail("unknown cs option")
     files = []
     for s in src:
@@ -177,16 +197,17 @@ def cmd_cs(args):
             "UnityEngine.TextRenderingModule")]
         harmony = harmony_dll()
         refs.append(harmony or Path(f"{HARMONY_PACKAGE} (not installed)/0Harmony.dll"))
-        if extra:
-            refs.append(Path(ExtraMod_DLL))
+        refs.extend(package_refs := package_references(explicit))
         if missing := [str(path) for path in refs if not path.is_file()]:
             fail(f"missing compiler references: {', '.join(missing)}", "source_missing")
         dll_hashes = {str(path.resolve()): file_hash(path) for path in refs}
     else:
         harmony = harmony_dll()
+        package_refs = package_references(explicit)
     d = tempfile.mkdtemp(prefix="rwcheck-")
     try:
-        ref = f'<Reference Include="ExtraMod"><HintPath>{ExtraMod_DLL}</HintPath></Reference>' if extra else ""
+        ref = "\n    ".join(f'<Reference Include="{path.stem}"><HintPath>{path}</HintPath></Reference>'
+                            for path in package_refs)
         harmony_ref = f'<Reference Include="0Harmony"><HintPath>{harmony}</HintPath></Reference>' if harmony else ""
         open(d + "/t.csproj", "w").write(CSPROJ.format(m=MANAGED, harmony=harmony_ref, extra=ref))
         source_paths, inputs = {}, []
@@ -233,7 +254,8 @@ def game_data():
         files = [f for m in mods for f in m.files("Defs", "*.xml", profile.release, profile.active)]
     else:
         mods = []
-        roots = glob.glob(GAME + "/Data/*/Defs") + [ExtraMod_DEFS]
+        roots = glob.glob(GAME + "/Data/*/Defs") + [
+            str(path) for package in rwsources.resolve(config=source_config) for path in package.defs]
         files = [f for root in roots for f in sorted(glob.glob(root + "/**/*.xml", recursive=True))]
     read_files = []
     for f in files:
@@ -273,7 +295,7 @@ def cmd_def(args):
     own = {el.get("Name") for el in root if el.get("Name")} | {el.findtext("defName") for el in root}
     for el in root.iter():
         if isinstance(el.tag, str) and el.tag not in g["tags"] and el.tag != "Defs":
-            errs.append(f"unknown tag <{el.tag}> (never seen in game or ExtraMod defs)")
+            errs.append(f"unknown tag <{el.tag}> (never seen in game or source-package defs)")
     for el in root:
         if not isinstance(el.tag, str): continue
         p = el.get("ParentName")
@@ -813,6 +835,8 @@ def main():
     config = os.environ.get("RIMWORLD_MODSCONFIG")
     if args[:1] == ["--profile"] and len(args) >= 2:
         config, args = args[1], args[2:]
+    global source_config
+    source_config = config
     if len(args) < 2 or args[0] not in commands:
         if json_output:
             return emit(with_levels(error("rwcheck", "invalid_input", "expected a check and its input")), 2)
