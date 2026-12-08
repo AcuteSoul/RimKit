@@ -20,9 +20,8 @@
 `rwfind`:
 
 ```sh
-steamapps="${RIMWORLD_STEAMAPPS:-$HOME/.local/share/Steam/steamapps}"
-game="$steamapps/common/RimWorld"
-managed="$game/RimWorldLinux_Data/Managed"
+game="$(python3 bin/rwenv.py game)"           # RIMWORLD_GAME / RIMWORLD_STEAMAPPS / Steam
+managed="$(python3 bin/rwenv.py managed_dir)"
 assembly="$managed/Assembly-CSharp.dll"
 cache="$HOME/.cache/rimkit/decomp"
 

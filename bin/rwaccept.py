@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 from uuid import uuid4
+
+import rwenv
 from xml.etree import ElementTree
 
 from lxml import etree
@@ -493,11 +495,7 @@ def main():
                         "report": args.save_reload_report, "passed": False},
         "rwtest": None, "reasons": [], "artifacts": [], "unknowns": [],
     }
-    steamapps = Path(os.environ.get(
-        "RIMWORLD_STEAMAPPS",
-        Path.home() / ".local/share/Steam/steamapps",
-    )).expanduser()
-    game = steamapps / "common/RimWorld/RimWorldLinux"
+    game = rwenv.environment().executable
     if not manifest_path:
         report["unknowns"].append("build manifest was not supplied; loaded DLL provenance unchecked")
     try:

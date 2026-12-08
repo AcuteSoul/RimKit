@@ -34,7 +34,9 @@ writing. Match the type to the DLL selected by the test profile.
 - `rimplan.py validate PLAN --allowlist POLICY [--ownership OWNERSHIP]`  validate a typed XML/Def plan.
 - `rimallow.py --policy POLICY --path FILE`  check the write scope.
 - `rwbuild.py PROJECT --version VERSION --references LOCK --stage DIR`
-  deterministic C# build with pinned DLL hashes.
+  deterministic C# build with pinned DLL hashes. Create LOCK with
+  `rwbuild.py lock --profile MODSCONFIG --output references.json`.
+- `rimkit doctor`  shows the game, profile, Harmony and tools RimKit found, with fixes.
 - `rwtemplates.py TASK --version 1.6 --references LOCK` (C#) or
   `--mods-config MODSCONFIG` (XML)  route a task to a verified template and
   emit required lookup/check commands.

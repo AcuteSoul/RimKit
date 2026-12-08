@@ -22,7 +22,7 @@ remain blocked.
 RIMKIT_ROOT="$PWD" bin/rimcode mcp list
 bin/rwfind --context MOD --json
 test -f "$RIMWORLD_STEAMAPPS/common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll"
-bin/rimkit-index.py index_status --request '{"index":"/tmp/opencode/rimkit-a8-a9/index.json"}'
+bin/rimkit-index.py index_status --request '{"index":"'"$RIMKIT_SCRATCH"'/index.json"}'
 bin/rimrelease.py check /path/to/release --json
 ```
 
@@ -51,4 +51,4 @@ Pickle runtime are external blockers.
 * `opencode run` hangs in a script: it reads stdin until EOF without a
   terminal; add `</dev/null` or pipe the prompt in.
 * MCP `path is outside the RimKit allowlist`: place generated files under
-  `$RIMKIT_SCRATCH` (default `/tmp/opencode/rimkit`) or `$XDG_CACHE_HOME/rimkit`.
+  `$RIMKIT_SCRATCH` (default `<system temp>/rimkit`) or `$XDG_CACHE_HOME/rimkit`.

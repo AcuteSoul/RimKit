@@ -14,15 +14,18 @@ RUNS = os.path.join(KIT, "bench", ".runs")
 os.makedirs(RUNS, exist_ok=True)
 ROOT = tempfile.mkdtemp(prefix="run-", dir=RUNS)
 print(f"Run artifacts: {ROOT}", flush=True)
-HOME = os.path.expanduser("~")
-STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
-CORE = f"{STEAMAPPS}/common/RimWorld/Data/Core/Defs"
 CSDIR = os.path.join(ROOT, "cs")
 os.makedirs(CSDIR)
 shutil.copy(f"{KIT}/bench/cs/t.csproj", CSDIR)
 sys.path.insert(0, os.path.join(KIT, "bin"))
 import rwenv  # noqa: E402
+from rwprofile import mod_assembly  # noqa: E402
+ENV = rwenv.environment()
+CORE = f"{ENV.game}/Data/Core/Defs"
 DOTNET = rwenv.dotnet()
+# MSBuild reads these as $(Managed) and $(Harmony) in bench/cs/t.csproj.
+BUILD_ENV = {**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "Managed": str(ENV.managed_dir),
+             "Harmony": str(mod_assembly("brrainz.harmony", "0Harmony.dll", env=ENV) or "")}
 URL = "http://127.0.0.1:8080/v1/chat/completions"
 
 SYS = ("You are an expert RimWorld 1.6 modder. Answer with exactly one fenced code block "
@@ -113,7 +116,7 @@ def compile_cs(code):
         fh.write(code)
     p = subprocess.run([DOTNET, "build", "-nologo", "-v", "q", "-clp:NoSummary"],
                        cwd=CSDIR, capture_output=True, text=True, timeout=180,
-                       env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"})
+                       env=BUILD_ENV)
     errs = sorted({m.group(0) for m in re.finditer(r"error CS\d+: [^\[]+", p.stdout + p.stderr)})
     return (p.returncode == 0), ("ok" if p.returncode == 0 else "; ".join(errs[:2])[:200])
 

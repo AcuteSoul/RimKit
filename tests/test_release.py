@@ -11,9 +11,27 @@ ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "bin/rimrelease.py"
 SERVER = ROOT / "bin/rimkit-mcp"
 
+SCRATCH = None
+_SCRATCH_DIR = None
+_PREVIOUS_SCRATCH = None
+
+
 def setUpModule():
-    # Fixtures write below fixed MCP-allowlisted scratch roots; create them on a fresh machine.
-    os.makedirs("/tmp/opencode/rimkit-a8-a9", exist_ok=True)
+    # Fixtures write below RIMKIT_SCRATCH, which MCP allows; a fresh temporary
+    # root per run keeps the tests independent of machine-specific paths.
+    global SCRATCH, _SCRATCH_DIR, _PREVIOUS_SCRATCH
+    _SCRATCH_DIR = tempfile.TemporaryDirectory(prefix="rimkit-scratch-")
+    SCRATCH = _SCRATCH_DIR.name
+    _PREVIOUS_SCRATCH = os.environ.get("RIMKIT_SCRATCH")
+    os.environ["RIMKIT_SCRATCH"] = SCRATCH
+
+
+def tearDownModule():
+    if _PREVIOUS_SCRATCH is None:
+        os.environ.pop("RIMKIT_SCRATCH", None)
+    else:
+        os.environ["RIMKIT_SCRATCH"] = _PREVIOUS_SCRATCH
+    _SCRATCH_DIR.cleanup()
 
 
 class ReleaseTests(unittest.TestCase):
@@ -39,7 +57,7 @@ class ReleaseTests(unittest.TestCase):
         return result, json.loads(result.stdout)
 
     def test_valid_package_and_deterministic_manifest(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a8-a9") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             package = self.make_package(Path(name))
             first = Path(name) / "one.json"
             second = Path(name) / "two.json"
@@ -53,7 +71,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_metadata_and_layout_failures(self):
         cases = []
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a8-a9") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             base = Path(name)
             package = self.make_package(base)
             (package / "About" / "About.xml").unlink()
@@ -83,7 +101,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertTrue(any(expected in error for error in report.get("errors", [])))
 
     def test_files_dlls_symlink_and_read_only(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a8-a9") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             package = self.make_package(Path(name))
             before = {path.relative_to(package): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in package.rglob("*") if path.is_file()}
@@ -104,7 +122,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(any("symlink" in error for error in report["errors"]))
 
     def test_diff_added_removed_and_changed(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a8-a9") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             root = Path(name)
             previous = self.make_package(root / "previous")
             current = self.make_package(root / "current")
@@ -120,7 +138,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(report["diff"]["metadata_changes"], {})
 
     def test_duplicate_package_metadata_is_rejected(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a8-a9") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             package = self.make_package(Path(name))
             duplicate = package / "1.6" / "About"
             duplicate.mkdir()
@@ -132,7 +150,7 @@ class ReleaseTests(unittest.TestCase):
                                 for error in report["errors"]))
 
     def test_mcp_check_release_is_read_only(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a8-a9") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             package = self.make_package(Path(name))
             before = sorted(path.relative_to(package).as_posix() for path in package.rglob("*"))
             requests = [

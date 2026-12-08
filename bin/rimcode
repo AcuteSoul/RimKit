@@ -2,11 +2,20 @@
 set -eu
 
 RIMKIT_ROOT="$(CDPATH='' cd -- "$(dirname -- "$(realpath -- "$0")")/.." && pwd)"
-RIMWORLD_STEAMAPPS="${RIMWORLD_STEAMAPPS:-$HOME/.local/share/Steam/steamapps}"
-RIMWORLD_STEAMAPPS="$(realpath -m -- "$RIMWORLD_STEAMAPPS")"
+# Make explicit locations absolute so they survive OpenCode's working directory.
+for name in RIMWORLD_GAME RIMWORLD_STEAMAPPS RIMWORLD_WORKSHOP RIMWORLD_DATA RIMWORLD_MODSCONFIG; do
+    eval "value=\${$name:-}"
+    if [ -n "$value" ]; then
+        value="$(realpath -m -- "$value")"
+        eval "$name=\$value"
+        export "$name"
+    fi
+done
 RIMWORLD_DECOMP="${RIMWORLD_DECOMP:-$RIMKIT_ROOT/decomp/Assembly-CSharp}"
 RIMWORLD_DECOMP="$(realpath -m -- "$RIMWORLD_DECOMP")"
-export RIMKIT_ROOT RIMWORLD_STEAMAPPS RIMWORLD_DECOMP
+# OpenCode's sandbox allows /tmp/opencode; keep generated files there by default.
+RIMKIT_SCRATCH="${RIMKIT_SCRATCH:-/tmp/opencode/rimkit}"
+export RIMKIT_ROOT RIMWORLD_DECOMP RIMKIT_SCRATCH
 export XDG_CONFIG_HOME="$RIMKIT_ROOT/oc-home"
 # Keep the small local model's context to RimKit's own rules: do not import
 # ~/.claude prompts and skills. Override with OPENCODE_DISABLE_CLAUDE_CODE=0.
@@ -15,10 +24,6 @@ export OPENCODE_DISABLE_CLAUDE_CODE="${OPENCODE_DISABLE_CLAUDE_CODE:-1}"
 # model catalog so offline starts do not wait on network retries.
 export OPENCODE_DISABLE_MODELS_FETCH="${OPENCODE_DISABLE_MODELS_FETCH:-1}"
 export PATH="$RIMKIT_ROOT/bin:$HOME/.local/bin:$PATH"
-if [ -n "${RIMWORLD_MODSCONFIG:-}" ]; then
-    RIMWORLD_MODSCONFIG="$(realpath -m -- "$RIMWORLD_MODSCONFIG")"
-    export RIMWORLD_MODSCONFIG
-fi
 
 if [ "${1:-}" = patch ]; then
     shift
@@ -30,6 +35,7 @@ if [ "${1:-}" = patch ]; then
     shift 3
     context=$(rwfind --context "$mod")
     hits=$(rwfind --in "$mod" -s "$term" 2>&1) || true
+    game_dll="$(python3 "$RIMKIT_ROOT/bin/rwenv.py" managed_dir)/Assembly-CSharp.dll"
 
     # The prompt goes through stdin: `opencode run` quotes and escapes a
     # multi-word argument, stdin reaches the model verbatim.
@@ -39,7 +45,7 @@ Target: $mod
 Search term: $term
 $context
 
-Game DLL: $RIMWORLD_STEAMAPPS/common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll
+Game DLL: $game_dll
 
 Start with these exact commands:
 rwfind --context \"$mod\"
@@ -50,7 +56,7 @@ $(printf '%s\n' "$hits" | head -n 8)
 
 Read the matched files and trace calls, including outside the target mod where needed. Before editing, give four file:line references in the transcript: caller, behavior owner, nearest existing patch, and invariant.
 For Harmony use rwfind --signature DLL Namespace.Type Member to confirm the declaring type and overload. Pass the DLL, type and member as three separate arguments, for example:
-rwfind --signature \"$RIMWORLD_STEAMAPPS/common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll\" RimWorld.Building_Door PawnCanOpen
+rwfind --signature \"$game_dll\" RimWorld.Building_Door PawnCanOpen
 Use rwfind --dll DLL Namespace.Type Member to read C#.
 For XML show the source Def and count matches of the XPath you change. Reuse successful lookups. Continue looking or report missing evidence if you cannot identify the owner. Extend the existing path; justify a new class or layer by a specific limit of that path."
     printf '%s\n' "$prompt" | opencode run "$@"

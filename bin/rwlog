@@ -14,10 +14,10 @@ RimDiag (event grouping, normalisation, category -> next check, impact ranking).
 A clean log is NOT proof the mod works. Always test in game.
 """
 import argparse, hashlib, os, re, sys
+import rwenv
 from rwjson import JsonArgumentParser, emit, envelope, error, provenance, sha256, with_evidence, with_levels
 
-HOME = os.path.expanduser("~")
-LOGDIR = f"{HOME}/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios"
+LOGDIR = str(rwenv.environment().log_dir)  # RIMWORLD_DATA or the platform default
 
 HEAD = re.compile(
     r"(?:\b[\w.]*Exception\b|^Error\b|^\[?(?:ERROR|FATAL)\b|\bConfig error\b|Could not (?:resolve|load|find|instantiate)|"

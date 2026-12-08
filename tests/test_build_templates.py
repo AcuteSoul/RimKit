@@ -109,6 +109,36 @@ def fixture_project(folder, framework, extra=""):
     return project
 
 
+def fixture_install(folder, dll_source, game_dlls, harmony="workshop"):
+    """A Steam-like game layout with mods; DLL bytes come from DLL_SOURCE."""
+    steamapps = folder / "steamapps"
+    game = steamapps / "common/RimWorld"
+    managed = game / "RimWorldLinux_Data/Managed"
+    managed.mkdir(parents=True)
+    for name in game_dlls:
+        shutil.copyfile(dll_source / name, managed / name)
+    homes = {"ludeon.rimworld": game / "Data/Core",
+             "brrainz.harmony": (steamapps / "workshop/content/294100/123" if harmony == "workshop"
+                                 else game / "Mods/Harmony"),
+             "author.extra": game / "Mods/extra"}
+    for package, mod in homes.items():
+        (mod / "About").mkdir(parents=True)
+        (mod / "About/About.xml").write_text(
+            f"<ModMetaData><packageId>{package}</packageId></ModMetaData>", encoding="utf-8")
+    for package, name in (("brrainz.harmony", "0Harmony.dll"), ("author.extra", "Extra.dll")):
+        (homes[package] / "1.6/Assemblies").mkdir(parents=True)
+        shutil.copyfile(dll_source / name, homes[package] / "1.6/Assemblies" / name)
+    config = folder / "ModsConfig.xml"
+    config.write_text("<ModsConfigData><version>1.6.4630 rev467</version><activeMods>"
+                      + "".join(f"<li>{package}</li>" for package in homes)
+                      + "</activeMods></ModsConfigData>", encoding="utf-8")
+    return steamapps, config, homes
+
+
+def lock_command(config, output, *extra):
+    return [sys.executable, BIN / "rwbuild.py", "lock", "--profile", config, "--output", output, *extra]
+
+
 def build_command(project, version, lock, stage, dotnet):
     return [sys.executable, BIN / "rwbuild.py", project, "--version", version,
             "--references", lock, "--stage", stage, "--dotnet", dotnet]
@@ -184,6 +214,18 @@ class BuildTests(unittest.TestCase):
         self.assertIn("staging manifest differs in compiler_sources, mod_dll", changed.stderr)
         self.assertEqual(receipt_path.read_bytes(), before)
         self.assertEqual(digest(dll), manifest["mod_dll"]["sha256"])
+
+    def test_build_with_generated_lock(self):
+        steamapps, config, _ = fixture_install(self.folder / "install", self.dlls,
+                                               [n for n in self.profile["dlls"] if n != "0Harmony.dll"])
+        env = {**environment(self.folder), "RIMWORLD_STEAMAPPS": str(steamapps)}
+        generated = invoke(lock_command(config, self.lock), self.folder, env)
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.stage / "manifest.json").read_text())
+        self.assertEqual(Path(manifest["input_dlls"]["0Harmony.dll"]["path"]),
+                         (steamapps / "workshop/content/294100/123/1.6/Assemblies/0Harmony.dll").resolve())
 
     def test_wrong_framework(self):
         self.project.write_text(project_text("net48"), encoding="utf-8")
@@ -357,3 +399,76 @@ class RoutingTests(unittest.TestCase):
             result = self.route("patch-replace", "--mods-config", self.config)
             self.assertIn("ModsConfig version must be 1.6", result.stderr)
             self.assertNotEqual(result.returncode, 0)
+
+
+class LockTests(unittest.TestCase):
+    """rwbuild.py lock writes pins from the installed game and profile; no .NET needed."""
+
+    def setUp(self):
+        self.folder = temporary(self)
+        self.names = CATALOG["profiles"]["1.6"]["dlls"]
+        source = self.folder / "source"
+        source.mkdir()
+        for name in [*self.names, "Extra.dll"]:
+            (source / name).write_bytes(name.encode())
+        self.steamapps, self.config, self.homes = fixture_install(
+            self.folder, source, [n for n in self.names if n != "0Harmony.dll"])
+        self.output = self.folder / "references.json"
+
+    def lock(self, *extra, env=None):
+        environ = {key: value for key, value in environment(self.folder).items()
+                   if not key.startswith("RIMWORLD_")}
+        environ.update({"RIMWORLD_STEAMAPPS": str(self.steamapps), **(env or {})})
+        return invoke(lock_command(self.config, self.output, *extra), self.folder, environ)
+
+    def test_generated_lock_pins_game_and_profile_dlls(self):
+        result = self.lock("--mod", "author.extra=Extra.dll")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(self.output))
+        lock = json.loads(self.output.read_text())
+        self.assertEqual(lock["game_version"], "1.6")
+        self.assertEqual(set(lock["dlls"]), {*self.names, "Extra.dll"})
+        managed = self.steamapps / "common/RimWorld/RimWorldLinux_Data/Managed"
+        expected = {name: managed / name for name in self.names if name != "0Harmony.dll"}
+        expected["0Harmony.dll"] = self.homes["brrainz.harmony"] / "1.6/Assemblies/0Harmony.dll"
+        expected["Extra.dll"] = self.homes["author.extra"] / "1.6/Assemblies/Extra.dll"
+        for name, path in expected.items():
+            self.assertEqual(lock["dlls"][name], {"path": str(path.resolve()), "sha256": digest(path)})
+        sys.path.insert(0, str(BIN))
+        try:
+            import rwbuild
+        finally:
+            sys.path.remove(str(BIN))
+        self.assertEqual(set(rwbuild.pinned_dlls(self.output, CATALOG["profiles"]["1.6"])), set(lock["dlls"]))
+
+    def test_direct_game_path_and_relative_lock(self):
+        game = self.steamapps / "common/RimWorld"
+        local = game / "Mods/Harmony"
+        shutil.move(self.homes["brrainz.harmony"], local)
+        result = self.lock("--relative", env={"RIMWORLD_GAME": str(game), "RIMWORLD_STEAMAPPS": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lock = json.loads(self.output.read_text())
+        self.assertEqual(lock["dlls"]["0Harmony.dll"]["path"],
+                         os.path.relpath(local / "1.6/Assemblies/0Harmony.dll", self.folder))
+        self.assertFalse(any(Path(row["path"]).is_absolute() for row in lock["dlls"].values()))
+
+    def test_inactive_harmony_is_rejected(self):
+        self.config.write_text(self.config.read_text().replace("<li>brrainz.harmony</li>", ""),
+                               encoding="utf-8")
+        result = self.lock()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("brrainz.harmony is not active", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_game_dll_names_the_variables(self):
+        (self.steamapps / "common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll").unlink()
+        result = self.lock()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("RIMWORLD_GAME", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_wrong_profile_version(self):
+        self.config.write_text(self.config.read_text().replace("1.6.4630", "1.5.4409"), encoding="utf-8")
+        result = self.lock()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("expected 1.6", result.stderr)

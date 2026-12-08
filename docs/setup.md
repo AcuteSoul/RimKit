@@ -55,14 +55,54 @@ bin/rimcode run "..."             # default agent rimmod, model llama/qwen38-27b
 
 ## Paths
 
+All tools resolve the game and user data in one place, `bin/rwenv.py`.
+`python3 bin/rwenv.py` prints the result; `bin/rimkit doctor` also checks it.
+First match wins:
+
+1. `RIMWORLD_GAME`: the game folder itself (Steam, GOG, DRM-free, any disk);
+2. `RIMWORLD_STEAMAPPS`: a Steam library; the game is `common/RimWorld`;
+3. the platform's Steam libraries (Linux `~/.local/share/Steam`,
+   `~/.steam/steam`, Flatpak; Windows `Program Files (x86)/Steam`; macOS
+   `~/Library/Application Support/Steam`) and every library listed in their
+   `libraryfolders.vdf`.
+
+`RIMWORLD_WORKSHOP` overrides the Workshop folder (default
+`<library>/workshop/content/294100`, none for a non-Steam game).
+`RIMWORLD_DATA` overrides the user data folder with `Config`, `Saves` and
+`Player.log`; `RIMWORLD_MODSCONFIG` picks one `ModsConfig.xml`. The game
+layout (`RimWorldLinux_Data`, `RimWorldWin64_Data`, `RimWorldMac.app`) is
+detected from the files present. Dependencies such as Harmony are found by
+`packageId` (`brrainz.harmony`) in the active profile, in `Mods/` or the
+Workshop, not by a Workshop ID.
+
 ```sh
-export RIMWORLD_STEAMAPPS="$HOME/.local/share/Steam/steamapps"
-export RIMWORLD_DECOMP="$HOME/.local/share/rimkit/decomp/Assembly-CSharp"
-export RIMWORLD_MODSCONFIG="$HOME/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml"
 export PATH="$PWD/bin:$PATH"
 export RIMKIT_ROOT="$PWD"
-export XDG_CACHE_HOME="$HOME/.cache"
+# only when the defaults do not find the game or its data:
+# export RIMWORLD_GAME="/path/to/RimWorld"
+# export RIMWORLD_DATA="/path/to/RimWorld by Ludeon Studios"
+export RIMWORLD_DECOMP="$HOME/.local/share/rimkit/decomp/Assembly-CSharp"
+rimkit doctor
 ```
+
+Install Python dependencies with `python3 -m pip install -r requirements.txt`.
+
+## Reference lock for C# builds
+
+`rwbuild.py` builds only against pinned DLLs. Generate the lock from the
+installed game and a profile instead of writing JSON by hand:
+
+```sh
+rwbuild.py lock --profile "$RIMWORLD_MODSCONFIG" --output references.json \
+    [--mod author.extra=Extra.dll] [--relative]
+rwbuild.py Source/MyMod.csproj --version 1.6 --references references.json --stage /tmp/mymod-stage
+```
+
+The lock pins `Assembly-CSharp.dll` and the Unity modules from the game's
+`Managed` folder and `0Harmony.dll` of the active `brrainz.harmony`, each with
+SHA-256. `--mod PACKAGE[=File.dll]` adds DLLs of another active mod.
+Regenerate the lock after a game or Harmony update: `rwbuild.py` refuses a
+lock whose hashes no longer match.
 
 ## Environment
 
@@ -76,15 +116,15 @@ The local MCP server is stdio-only. The smoke path is:
 
 ```sh
 bin/rimcode mcp list
-bin/rimkit-index.py index_build --request '{"assemblies":[],"metadata_indexes":[],"output":"/tmp/opencode/rimkit-a8-a9/index.json"}'
-bin/rimkit-index.py graph_query --request '{"index":"/tmp/opencode/rimkit-a8-a9/index.json","query":"Fixture"}'
+bin/rimkit-index.py index_build --request '{"assemblies":[],"metadata_indexes":[],"output":"'"$RIMKIT_SCRATCH"'/index.json"}'
+bin/rimkit-index.py graph_query --request '{"index":"'"$RIMKIT_SCRATCH"'/index.json","query":"Fixture"}'
 bin/rimkit-index.py build_context_pack --request '{"query":"Fixture","max_bytes":4096}'
 ```
 
 `RIMWORLD_MODSCONFIG` selects the 1.6 profile, and `RIMKIT_ROOT` must contain
 `bin/rimkit-mcp`. MCP stdout is JSON-RPC only. Generated indexes, reports,
 scratch packages and receipts belong under `$RIMKIT_SCRATCH` (default
-`/tmp/opencode/rimkit`) or the cache directory, never in Git. The MCP server
+`<system temp>/rimkit`; `rimcode` uses `/tmp/opencode/rimkit` for OpenCode) or the cache directory, never in Git. The MCP server
 accepts paths below `$RIMKIT_SCRATCH`, `$XDG_CACHE_HOME/rimkit` and, for
 existing reports, the older `/tmp/opencode/rimkit-a4-a6`, `-a7-*` and `-a8-a9`. Pickle runtime is installed separately:
 the reference assembly does not provide `RimWorks.Pickle.dll` at runtime.
@@ -94,4 +134,4 @@ it.
 
 For local examples, use the active profile and installed local Mods; add the
 Workshop root and ExtraMod `Mods/extra/1.6/Source` explicitly when needed. Generated
-A7 indexes and reports belong under `/tmp/opencode/rimkit-a7-complete/`.
+A7 indexes and reports belong under `$RIMKIT_SCRATCH`.

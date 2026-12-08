@@ -26,7 +26,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 from lxml import etree
-from rwprofile import CONFIG, GAME, Profile, package_ids
+from rwprofile import CONFIG, ENV, GAME, Profile, package_ids
 from rwaccept import installed_version, isolated_mod_order, log_game_version, pickle_verdict, verify_log
 from rwjson import (JsonArgumentParser, emit, envelope, error, file_hash,
                     profile_provenance, provenance, sha256,
@@ -161,7 +161,7 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
     log = directory / "Player.log"
     config = directory / "Config/ModsConfig.xml"
     link = None
-    cmd = [str(GAME / "RimWorldLinux"), f"-savedatafolder={directory}", "-logFile", str(log)]
+    cmd = [str(ENV.executable), f"-savedatafolder={directory}", "-logFile", str(log)]
     if args.pickle is not None:
         reports = directory / "pickle"
         cmd.extend([f"-pickle-run={args.pickle}", f"-pickle-report-dir={reports}", "-pickle-no-http"])
@@ -396,11 +396,11 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise ValueError("another rwtest run is using this cache") from exc
-            executable = GAME / "RimWorldLinux"
+            executable = ENV.executable
             release, installed = installed_version(executable)
             if release != args.version:
                 raise ValueError(f"installed runtime {installed!r} does not match {args.version}")
-            check = subprocess.run(["pgrep", "-x", "RimWorldLinux"], capture_output=True)
+            check = subprocess.run(["pgrep", "-x", ENV.process_name], capture_output=True)
             if check.returncode == 0:
                 raise ValueError("RimWorld is running. Close it before starting an isolated test.")
             if check.returncode != 1:

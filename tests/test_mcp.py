@@ -12,9 +12,27 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "bin/rimkit-mcp"
 
+SCRATCH = None
+_SCRATCH_DIR = None
+_PREVIOUS_SCRATCH = None
+
+
 def setUpModule():
-    # Fixtures write below fixed MCP-allowlisted scratch roots; create them on a fresh machine.
-    os.makedirs("/tmp/opencode/rimkit-a4-a6", exist_ok=True)
+    # Fixtures write below RIMKIT_SCRATCH, which MCP allows; a fresh temporary
+    # root per run keeps the tests independent of machine-specific paths.
+    global SCRATCH, _SCRATCH_DIR, _PREVIOUS_SCRATCH
+    _SCRATCH_DIR = tempfile.TemporaryDirectory(prefix="rimkit-scratch-")
+    SCRATCH = _SCRATCH_DIR.name
+    _PREVIOUS_SCRATCH = os.environ.get("RIMKIT_SCRATCH")
+    os.environ["RIMKIT_SCRATCH"] = SCRATCH
+
+
+def tearDownModule():
+    if _PREVIOUS_SCRATCH is None:
+        os.environ.pop("RIMKIT_SCRATCH", None)
+    else:
+        os.environ["RIMKIT_SCRATCH"] = _PREVIOUS_SCRATCH
+    _SCRATCH_DIR.cleanup()
 
 
 class McpTests(unittest.TestCase):
@@ -130,7 +148,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(content["result"]["results"][0]["status"], "collected")
 
     def test_fixture_plan_dry_run_apply_and_rollback(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a4-a6") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             root = Path(name)
             target = root / "owned.txt"
             target.write_text("old")

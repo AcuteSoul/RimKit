@@ -48,10 +48,11 @@ Details, versions and paths are in [docs/setup.md](docs/setup.md).
 ```sh
 export RIMKIT_ROOT="$PWD"
 export PATH="$RIMKIT_ROOT/bin:$PATH"
-export RIMWORLD_STEAMAPPS="$HOME/.local/share/Steam/steamapps"
-export RIMWORLD_MODSCONFIG="$HOME/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml"
+# Only needed when the defaults below do not find your game, e.g. a non-Steam install:
+# export RIMWORLD_GAME="/path/to/RimWorld"
 export RIMWORLD_DECOMP="$HOME/.cache/rimkit/decomp/<snapshot>/Assembly-CSharp"   # see docs/decompilation.md
 
+rimkit doctor                             # what was found, what is missing, how to fix it
 rwfind --context your.package.id          # MOD arguments are packageIds
 rwfind Building_Door.PawnCanOpen
 rwcheck mod /path/to/your/mod
@@ -61,12 +62,15 @@ python3 -m unittest discover -s tests     # tool tests, no game required
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RIMWORLD_STEAMAPPS` | `~/.local/share/Steam/steamapps` | Steam library with `common/RimWorld` and Workshop content |
-| `RIMWORLD_MODSCONFIG` | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml` | selected load order / profile |
+| `RIMWORLD_GAME` | unset | the game folder itself (any store or location); wins over Steam |
+| `RIMWORLD_STEAMAPPS` | platform Steam libraries, incl. `libraryfolders.vdf` | Steam library with `common/RimWorld` and Workshop content |
+| `RIMWORLD_WORKSHOP` | `<library>/workshop/content/294100`; none without Steam | Workshop mods folder |
+| `RIMWORLD_DATA` | Linux `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios`, Windows `%USERPROFILE%/AppData/LocalLow/…`, macOS `~/Library/Application Support/RimWorld` | user data: `Config`, `Saves`, `Player.log` |
+| `RIMWORLD_MODSCONFIG` | `$RIMWORLD_DATA/Config/ModsConfig.xml` | selected load order / profile |
 | `RIMWORLD_DECOMP` | `$RIMKIT_ROOT/decomp/Assembly-CSharp` | ILSpy snapshot of `Assembly-CSharp.dll` |
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
 | `XDG_CACHE_HOME` | `~/.cache` | MCP audit, `rwtest` runs, reports |
-| `RIMKIT_SCRATCH` | `/tmp/opencode/rimkit` | generated indexes, reports and staging; accepted by MCP |
+| `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`rimcode`: `/tmp/opencode/rimkit`) | generated indexes, reports and staging; accepted by MCP |
 | `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` | `~/.dotnet/...`, then `PATH` | .NET host and ILSpy CLI |
 | `RIMKIT_MCP_APPROVAL_TOKEN` | unset | host token that allows MCP `apply`/`rollback` |
 
@@ -82,7 +86,9 @@ Python tools keep their `.py` suffix on `PATH` (`rimtrace.py`, not `rimtrace`).
 | `rwtest` | isolated game start (own savedata, ModsConfig, log); `--pickle`/`--expect` for scenarios |
 | `rimtrace.py` / `rimcode trace` | read-only task trace: context, scoped hits, unknown owner/caller |
 | `rwtemplates.py` | route a task to a template; C# needs `--references`, XML needs `--mods-config` |
-| `rwbuild.py` | deterministic C# build against a pinned DLL reference lock |
+| `rwbuild.py` | deterministic C# build against a pinned DLL reference lock; `rwbuild.py lock` generates the lock |
+| `rimkit doctor` | check Python, lxml, rg, .NET, ILSpy, game, profile, Harmony, decomp snapshot; `--json` |
+| `rwenv.py` | print the resolved game, Workshop, user data and scratch paths |
 | `rwstage.py` | package build output into a loadable 1.6 mod directory |
 | `rimallow.py` | allowlist/policy gate for write targets |
 | `rimplan.py` | validate a typed plan (evidence IDs, XPath, ownership, checks) |
@@ -113,11 +119,13 @@ rimapply.py apply validated-plan.json --report-dir /path/to/evidence
 ### Build, stage and acceptance
 
 `rwbuild.py` needs an explicit version-specific reference lock with paths and
-SHA-256 values for every DLL the compiler uses. Build staging holds only the
+SHA-256 values for every DLL the compiler uses; `rwbuild.py lock` writes it
+from the installed game and the active profile. Build staging holds only the
 mod DLL and `manifest.json`; `rwstage.py` combines it with the source mod into
 a loadable directory.
 
 ```sh
+rwbuild.py lock --profile "$RIMWORLD_MODSCONFIG" --output references-1.6.json
 rwbuild.py Source/Example.csproj --version 1.6 \
   --references references-1.6.json --stage /path/to/staging
 rwstage.py /path/to/staging --source-mod /path/to/source-mod \
@@ -184,7 +192,7 @@ See [docs/mcp.md](docs/mcp.md), [docs/mcp-tools.md](docs/mcp-tools.md),
 
 Generated files, game-derived data, local model state, reports, release
 manifests and build products stay outside Git, below `$RIMKIT_SCRATCH`
-(default `/tmp/opencode/rimkit`, an MCP-allowed root) or
+(default `<system temp>/rimkit`, an MCP-allowed root) or
 `$XDG_CACHE_HOME/rimkit/`. `decomp/`, `bench/.runs/`, `metadata/bin|obj` and
 OpenCode's `node_modules` are ignored.
 

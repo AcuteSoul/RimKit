@@ -22,15 +22,14 @@ from copy import deepcopy
 from pathlib import Path
 
 from lxml import etree
-from rwprofile import Profile, read_xml
+from rwprofile import Profile, mod_assembly, read_xml
 import rwenv
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence, with_levels
 
-HOME = os.path.expanduser("~")
-STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
-GAME = f"{STEAMAPPS}/common/RimWorld"
-MANAGED = f"{GAME}/RimWorldLinux_Data/Managed"
-HARMONY = f"{STEAMAPPS}/workshop/content/294100/2009463077/1.6/Assemblies/0Harmony.dll"
+ENV = rwenv.environment()
+GAME = str(ENV.game)
+MANAGED = str(ENV.managed_dir)
+HARMONY_PACKAGE = "brrainz.harmony"
 ExtraMod_DLL = f"{GAME}/Mods/extra/1.6/Assemblies/Extra.dll"
 ExtraMod_DEFS = f"{GAME}/Mods/extra/1.6/Defs"
 DOTNET = rwenv.dotnet()
@@ -47,7 +46,7 @@ CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
     <Reference Include="UnityEngine.CoreModule"><HintPath>{m}/UnityEngine.CoreModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.IMGUIModule"><HintPath>{m}/UnityEngine.IMGUIModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.TextRenderingModule"><HintPath>{m}/UnityEngine.TextRenderingModule.dll</HintPath></Reference>
-    <Reference Include="0Harmony"><HintPath>{h}</HintPath></Reference>
+    {harmony}
     {extra}
   </ItemGroup>
 </Project>
@@ -143,6 +142,22 @@ def report_build(proc, success, inputs, source_paths=None, dll_hashes=None):
         sys.exit(1)
 
 
+def harmony_dll():
+    """0Harmony.dll of brrainz.harmony from the active profile, wherever it is installed."""
+    config = Path(os.environ.get("RIMWORLD_MODSCONFIG") or ENV.mods_config)
+    selected = None
+    if config.is_file():
+        try:
+            selected = Profile(config)
+        except (OSError, ValueError, etree.XMLSyntaxError):
+            selected = None
+    if selected is not None and HARMONY_PACKAGE in selected.active:
+        found = mod_assembly(HARMONY_PACKAGE, "0Harmony.dll", profile=selected)
+        if found:
+            return found
+    return mod_assembly(HARMONY_PACKAGE, "0Harmony.dll", env=ENV)
+
+
 def cmd_cs(args):
     extra = "--extra" in args
     src = [a for a in args if not a.startswith("--")]
@@ -160,16 +175,20 @@ def cmd_cs(args):
         refs = [Path(MANAGED) / f"{name}.dll" for name in (
             "Assembly-CSharp", "UnityEngine.CoreModule", "UnityEngine.IMGUIModule",
             "UnityEngine.TextRenderingModule")]
-        refs.append(Path(HARMONY))
+        harmony = harmony_dll()
+        refs.append(harmony or Path(f"{HARMONY_PACKAGE} (not installed)/0Harmony.dll"))
         if extra:
             refs.append(Path(ExtraMod_DLL))
         if missing := [str(path) for path in refs if not path.is_file()]:
             fail(f"missing compiler references: {', '.join(missing)}", "source_missing")
         dll_hashes = {str(path.resolve()): file_hash(path) for path in refs}
+    else:
+        harmony = harmony_dll()
     d = tempfile.mkdtemp(prefix="rwcheck-")
     try:
         ref = f'<Reference Include="ExtraMod"><HintPath>{ExtraMod_DLL}</HintPath></Reference>' if extra else ""
-        open(d + "/t.csproj", "w").write(CSPROJ.format(m=MANAGED, h=HARMONY, extra=ref))
+        harmony_ref = f'<Reference Include="0Harmony"><HintPath>{harmony}</HintPath></Reference>' if harmony else ""
+        open(d + "/t.csproj", "w").write(CSPROJ.format(m=MANAGED, harmony=harmony_ref, extra=ref))
         source_paths, inputs = {}, []
         for i, f in enumerate(files):
             name = f"{i}_{os.path.basename(f)}"

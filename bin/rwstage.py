@@ -5,6 +5,7 @@ import argparse
 import ctypes
 from datetime import datetime, timezone
 import hashlib
+import os
 import json
 from pathlib import Path
 import re
@@ -59,7 +60,8 @@ def overlaps(first, second):
 
 
 def package_paths(args):
-    from rwprofile import CONFIG, DEFAULT_CONFIG, GAME, WORKSHOP
+    import rwenv
+    from rwprofile import CONFIG, DEFAULT_CONFIG, ENV
 
     staging = args.staging.expanduser().absolute()
     source = args.source_mod.expanduser().resolve()
@@ -67,10 +69,11 @@ def package_paths(args):
     if staging.is_symlink() or output.is_symlink():
         raise ValueError("staging and output directories must not be symlinks")
     staging, output = staging.resolve(), output.resolve()
-    default_steam = Path.home() / ".local/share/Steam/steamapps"
-    protected = (source, staging, GAME.resolve(), WORKSHOP.resolve(),
-                 (default_steam / "common/RimWorld").resolve(),
-                 (default_steam / "workshop/content/294100").resolve(),
+    # Also protect the standard installation if the process selected a fixture.
+    standard = rwenv.Environment.from_environ({k: v for k, v in os.environ.items()
+                                               if not k.startswith("RIMWORLD_")})
+    protected = (source, staging, *(p.resolve() for p in ENV.protected_roots),
+                 *(p.resolve() for p in standard.protected_roots),
                  CONFIG.resolve(), DEFAULT_CONFIG.parent.parent.resolve())
     if CONFIG.parent.name == "Config":
         protected += (CONFIG.parent.with_name("Saves").resolve(),)

@@ -94,11 +94,12 @@ def reject_symlinks(path, base):
 def protected_path(path):
     # Reuse the read-only profile's configured paths, and also protect the
     # standard installation if the current process selected a fixture.
-    from rwprofile import CONFIG, DEFAULT_CONFIG, GAME, WORKSHOP
+    import rwenv
+    from rwprofile import CONFIG, DEFAULT_CONFIG, ENV
 
-    default_steam = Path.home() / ".local/share/Steam/steamapps"
-    roots = (GAME, WORKSHOP, CONFIG, DEFAULT_CONFIG.parent.parent,
-             default_steam / "common/RimWorld", default_steam / "workshop/content/294100")
+    standard = rwenv.Environment.from_environ({k: v for k, v in os.environ.items()
+                                               if not k.startswith("RIMWORLD_")})
+    roots = (*ENV.protected_roots, CONFIG, DEFAULT_CONFIG.parent.parent, *standard.protected_roots)
     return (any(part.casefold() in PROTECTED for part in path.parts)
             or any(path.is_relative_to(root.resolve()) for root in roots))
 

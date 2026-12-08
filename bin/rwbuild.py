@@ -18,7 +18,7 @@ import rwenv
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "templates/catalog.json"
-GAME_VERSION = "1.6"
+GAME_VERSION = rwenv.GAME_VERSION
 DLL_NAME = re.compile(r"[A-Za-z0-9_.-]+\.dll", re.IGNORECASE)
 INCOMPATIBLE_DLLS = {"unitystubs.dll", "waylith.dll"}
 
@@ -293,7 +293,7 @@ def verify_stage(stage, manifest):
 
 def build(args, argv):
     require_version(args.version)
-    profile = read_json(CATALOG)["profiles"][GAME_VERSION]
+    profile = rwenv.version_profile(GAME_VERSION)
     project = args.project.resolve(strict=True)
     stage = args.stage.absolute()
     if project.suffix.lower() != ".csproj" or not project.is_file():
@@ -416,13 +416,118 @@ def build(args, argv):
     return stage / "manifest.json"
 
 
+HARMONY_PACKAGE = "brrainz.harmony"
+
+
+def mod_dlls(profile, spec):
+    """DLLs of an active mod: PACKAGE (all its Assemblies) or PACKAGE=File.dll."""
+    from rwprofile import package_id
+
+    package, _, filename = spec.partition("=")
+    package = package_id(package)
+    if package not in profile.active:
+        raise ValueError(f"{package} is not active in {profile.config}")
+    mod = profile.resolve(package)
+    found = {}
+    for folder in mod.folders(GAME_VERSION, profile.active):
+        for dll in sorted((folder / "Assemblies").glob("*.dll")):
+            if dll.is_file() and (not filename or dll.name.casefold() == filename.casefold()):
+                found.setdefault(dll.name, dll)
+    if not found:
+        raise ValueError(f"{package}: no {filename or 'DLL'} in the 1.6 Assemblies of {mod.path}")
+    return found
+
+
+def generate_lock(args):
+    """Write a reference lock from the installed game and the selected profile."""
+    from rwprofile import Profile, mod_assembly
+
+    require_version(args.version)
+    profile_constants = rwenv.version_profile(GAME_VERSION)
+    env = rwenv.environment()
+    config = (args.profile or env.mods_config).expanduser()
+    profile = Profile(config)
+    if profile.version != GAME_VERSION:
+        raise ValueError(f"profile {config} is for RimWorld {profile.version}, expected {GAME_VERSION}")
+    dlls = {}
+    for name in profile_constants["dlls"]:
+        if name == "0Harmony.dll":
+            if HARMONY_PACKAGE not in profile.active:
+                raise ValueError(f"{HARMONY_PACKAGE} is not active in {config}")
+            path = mod_assembly(HARMONY_PACKAGE, name, profile=profile, strict=True)
+            if path is None:
+                raise ValueError(f"{HARMONY_PACKAGE} is active but ships no 1.6 {name}")
+        else:
+            path = env.managed_dir / name
+            if not path.is_file():
+                raise ValueError(f"missing game DLL {path}; set RIMWORLD_GAME or RIMWORLD_STEAMAPPS")
+        dlls[name] = path
+    for spec in args.mod:
+        for name, path in mod_dlls(profile, spec).items():
+            if name.casefold() in {key.casefold() for key in dlls}:
+                raise ValueError(f"duplicate DLL name in lock: {name} ({path})")
+            dlls[name] = path
+    output = args.output.expanduser().absolute()
+    if not output.parent.is_dir():
+        raise ValueError(f"output parent must exist: {output.parent}")
+
+    def location(path):
+        path = path.resolve()
+        return os.path.relpath(path, output.parent) if args.relative else str(path)
+
+    lock = {
+        "game_version": GAME_VERSION,
+        "generated_by": "rwbuild.py lock",
+        "profile": str(config.resolve()),
+        "game": str(env.game),
+        "dlls": {name: {"path": location(path), "sha256": sha256(path)}
+                 for name, path in sorted(dlls.items(), key=lambda item: item[0].casefold())},
+    }
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=output.parent, prefix=".rwbuild-lock-",
+                                     suffix=".json", delete=False) as stream:
+        stream.write(json.dumps(lock, indent=2) + "\n")
+        pending = Path(stream.name)
+    try:
+        pinned_dlls(pending, profile_constants)
+        os.replace(pending, output)
+    finally:
+        pending.unlink(missing_ok=True)
+    return output
+
+
+def lock_main(argv):
+    parser = argparse.ArgumentParser(
+        prog="rwbuild.py lock",
+        description="Generate a reference lock (paths and SHA-256) from the installed game DLLs and "
+                    "the mods of a ModsConfig.xml profile. Game location comes from RIMWORLD_GAME, "
+                    "RIMWORLD_STEAMAPPS or the Steam default; Harmony is found by packageId.",
+    )
+    parser.add_argument("--profile", type=Path,
+                        help="ModsConfig.xml (default: RIMWORLD_MODSCONFIG or the game's own)")
+    parser.add_argument("--output", required=True, type=Path, help="lock file to write")
+    parser.add_argument("--version", default=GAME_VERSION, help=f"RimWorld version (only {GAME_VERSION})")
+    parser.add_argument("--mod", action="append", default=[], metavar="PACKAGE[=File.dll]",
+                        help="also pin DLLs of an active mod, e.g. author.extra=Extra.dll")
+    parser.add_argument("--relative", action="store_true",
+                        help="store DLL paths relative to the lock file")
+    args = parser.parse_args(argv)
+    try:
+        print(generate_lock(args))
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["lock"]:
+        return lock_main(argv[1:])
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog='Reference lock JSON: {"game_version":"1.6","dlls":{"Assembly-CSharp.dll":'
                '{"path":"relative/or/absolute/path/Assembly-CSharp.dll","sha256":"..."}, ...}}. '
-               'Use a version-specific lock from a known installation. The project must have a Git HEAD. '
+               'Generate it with: rwbuild.py lock --profile ModsConfig.xml --output references.json. The project must have a Git HEAD. '
                'The stage parent must exist. Reusing the same stage requires an identical manifest and DLL.',
     )
     parser.add_argument("project", type=Path)

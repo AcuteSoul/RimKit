@@ -43,6 +43,9 @@ class JsonFixture(unittest.TestCase):
             **os.environ, "HOME": str(self.root / "home"), "XDG_CACHE_HOME": str(self.root / "cache"),
             "PATH": f"{self.root}:{os.environ['PATH']}", "RIMWORLD_STEAMAPPS": str(self.root / "steam"),
             "RIMWORLD_MODSCONFIG": str(self.config), "RIMWORLD_DECOMP": str(self.root / "decomp"),
+            # Tool locations come from variables, so the fixture never depends on HOME.
+            "RIMKIT_DOTNET": str(self.root / "home/.dotnet/dotnet"),
+            "RIMKIT_ILSPYCMD": str(self.root / "home/.dotnet/tools/ilspycmd"),
         }
 
     def write(self, name, contents, executable=False):
@@ -86,7 +89,7 @@ class JsonFixture(unittest.TestCase):
         for name in ("Assembly-CSharp", "UnityEngine.CoreModule", "UnityEngine.IMGUIModule",
                      "UnityEngine.TextRenderingModule"):
             self.write(managed / f"{name}.dll", b"fixture assembly")
-        self.write("steam/workshop/content/294100/2009463077/1.6/Assemblies/0Harmony.dll", b"harmony")
+        self.write(self.game / "Mods/Harmony/1.6/Assemblies/0Harmony.dll", b"harmony")
         return compiler
 
     def fake_game(self):
@@ -219,6 +222,19 @@ class JsonContractTests(JsonFixture):
         stale = self.report("rwfind", "--json", "--dll", dll, "Fixture.Type", "Run",
                             status="stale_index", code=1)
         self.assertEqual(stale["evidence"], [])
+
+    def test_rwcheck_finds_harmony_by_package_id_in_workshop(self):
+        self.fake_compiler()
+        shutil.rmtree(self.game / "Mods/Harmony")
+        workshop = self.root / "steam/workshop/content/294100/987654"
+        self.write(workshop / "About/About.xml", "<ModMetaData><packageId>brrainz.harmony</packageId></ModMetaData>")
+        harmony = self.write(workshop / "1.6/Assemblies/0Harmony.dll", b"workshop harmony")
+        source = self.write("Widget.cs", "public class Widget {}\n")
+        report = self.report("rwcheck", "--json", "cs", source, status="compiled")
+        self.assertIn(str(harmony.resolve()), report["dll_hashes"])
+        shutil.rmtree(workshop)
+        report = self.report("rwcheck", "--json", "cs", source, status="source_missing", code=1)
+        self.assertIn("brrainz.harmony", report["error"])
 
     def test_rwcheck_compiler_success_and_failures(self):
         compiler = self.fake_compiler()

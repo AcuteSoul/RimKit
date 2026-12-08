@@ -28,9 +28,9 @@ from rwprofile import CONFIG, WORKSHOP, Profile, read_xml
 import rwenv
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence
 
-HOME = os.path.expanduser("~")
-STEAMAPPS = os.environ.get("RIMWORLD_STEAMAPPS", f"{HOME}/.local/share/Steam/steamapps")
-GAME = f"{STEAMAPPS}/common/RimWorld"
+HOME = os.path.expanduser("~")  # only shortens displayed paths
+ENV = rwenv.environment()
+GAME = str(ENV.game)
 KIT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 DECOMP = os.environ.get("RIMWORLD_DECOMP", f"{KIT}/decomp/Assembly-CSharp")
 ExtraMod_SRC = f"{GAME}/Mods/extra/1.6/Source"
@@ -332,7 +332,7 @@ def scoped(args):
             status = ("not_found" if "package not found" in str(exc) else
                       "ambiguous" if "ambiguous install" in str(exc) else "invalid_input")
             return error(operation, status, str(exc), unknowns=["target mod was not resolved"],
-                         **search_scope(args[1:], (Path(GAME) / "Data", Path(GAME) / "Mods", WORKSHOP),
+                         **search_scope(args[1:], tuple(ENV.mod_roots),
                                         profile=selected_profile))
     else:
         profile = Profile()
@@ -458,7 +458,7 @@ def scoped(args):
 
 
 def assembly_type(args, dll):
-    game_managed = Path(GAME) / "RimWorldLinux_Data/Managed"
+    game_managed = ENV.managed_dir
     refs = dll.parent if dll.parent == game_managed else game_managed
     result = subprocess.run([str(ILSPY), "--disable-updatecheck", "-r", str(refs), "-t", args[2], str(dll)],
                             capture_output=True, text=True, timeout=90, env=ILSPY_ENV)

@@ -52,6 +52,16 @@
 
 Основа всех остальных этапов: ни один инструмент не собирает пути сам.
 
+**Статус: сделано.** `rwenv.Environment` с `RIMWORLD_GAME`, `RIMWORLD_STEAMAPPS`
+(+ `libraryfolders.vdf`), `RIMWORLD_WORKSHOP`, `RIMWORLD_DATA`, раскладками
+Linux/Windows/macOS; инструменты и bench переведены на него; Harmony ищется
+по `packageId`; `rwbuild.py lock`; `rimkit doctor`; `requirements.txt`;
+тесты без `/tmp/opencode` и без путей из `HOME`. Отличия от плана:
+константы 1.6 остались в `templates/catalog.json` (читаются через
+`rwenv.version_profile()`), отдельный `profiles/1.6.json` не заведён;
+пути ExtraMod (`Mods/extra/1.6`) не трогались — это P7 на этапе 3; `pgrep` и
+`fcntl` — этап 6. Не проверено на живой установке игры.
+
 1. Расширить `rwenv.py` до объекта `Environment`: `RIMWORLD_GAME` (прямой
    путь, приоритетнее Steam), `RIMWORLD_STEAMAPPS`, `RIMWORLD_WORKSHOP`,
    `RIMWORLD_DATA` (Config, Saves, `Player.log`) и производные `managed_dir`,

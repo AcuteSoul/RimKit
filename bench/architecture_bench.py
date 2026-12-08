@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -16,6 +17,8 @@ from lxml import etree
 
 KIT = Path(__file__).resolve().parents[1]
 REPO = KIT.parent
+sys.path.insert(0, str(KIT / "bin"))
+import rwenv  # noqa: E402
 TASKS = {
     "reservation": (
         "mods/PrisonerDoorsAlways", "RespectsReservationsOf",
@@ -50,8 +53,7 @@ def git(*args, cwd=REPO):
 def independent_checks(name, changed, expected, tree, transcript, env, base):
     result = {"changed_files": changed, "accepted": False, "build": None, "game": None}
     if name == "reservation":
-        steam = Path(env.get("RIMWORLD_STEAMAPPS", Path.home() / ".local/share/Steam/steamapps"))
-        dll = steam / "common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll"
+        dll = rwenv.Environment.from_environ(env).managed_dir / "Assembly-CSharp.dll"
         digest = hashlib.sha256(dll.read_bytes()).hexdigest()
         result["accepted"] = (not changed and "Verse.AI.ReservationManager" in transcript
             and "private" in transcript and "Patch_PrisonerReservations" in transcript

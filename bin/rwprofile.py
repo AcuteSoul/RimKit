@@ -1,18 +1,20 @@
 """Read-only view of a RimWorld 1.6 mod profile and its source files."""
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from lxml import etree
 
+import rwenv
 
-STEAMAPPS = Path(os.environ.get("RIMWORLD_STEAMAPPS", Path.home() / ".local/share/Steam/steamapps"))
-GAME = STEAMAPPS / "common/RimWorld"
-WORKSHOP = STEAMAPPS / "workshop/content/294100"
-DEFAULT_CONFIG = Path.home() / ".config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml"
-CONFIG = Path(os.environ.get("RIMWORLD_MODSCONFIG", DEFAULT_CONFIG))
+
+# Paths come from rwenv; these names stay for the tools that import them.
+ENV = rwenv.environment()
+GAME = ENV.game
+WORKSHOP = ENV.workshop
+DEFAULT_CONFIG = ENV.default_mods_config
+CONFIG = ENV.mods_config
 
 
 def read_xml(path):
@@ -95,6 +97,48 @@ class Mod:
         return list(selected.values())
 
 
+def installed_mods(env=None):
+    """packageId -> installed copies under the game's Data, Mods and Workshop."""
+    installed = {}
+    for base in (env or ENV).mod_roots:
+        for folder in sorted(base.glob("*")):
+            if folder.name.startswith("_rwtest_") or not (folder / "About/About.xml").is_file():
+                continue
+            try:
+                mod = Mod.read(folder)
+            except (OSError, ValueError, etree.XMLSyntaxError):
+                continue
+            copies = installed.setdefault(mod.id, [])
+            if all(m.path.resolve() != folder.resolve() for m in copies):
+                copies.append(mod)
+    return installed
+
+
+def mod_assembly(package, filename, version=rwenv.GAME_VERSION, profile=None, env=None, strict=False):
+    """Path of FILENAME in the Assemblies of the installed mod PACKAGE, or None.
+
+    The mod is found by packageId wherever it is installed (Mods/ or Workshop),
+    and its load folders are evaluated for VERSION. With a profile, its
+    installed copies and active mods decide. Several copies that ship the file
+    are an error with ``strict``; otherwise the first in Data, Mods, Workshop
+    order wins.
+    """
+    package = package_id(package)
+    installed = profile.installed if profile is not None else installed_mods(env)
+    active = profile.active if profile is not None else {package}
+    found = []
+    for mod in installed.get(package, ()):
+        for folder in mod.folders(version, active):
+            candidate = folder / "Assemblies" / filename
+            if candidate.is_file():
+                found.append(candidate)
+                break
+    if strict and len(found) > 1:
+        raise ValueError(f"{package}: several installed copies ship {filename}: "
+                         + ", ".join(str(path) for path in found))
+    return found[0] if found else None
+
+
 class Profile:
     def __init__(self, config=CONFIG):
         self.config = Path(config)
@@ -106,18 +150,7 @@ class Profile:
         self.release = self.build.split()[0]
         self.version = ".".join(self.release.split(".")[:2])
         self.active = set(self.order)
-        self.installed = {}
-        for base in (GAME / "Data", GAME / "Mods", WORKSHOP):
-            for folder in sorted(base.glob("*")):
-                if folder.name.startswith("_rwtest_") or not (folder / "About/About.xml").is_file():
-                    continue
-                try:
-                    mod = Mod.read(folder)
-                except (OSError, ValueError, etree.XMLSyntaxError):
-                    continue
-                copies = self.installed.setdefault(mod.id, [])
-                if all(m.path.resolve() != folder.resolve() for m in copies):
-                    copies.append(mod)
+        self.installed = installed_mods()
 
     def resolve(self, target):
         path = Path(target).expanduser()

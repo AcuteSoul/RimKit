@@ -9,9 +9,27 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "bin/rimkit-index.py"
 
+SCRATCH = None
+_SCRATCH_DIR = None
+_PREVIOUS_SCRATCH = None
+
+
 def setUpModule():
-    # Fixtures write below fixed MCP-allowlisted scratch roots; create them on a fresh machine.
-    os.makedirs("/tmp/opencode/rimkit-a7-complete", exist_ok=True)
+    # Fixtures write below RIMKIT_SCRATCH, which MCP allows; a fresh temporary
+    # root per run keeps the tests independent of machine-specific paths.
+    global SCRATCH, _SCRATCH_DIR, _PREVIOUS_SCRATCH
+    _SCRATCH_DIR = tempfile.TemporaryDirectory(prefix="rimkit-scratch-")
+    SCRATCH = _SCRATCH_DIR.name
+    _PREVIOUS_SCRATCH = os.environ.get("RIMKIT_SCRATCH")
+    os.environ["RIMKIT_SCRATCH"] = SCRATCH
+
+
+def tearDownModule():
+    if _PREVIOUS_SCRATCH is None:
+        os.environ.pop("RIMKIT_SCRATCH", None)
+    else:
+        os.environ["RIMKIT_SCRATCH"] = _PREVIOUS_SCRATCH
+    _SCRATCH_DIR.cleanup()
 
 
 class A7Tests(unittest.TestCase):
@@ -21,7 +39,7 @@ class A7Tests(unittest.TestCase):
             text=True, capture_output=True, check=False)
 
     def test_def_links_preserve_resolution_states_and_provenance(self):
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode/rimkit-a7-complete") as name:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             root = Path(name)
             (root / "Defs").mkdir()
             source = root / "Defs/Test.xml"
