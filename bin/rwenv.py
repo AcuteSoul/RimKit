@@ -21,14 +21,17 @@ then ``PATH``.  When nothing exists the ``~/.dotnet`` path is returned so the
 caller's error names a concrete location.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 from typing import Optional
 
 
@@ -42,12 +45,16 @@ def _home():
     return Path(os.path.expanduser("~"))
 
 
+def _exe(name):
+    return name + ".exe" if os.name == "nt" else name
+
+
 def dotnet():
     """Path of the .NET host: RIMKIT_DOTNET, ~/.dotnet/dotnet, then PATH."""
     explicit = os.environ.get("RIMKIT_DOTNET")
     if explicit:
         return str(Path(explicit).expanduser())
-    legacy = _home() / ".dotnet/dotnet"
+    legacy = _home() / ".dotnet" / _exe("dotnet")
     if legacy.exists():
         return str(legacy)
     return shutil.which("dotnet") or str(legacy)
@@ -66,7 +73,7 @@ def ilspycmd():
     explicit = os.environ.get("RIMKIT_ILSPYCMD")
     if explicit:
         return Path(explicit).expanduser()
-    legacy = _home() / ".dotnet/tools/ilspycmd"
+    legacy = _home() / ".dotnet/tools" / _exe("ilspycmd")
     if legacy.exists():
         return legacy
     found = shutil.which("ilspycmd")
@@ -112,6 +119,11 @@ LAYOUTS = {
               "data": "RimWorldMac.app/Contents/Resources/Data",
               "process": "RimWorld by Ludeon Studios"},
 }
+
+
+# Content folders the game reads next to its executable. The macOS app bundle
+# may hold them inside RimWorldMac.app, so both places are probed.
+MACOS_BUNDLE = "RimWorldMac.app"
 
 
 def host_platform(value=None):
@@ -242,6 +254,19 @@ class Environment:
     def process_name(self):
         return LAYOUTS[self.layout]["process"]
 
+    def content_dir(self, name):
+        """``Data``, ``Mods`` or ``Version.txt`` of the installed game."""
+        direct = self.game / name
+        if self.layout == "macos" and not direct.exists():
+            bundled = self.game / MACOS_BUNDLE / name
+            if bundled.exists():
+                return bundled
+        return direct
+
+    @property
+    def version_file(self):
+        return self.content_dir("Version.txt")
+
     @property
     def player_log(self):
         return self.log_dir / "Player.log"
@@ -249,7 +274,7 @@ class Environment:
     @property
     def mod_roots(self):
         """Folders that hold mods, in the game's search order."""
-        roots = [self.game / "Data", self.game / "Mods"]
+        roots = [self.content_dir("Data"), self.content_dir("Mods")]
         return roots + ([self.workshop] if self.workshop else [])
 
     @property
@@ -264,6 +289,61 @@ class Environment:
                 "executable": str(self.executable), "process_name": self.process_name,
                 "player_log": str(self.player_log), "layout": self.layout, "platform": self.platform,
                 "sources": dict(self.sources)}
+
+
+def game_running(env=None):
+    """True when a RimWorld process of this layout runs; ValueError when unknown."""
+    env = env or environment()
+    try:
+        if env.platform == "windows":
+            image = LAYOUTS[env.layout]["process"]
+            result = subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {image}"],
+                                    capture_output=True, text=True, timeout=30)
+            if result.returncode != 0:
+                raise ValueError("tasklist could not establish whether RimWorld is running")
+            return f'"{image.casefold()}"' in result.stdout.casefold()
+        if env.layout == "macos":
+            # macOS truncates process names to 16 characters; match the bundle path.
+            argv = ["pgrep", "-f", f"{MACOS_BUNDLE}/Contents/MacOS/"]
+        else:
+            argv = ["pgrep", "-x", env.process_name]
+        result = subprocess.run(argv, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"could not establish whether RimWorld is running: {exc}") from exc
+    if result.returncode not in (0, 1):
+        raise ValueError(f"{argv[0]} could not establish whether RimWorld is running")
+    return result.returncode == 0
+
+
+@contextmanager
+def file_lock(path, blocking=True):
+    """Exclusive lock on ``path`` for this block: fcntl on POSIX, msvcrt on Windows.
+
+    With ``blocking=False`` a held lock raises BlockingIOError at once.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as stream:
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if not blocking:
+                        raise BlockingIOError(str(exc)) from exc
+                    time.sleep(0.1)
+            try:
+                yield stream
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            yield stream
 
 
 def environment():

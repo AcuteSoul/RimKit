@@ -11,8 +11,8 @@ The default startup check looks for a stable log and a live process; supply
 --ready to require a known log marker. It does not prove gameplay.
 Pickle runs in a window and needs installed Pickle and its dependencies.
 """
-import fcntl
 import heapq
+from contextlib import ExitStack
 import json
 import os
 import shutil
@@ -26,6 +26,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 from lxml import etree
+import rwenv
 from rwprofile import CONFIG, ENV, GAME, Profile, package_ids
 from rwaccept import installed_version, isolated_mod_order, log_game_version, pickle_verdict, verify_log
 from rwjson import (JsonArgumentParser, emit, envelope, error, file_hash,
@@ -109,7 +110,7 @@ def write_config(directory, profile, order):
     known = etree.SubElement(root, "knownExpansions")
     for pid in order:
         etree.SubElement(active, "li").text = pid
-    official = (GAME / "Data").resolve()
+    official = ENV.content_dir("Data").resolve()
     for pid, copies in sorted(profile.installed.items()):
         if pid != CORE and any(mod.path.parent.resolve() == official for mod in copies):
             # The game auto-enables installed official expansions unknown to ModsConfig.
@@ -121,17 +122,50 @@ def interrupted(signum, frame):
     raise InterruptedError(f"rwtest received signal {signum}")
 
 
+WINDOWS = os.name == "nt"
+
+
 def stop_game(proc):
     if proc.poll() is not None:
         return
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
+        if WINDOWS:
+            proc.terminate()
+        else:
+            os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        if WINDOWS:
+            # The game is started in its own process group; end the whole tree.
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
     except ProcessLookupError:
         proc.wait()
+
+
+def link_mod(link, target):
+    """Make the mod visible in the game's Mods folder without copying it.
+
+    Windows symlinks need administrator rights or developer mode, so a
+    directory junction is used there; removing it leaves the target intact.
+    """
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def unlink_mod(link):
+    if WINDOWS:
+        try:
+            os.rmdir(link)  # removes a junction, never the folder it points to
+        except FileNotFoundError:
+            pass
+    else:
+        link.unlink(missing_ok=True)
 
 
 def observe(proc, log, args):
@@ -174,11 +208,13 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
     proc = None
     try:
         if needs_link:
-            path = GAME / "Mods" / (LINK_PREFIX + mod.id)
-            path.symlink_to(mod.path, target_is_directory=True)
+            path = ENV.content_dir("Mods") / (LINK_PREFIX + mod.id)
+            link_mod(path, mod.path)
             link = path
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS
+                 else {"start_new_session": True})
         proc = subprocess.Popen(cmd, cwd=GAME, env=env, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, start_new_session=True)
+                                stderr=subprocess.DEVNULL, **group)
         why, code = observe(proc, log, args)
     finally:
         try:
@@ -186,7 +222,7 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
                 stop_game(proc)
         finally:
             if link is not None:
-                link.unlink(missing_ok=True)
+                unlink_mod(link)
 
     if not json_output:
         print(f"stopped: {why}" + (f" (code {code})" if code is not None else ""))
@@ -391,20 +427,17 @@ def main():
             return 0
         cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rwtest"
         cache.mkdir(parents=True, exist_ok=True)
-        with (cache / ".process.lock").open("a") as lock:
+        with ExitStack() as held:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.enter_context(rwenv.file_lock(cache / ".process.lock", blocking=False))
             except BlockingIOError as exc:
                 raise ValueError("another rwtest run is using this cache") from exc
             executable = ENV.executable
             release, installed = installed_version(executable)
             if release != args.version:
                 raise ValueError(f"installed runtime {installed!r} does not match {args.version}")
-            check = subprocess.run(["pgrep", "-x", ENV.process_name], capture_output=True)
-            if check.returncode == 0:
+            if rwenv.game_running(ENV):
                 raise ValueError("RimWorld is running. Close it before starting an isolated test.")
-            if check.returncode != 1:
-                raise ValueError("pgrep could not establish whether RimWorld is running")
             run_id = os.environ.get("RIMKIT_RUN_ID", uuid4().hex)
             if not re.fullmatch(r"[a-f0-9]{32}", run_id):
                 raise ValueError("invalid RimKit run ID")

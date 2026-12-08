@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -166,7 +167,7 @@ class ReleaseTests(unittest.TestCase):
                             "arguments": {"package": str(package)}}},
             ]
             result = subprocess.run(
-                [str(SERVER)], input="\n".join(json.dumps(item) for item in requests) + "\n",
+                [sys.executable, str(SERVER)], input="\n".join(json.dumps(item) for item in requests) + "\n",
                 text=True, capture_output=True,
                 env={**os.environ, "XDG_CACHE_HOME": tempfile.mkdtemp()})
             self.assertEqual(result.returncode, 0, result.stderr)

@@ -110,6 +110,22 @@ def allowed_roots():
     roots.append(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rimkit")
     return [path.resolve() for path in roots]
 
+# Commands print UTF-8 whatever the console code page (Windows defaults differ).
+os.environ.setdefault("PYTHONUTF8", "1")
+UTF8 = {"text": True, "encoding": "utf-8", "errors": "replace"}
+
+
+def python_argv(argv):
+    """Every RimKit command is Python: start it with this interpreter.
+
+    Windows cannot run an extensionless script with a shebang, and on POSIX
+    this keeps the interpreter (and its lxml) the one the server runs under.
+    """
+    if argv and argv[0] != sys.executable and Path(argv[0]).parent == BIN:
+        return [sys.executable, *argv]
+    return argv
+
+
 def command_timeout(tool, args):
     """Subprocess limit: runtime tools wait for the game's own --max/--idle."""
     if tool in ("rimkit.test", "rimkit.accept"):
@@ -117,6 +133,11 @@ def command_timeout(tool, args):
     if tool == "rimkit.build":
         return 600
     return 120
+
+def looks_like_path(value):
+    """A path, not a packageId: has a separator (either kind), a drive or a leading dot."""
+    return "/" in value or "\\" in value or value.startswith(".") or bool(Path(value).drive)
+
 
 def safe_path(value, required=True):
     if not isinstance(value, str) or not value.strip():
@@ -350,7 +371,7 @@ class Server:
         for key in ("dll", "path", "log", "package", "manifest", "previous", "plan", "allowlist", "ownership", "backup",
                      "project", "references", "stage", "staging", "source_mod", "output", "mod", "profile",
                      "report_dir", "build_manifest", "save_reload_report", "mods_config"):
-            if key in args and isinstance(args[key], str) and ("/" in args[key] or args[key].startswith(".")):
+            if key in args and isinstance(args[key], str) and looks_like_path(args[key]):
                 args[key] = safe_path(args[key], required=key not in {"stage", "output", "report_dir", "manifest"})
         for key in ("assemblies", "metadata_indexes", "inputs", "roots"):
             if key in args:
@@ -403,7 +424,7 @@ class Server:
             return result
         if tool == "rimkit.get_receipt":
             try:
-                report = json.loads(Path(args["path"]).read_text())
+                report = json.loads(Path(args["path"]).read_text(encoding="utf-8"))
                 result = self.envelope(tool, report.get("status", "collected"), report.get("ok", False),
                                        report, report.get("command_exit_code", 0))
             except (OSError, ValueError) as exc:
@@ -516,7 +537,7 @@ class Server:
             else:
                 return self.envelope(tool, "invalid_input", False, {"warnings": ["unsupported adapter command"]}, 2)
         try:
-            proc = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True,
+            proc = subprocess.run(python_argv(argv), cwd=str(ROOT), capture_output=True, **UTF8,
                                   timeout=command_timeout(tool, args))
             raw = proc.stdout.strip()
             report_path, report_sha256 = self.persist_report(tool, raw)
@@ -565,7 +586,7 @@ class Server:
 
     def _run_simple(self, tool, args, argv, parent):
         try:
-            proc = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(argv, cwd=str(ROOT), capture_output=True, timeout=120, **UTF8)
             raw = proc.stdout.strip()
             report_path, report_sha256 = self.persist_report(tool, raw)
             report = json.loads(raw)
@@ -640,6 +661,9 @@ def rpc_error(request_id, code, message, data=None):
     return response
 
 def main():
+    # JSON-RPC over stdio is UTF-8 with \n line ends, also on Windows.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     server = Server()
     initialized = False
     for line in sys.stdin:

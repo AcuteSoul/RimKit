@@ -5,8 +5,11 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+
+STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/rimapply/rimreceipt) is POSIX-only")
 
 
 # These tests call strict-layer and index tools, which only the full toolset lists.
@@ -42,7 +45,7 @@ def tearDownModule():
 class McpTests(unittest.TestCase):
     def run_server(self, *requests, env=None):
         result = subprocess.run(
-            [str(SERVER)],
+            [sys.executable, str(SERVER)],
             input="\n".join(json.dumps(item) for item in requests) + "\n",
             text=True, capture_output=True, timeout=20,
             env={**os.environ, "XDG_CACHE_HOME": tempfile.mkdtemp(),
@@ -98,7 +101,7 @@ class McpTests(unittest.TestCase):
         self.assertTrue({"references", "mods_config", "set"} <= set(schema["properties"]))
 
     def test_malformed_json_is_protocol_error_and_stdout_stays_json(self):
-        result = subprocess.run([str(SERVER)], input="{\n", text=True,
+        result = subprocess.run([sys.executable, str(SERVER)], input="{\n", text=True,
                                 capture_output=True, timeout=20,
                                 env={**os.environ, "XDG_CACHE_HOME": tempfile.mkdtemp()})
         self.assertEqual(result.stderr, "")
@@ -151,6 +154,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(content["status"], "found")
         self.assertEqual(content["result"]["results"][0]["status"], "collected")
 
+    @STRICT_POSIX
     def test_fixture_plan_dry_run_apply_and_rollback(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             root = Path(name)

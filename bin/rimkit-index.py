@@ -443,7 +443,7 @@ def local_examples(request):
                     about = parent / "About/About.xml"
                     if about.is_file():
                         try:
-                            package = re.search(r"<packageId>\s*([^<]+)", about.read_text()).group(1).strip()
+                            package = re.search(r"<packageId>\s*([^<]+)", about.read_text(encoding="utf-8", errors="replace")).group(1).strip()
                         except (OSError, AttributeError):
                             pass
                         break

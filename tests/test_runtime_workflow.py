@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from xml.etree import ElementTree
+
+FAKE_POSIX = unittest.skipIf(os.name == "nt", "fake game and .NET executables here are POSIX scripts")
 
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
@@ -58,7 +61,7 @@ class WorkflowFixture(unittest.TestCase):
                     "PYTHONDONTWRITEBYTECODE": "1"}
 
     def tool(self, name, *args, **env):
-        return subprocess.run([BIN / name, *map(str, args)], cwd=self.root, text=True,
+        return subprocess.run([sys.executable, str(BIN / name), *map(str, args)], cwd=self.root, text=True,
                               capture_output=True, timeout=20, env={**self.env, **env})
 
     def stage(self, version="1.6", output=None):
@@ -205,6 +208,7 @@ class StageTests(WorkflowFixture):
                 self.assertFalse((parent / "staged").exists())
 
 
+@FAKE_POSIX
 class AcceptanceTests(WorkflowFixture):
     def setUp(self):
         super().setUp()
@@ -218,7 +222,7 @@ class AcceptanceTests(WorkflowFixture):
               "<li>ludeon.rimworld</li></activeMods></ModsConfigData>")
         self.version = write(self.game / "Version.txt", "1.6.4871 rev598\n")
         write(self.root / "pgrep", "#!/bin/sh\nexit 1\n").chmod(0o700)
-        self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
+        self.env["PATH"] = f"{self.root}{os.pathsep}{self.env['PATH']}"
         self.started = self.root / "started"
         self.env["STARTED"] = str(self.started)
         self.binary = write(self.game / "RimWorldLinux", """#!/usr/bin/env python3

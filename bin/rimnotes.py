@@ -43,7 +43,7 @@ def cmd_note(args):
         raise ValueError("a note is one non-empty line")
     path = notes_file()
     path.parent.mkdir(exist_ok=True)
-    (path.parent / ".gitignore").write_text("*\n")
+    (path.parent / ".gitignore").write_text("*\n", encoding="utf-8")
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     if f"- {text}" not in lines:
         with path.open("a", encoding="utf-8") as stream:
@@ -103,7 +103,7 @@ def run_one(path, extra):
     if argv[0] == "xml-error":
         return {"path": str(path), "ok": False, "status": "invalid_input",
                 "problems": [f"XML is not well-formed: {argv[1]}"]}
-    command = [str(BIN / "rwcheck"), "--json", *argv] + (extra if argv[0] == "cs" else [])
+    command = [sys.executable, str(BIN / "rwcheck"), "--json", *argv] + (extra if argv[0] == "cs" else [])
     proc = subprocess.run(command, capture_output=True, text=True, timeout=900)
     try:
         report = json.loads(proc.stdout.strip().splitlines()[-1])

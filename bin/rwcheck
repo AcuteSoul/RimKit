@@ -215,7 +215,7 @@ def cmd_cs(args):
         ref = "\n    ".join(f'<Reference Include="{path.stem}"><HintPath>{path}</HintPath></Reference>'
                             for path in package_refs)
         harmony_ref = f'<Reference Include="0Harmony"><HintPath>{harmony}</HintPath></Reference>' if harmony else ""
-        open(d + "/t.csproj", "w").write(CSPROJ.format(m=MANAGED, harmony=harmony_ref, extra=ref))
+        open(d + "/t.csproj", "w", encoding="utf-8").write(CSPROJ.format(m=MANAGED, harmony=harmony_ref, extra=ref))
         source_paths, inputs = {}, []
         for i, f in enumerate(files):
             name = f"{i}_{os.path.basename(f)}"

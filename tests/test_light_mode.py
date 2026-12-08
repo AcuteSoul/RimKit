@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -19,7 +20,7 @@ PROMPTS = [ROOT / "AGENTS.md", *sorted((ROOT / "oc-home/opencode/agents").glob("
 
 def mcp(toolset, *requests):
     env = {**os.environ, "XDG_CACHE_HOME": tempfile.mkdtemp(), "RIMKIT_MCP_TOOLSET": toolset}
-    result = subprocess.run([str(SERVER)], input="".join(json.dumps(r) + "\n" for r in requests),
+    result = subprocess.run([sys.executable, str(SERVER)], input="".join(json.dumps(r) + "\n" for r in requests),
                             text=True, capture_output=True, timeout=30, env=env)
     return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -151,7 +152,7 @@ class NotesTests(unittest.TestCase):
         (self.mod / "Patches").mkdir()
 
     def rimkit(self, *args, cwd=None):
-        return subprocess.run([str(BIN / "rimkit"), *args], cwd=cwd or self.mod / "Patches",
+        return subprocess.run([sys.executable, str(BIN / "rimkit"), *args], cwd=cwd or self.mod / "Patches",
                               text=True, capture_output=True, timeout=60)
 
     def test_notes_live_in_the_mod_and_are_not_repeated(self):

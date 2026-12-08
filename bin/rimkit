@@ -85,9 +85,9 @@ def game_checks(env):
     variables = "set RIMWORLD_GAME (game folder) or RIMWORLD_STEAMAPPS (Steam library)"
     if not env.game.is_dir():
         return [row("game", FAIL, f"{env.game} not found ({env.sources['game']})", variables)], None
-    version_file = env.game / "Version.txt"
+    version_file = env.version_file
     try:
-        version = version_file.read_text().strip()
+        version = version_file.read_text(encoding="utf-8").strip()
     except OSError:
         version = ""
     supported = version.startswith(rwenv.GAME_VERSION + ".")

@@ -29,7 +29,7 @@ replaces the list; --with-source PKG adds one; --extra = --with-source author.ex
 Decompiled game source lives in rimkit/decomp/Assembly-CSharp (or RIMWORLD_DECOMP).
 """
 import base64
-import fcntl, glob, json, os, re, subprocess, sys
+import glob, json, os, re, subprocess, sys
 from pathlib import Path
 
 from lxml import etree
@@ -142,7 +142,7 @@ def cmd_type_text(arg):
         sys.exit(1)
     top = ch[0][1]
     ns = ""
-    for l in open(top[0], errors="ignore"):
+    for l in open(top[0], encoding="utf-8", errors="ignore"):
         m = re.match(r"namespace ([\w.]+)", l)
         if m: ns = m.group(1); break
     print(f"{ns}.{name}  ({top[0].replace(HOME, '~')}:{top[1]})")
@@ -529,7 +529,7 @@ def cmd_def(name):
     n = 0
     for r in DEF_ROOTS:
         for l in rg("-l", "-F", f"<defName>{name}</defName>", r):
-            lines = open(l, errors="ignore").read().splitlines()
+            lines = open(l, encoding="utf-8", errors="ignore").read().splitlines()
             i = next(k for k, x in enumerate(lines) if f"<defName>{name}</defName>" in x)
             a = i
             while a > 0 and not re.match(r"^(\t| {1,2})<(?!!--)\w+[\s>]", lines[a]): a -= 1
@@ -730,8 +730,7 @@ def assembly_signature(args, dll):
     binary = SIGNATURE_HELPER
     dotnet = rwenv.dotnet()
     (helper / "obj").mkdir(exist_ok=True)
-    with (helper / "obj/.rwfind.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with rwenv.file_lock(helper / "obj/.rwfind.lock"):
         if not binary.is_file() or binary.stat().st_mtime_ns < max(
             path.stat().st_mtime_ns for path in (project, helper / "Program.cs")
         ):

@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+FAKE_POSIX = unittest.skipIf(os.name == "nt", "fake game and .NET executables here are POSIX scripts")
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCTOR = ROOT / "bin/rimkit"
 GAME_DLLS = ("Assembly-CSharp.dll", "UnityEngine.CoreModule.dll", "UnityEngine.IMGUIModule.dll",
@@ -55,6 +57,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(report["command_exit_code"], result.returncode)
         return result.returncode, report, {row["check"]: row for row in report["results"]}
 
+    @FAKE_POSIX
     def test_ready_non_steam_install(self):
         code, report, rows = self.doctor()
         self.assertEqual(code, 0, report)

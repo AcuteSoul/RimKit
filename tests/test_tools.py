@@ -4,8 +4,12 @@ import os
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+
+STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/rimapply/rimreceipt) is POSIX-only")
+FAKE_POSIX = unittest.skipIf(os.name == "nt", "fake game and .NET executables here are POSIX scripts")
 
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
@@ -35,7 +39,7 @@ class ToolTests(unittest.TestCase):
         pgrep.chmod(0o700)
         self.env = {
             **os.environ, "RIMWORLD_STEAMAPPS": str(self.root / "steam"), "RIMWORLD_MODSCONFIG": str(cfg),
-            "XDG_CACHE_HOME": str(self.root / "cache"), "PATH": f"{self.root}:{os.environ['PATH']}",
+            "XDG_CACHE_HOME": str(self.root / "cache"), "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}",
         }
 
     def add_mod(self, pid, relative):
@@ -45,7 +49,7 @@ class ToolTests(unittest.TestCase):
         return mod
 
     def tool(self, name, *args, **env):
-        return subprocess.run([str(BIN / name), *map(str, args)], env={**self.env, **env},
+        return subprocess.run([sys.executable, str(BIN / name), *map(str, args)], env={k: str(v) for k, v in {**self.env, **env}.items()},
                               text=True, capture_output=True, timeout=20)
 
     def fake_game(self):
@@ -85,7 +89,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             (path / "Thing.xml").write_text(f"<Defs><ThingDef Name='{name}' Abstract='True'/></Defs>")
         found = self.tool("rwfind", "--in", "local.target", "-d", "Existing")
         self.assertEqual(found.returncode, 0, found.stderr)
-        self.assertIn("Base/Defs/Thing.xml", found.stdout)
+        self.assertIn(str(Path("Base/Defs/Thing.xml")), found.stdout)
         missing = self.tool("rwfind", "--in", "local.target", "-d", "Inactive")
         self.assertEqual(missing.returncode, 1, missing.stdout)
 
@@ -219,6 +223,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("'local.dependency'", result.stdout)
 
+    @FAKE_POSIX
     def test_clean_log_cannot_hide_early_process_failure(self):
         self.fake_game()
         result = self.tool("rwtest", self.target, FAKE_MODE="early-crash")
@@ -226,6 +231,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertIn("code 17", result.stdout)
         self.assertIn("0 error groups", result.stdout)
 
+    @FAKE_POSIX
     def test_startup_requires_configured_marker(self):
         self.fake_game()
         args = ("rwtest", self.target, "--idle", 1, "--max", 5, "--ready")
@@ -235,12 +241,14 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("missing readiness marker", result.stdout)
 
+    @FAKE_POSIX
     def test_rimlogging_error_rejects_stable_startup_log(self):
         self.fake_game()
         result = self.tool("rwtest", self.target, "--idle", 1, "--max", 5, FAKE_MODE="rimlogging-error")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("Mod did not load any content", result.stdout)
 
+    @FAKE_POSIX
     def test_pickle_requires_the_named_passing_scenario(self):
         self.fake_game()
         args = ("rwtest", self.target, "--pickle", "door", "--expect", "Door policy")
@@ -251,6 +259,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("FAIL Pickle", result.stdout)
 
+    @FAKE_POSIX
     def test_rwtest_json_reports_startup_without_runtime_claim(self):
         self.fake_game()
         result = self.tool("rwtest", self.target, "--json", "--idle", 1,
@@ -595,6 +604,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["operation"], "rwfind.signature")
         self.assertEqual(report["status"], "source_missing")
 
+    @FAKE_POSIX
     def test_rwfind_json_dll_result_count_counts_records(self):
         helper = self.root / ".dotnet/tools/ilspycmd"
         helper.parent.mkdir(parents=True)
@@ -606,7 +616,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         dll.write_bytes(b"fixture")
         result = self.tool(
             "rwfind", "--json", "--dll", dll, "Fixture.Type",
-            HOME=self.root, PATH=f"{self.root}:{os.environ['PATH']}")
+            HOME=self.root, PATH=f"{self.root}{os.pathsep}{os.environ['PATH']}")
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["result_count"], 1)
@@ -653,6 +663,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(receipt["results"][0]["operation"], "rwfind.type")
         self.assertEqual(len(receipt["results"][0]["sha256"]), 64)
 
+    @STRICT_POSIX
     def test_rimallow_accepts_only_allowed_workspace_paths(self):
         policy = self.root / "policy.json"
         policy.write_text(json.dumps({
@@ -673,6 +684,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertEqual(report["status"], "approval_required")
         self.assertTrue(report["results"][0]["violations"])
 
+    @STRICT_POSIX
     def test_rimallow_rejects_non_object_policy_as_json_error(self):
         policy = self.root / "bad-policy.json"
         policy.write_text("null")
@@ -711,6 +723,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "invalid_input", args)
 
+    @STRICT_POSIX
     def test_rimplan_validates_xpath_matches_and_allowlist(self):
         source = self.root / "Steel.xml"
         source.write_text(
@@ -743,6 +756,7 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         result = self.tool("rimplan.py", "validate", plan, "--allowlist", policy)
         self.assertEqual(json.loads(result.stdout)["status"], "approval_required")
 
+    @STRICT_POSIX
     def test_rimplan_rejects_bad_types_and_allowlist(self):
         plan = self.root / "bad-plan.json"
         plan.write_text(json.dumps({

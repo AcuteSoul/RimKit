@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+import errno
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -171,19 +172,47 @@ def inventory(directory):
     return files, folders
 
 
+def _renameat2():
+    """Linux renameat2, or None on other systems and old C libraries."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    except OSError:
+        return None
+    if rename is not None:
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    return rename
+
+
+def rename_no_replace(pending, output):
+    """Move ``pending`` to ``output``; FileExistsError when ``output`` exists.
+
+    Linux renameat2(RENAME_NOREPLACE) refuses atomically, even when a
+    concurrent writer creates an empty destination. Elsewhere the existence
+    check and the rename are two steps: Windows os.rename never replaces a
+    directory, and on other POSIX systems a destination created in between is
+    replaced only if it is empty.
+    """
+    rename = _renameat2()
+    if rename is not None:
+        if rename(-100, bytes(pending), -100, bytes(output), 1) == 0:  # AT_FDCWD, RENAME_NOREPLACE
+            return
+        error_number = ctypes.get_errno()
+        raise OSError(error_number, os.strerror(error_number), str(output))
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(output))
+    os.rename(pending, output)
+
+
 def publish(pending, output, manifest):
-    # Linux renameat2 provides an atomic directory rename with no replacement,
-    # including when a concurrent writer creates an empty destination directory.
-    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-    if rename is None:
-        raise ValueError("atomic packaging requires Linux renameat2")
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    if rename(-100, bytes(pending), -100, bytes(output), 1) == 0:  # AT_FDCWD, RENAME_NOREPLACE
+    try:
+        rename_no_replace(pending, output)
         return
-    error_number = ctypes.get_errno()
-    error = OSError(error_number, "could not publish loadable mod", str(output))
-    if not isinstance(error, FileExistsError):
-        raise error
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise OSError(exc.errno, "could not publish loadable mod", str(output)) from exc
     saved_path = output / "manifest.json"
     if output.is_symlink() or saved_path.is_symlink() or not saved_path.is_file():
         raise ValueError(f"conflicting output has no owned packaging manifest: {output}")

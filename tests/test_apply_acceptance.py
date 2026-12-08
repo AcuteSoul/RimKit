@@ -4,9 +4,13 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/rimapply/rimreceipt) is POSIX-only")
+FAKE_POSIX = unittest.skipIf(os.name == "nt", "fake game and .NET executables here are POSIX scripts")
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,10 +19,11 @@ BIN = ROOT / "bin"
 
 class ApplyAcceptanceTests(unittest.TestCase):
     def run_tool(self, name, *args, env=None):
-        return subprocess.run([str(BIN / name), *map(str, args)], text=True,
+        return subprocess.run([sys.executable, str(BIN / name), *map(str, args)], text=True,
                               capture_output=True, env={**os.environ, **(env or {})},
                               timeout=20)
 
+    @STRICT_POSIX
     def test_apply_dry_run_backup_and_rollback(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -49,6 +54,7 @@ class ApplyAcceptanceTests(unittest.TestCase):
             self.assertEqual(rolled.returncode, 0, rolled.stdout)
             self.assertEqual(target.read_bytes(), before)
 
+    @STRICT_POSIX
     def test_apply_rejects_allowlist_owner_and_hash(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -73,6 +79,7 @@ class ApplyAcceptanceTests(unittest.TestCase):
                                       "required_checks": []}))
         return policy
 
+    @FAKE_POSIX
     def test_acceptance_missing_runtime_is_blocked(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -84,6 +91,7 @@ class ApplyAcceptanceTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(json.loads(result.stdout)["status"], "BLOCKED")
 
+    @FAKE_POSIX
     def test_acceptance_rejects_runtime_version_mismatch(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

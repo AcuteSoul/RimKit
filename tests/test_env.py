@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 import rwenv  # noqa: E402
 
+EXE = rwenv._exe
+
 
 def executable(path):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,7 +123,8 @@ class GameEnvironmentTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / "bin/rwenv.py"), "managed_dir"],
                                 env={**os.environ, "RIMWORLD_GAME": str(game)},
                                 capture_output=True, text=True, check=True)
-        self.assertEqual(result.stdout.strip(), str(game / "RimWorldLinux_Data/Managed"))
+        layout = rwenv.LAYOUTS[rwenv.host_platform()]
+        self.assertEqual(result.stdout.strip(), str(game / layout["data"] / "Managed"))
 
 
 class ModAssemblyTests(unittest.TestCase):
@@ -171,34 +174,36 @@ class EnvTests(unittest.TestCase):
         self.path_dir.mkdir()
 
     def environ(self, **extra):
-        base = {"HOME": str(self.home), "PATH": str(self.path_dir)}
+        base = {"HOME": str(self.home), "USERPROFILE": str(self.home), "PATH": str(self.path_dir)}
+        if os.name == "nt":
+            base["PATHEXT"] = os.environ.get("PATHEXT", ".EXE")
         return mock.patch.dict(os.environ, {**base, **extra}, clear=True)
 
     def test_explicit_variables_win(self):
-        executable(self.home / ".dotnet/dotnet")
+        executable(self.home / ".dotnet" / EXE("dotnet"))
         with self.environ(RIMKIT_DOTNET="/opt/sdk/dotnet", RIMKIT_ILSPYCMD="/opt/ilspy"):
-            self.assertEqual(rwenv.dotnet(), "/opt/sdk/dotnet")
+            self.assertEqual(rwenv.dotnet(), str(Path("/opt/sdk/dotnet")))
             self.assertEqual(rwenv.ilspycmd(), Path("/opt/ilspy"))
 
     def test_home_dotnet_before_path(self):
-        legacy = executable(self.home / ".dotnet/dotnet")
-        executable(self.path_dir / "dotnet")
+        legacy = executable(self.home / ".dotnet" / EXE("dotnet"))
+        executable(self.path_dir / EXE("dotnet"))
         with self.environ():
             self.assertEqual(rwenv.dotnet(), str(legacy))
             self.assertEqual(rwenv.dotnet_root(), str(legacy.parent.resolve()))
 
     def test_path_fallback(self):
-        on_path = executable(self.path_dir / "dotnet")
-        tool = executable(self.path_dir / "ilspycmd")
+        on_path = executable(self.path_dir / EXE("dotnet"))
+        tool = executable(self.path_dir / EXE("ilspycmd"))
         with self.environ():
-            self.assertEqual(rwenv.dotnet(), str(on_path))
+            self.assertEqual(os.path.normcase(rwenv.dotnet()), os.path.normcase(on_path))
             self.assertEqual(rwenv.ilspycmd(), tool)
             self.assertEqual(rwenv.ilspy_env()["DOTNET_ROOT"], str(self.path_dir.resolve()))
 
     def test_missing_tools_name_legacy_location(self):
         with self.environ():
-            self.assertEqual(rwenv.dotnet(), str(self.home / ".dotnet/dotnet"))
-            self.assertEqual(rwenv.ilspycmd(), self.home / ".dotnet/tools/ilspycmd")
+            self.assertEqual(rwenv.dotnet(), str(self.home / ".dotnet" / EXE("dotnet")))
+            self.assertEqual(rwenv.ilspycmd(), self.home / ".dotnet/tools" / EXE("ilspycmd"))
 
     def test_scratch_root_variable_and_creation(self):
         target = self.root / "scratch/rimkit"
@@ -219,7 +224,7 @@ class EnvTests(unittest.TestCase):
                   "params": {"name": "rimkit.read_log", "arguments": {"log": str(path)}}}
                  for index, path in enumerate((report, outside), 1)]
         result = subprocess.run(
-            [str(ROOT / "bin/rimkit-mcp")], text=True, capture_output=True, timeout=60,
+            [sys.executable, str(ROOT / "bin/rimkit-mcp")], text=True, capture_output=True, timeout=60,
             input="\n".join(json.dumps(call) for call in calls) + "\n",
             env={**os.environ, "RIMKIT_SCRATCH": str(scratch),
                  "XDG_CACHE_HOME": str(self.root / "cache")})

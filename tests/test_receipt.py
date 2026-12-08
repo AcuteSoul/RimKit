@@ -1,12 +1,17 @@
 """Receipt assembly tests with reports and outputs under temporary directories."""
 
+import os
 import json
+import unittest
 import subprocess
 from pathlib import Path
 
 from tests.test_json_contract import JsonFixture, digest
 
+STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/rimapply/rimreceipt) is POSIX-only")
 
+
+@STRICT_POSIX
 class ReceiptTests(JsonFixture):
     def save_report(self, label, name, *args, **env):
         result = self.tool(name, *args, **env)

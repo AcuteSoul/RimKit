@@ -14,7 +14,7 @@
   "mcp": {
     "rimkit": {
       "type": "local",
-      "command": ["{env:RIMKIT_ROOT}/bin/rimkit-mcp"],
+      "command": ["{env:RIMKIT_PYTHON}", "{env:RIMKIT_ROOT}/bin/rimkit-mcp"],
       "environment": { "RIMKIT_MCP_TOOLSET": "{env:RIMKIT_MCP_TOOLSET}" },
       "enabled": true
     }

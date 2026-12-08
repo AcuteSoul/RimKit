@@ -12,6 +12,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/rimapply/rimreceipt) is POSIX-only")
+FAKE_POSIX = unittest.skipIf(os.name == "nt", "fake game and .NET executables here are POSIX scripts")
+
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 LEVELS = {"syntax_valid", "references_valid", "compiled", "load_tested",
@@ -41,7 +44,7 @@ class JsonFixture(unittest.TestCase):
         self.write("pgrep", "#!/bin/sh\nexit 1\n", executable=True)
         self.env = {
             **os.environ, "HOME": str(self.root / "home"), "XDG_CACHE_HOME": str(self.root / "cache"),
-            "PATH": f"{self.root}:{os.environ['PATH']}", "RIMWORLD_STEAMAPPS": str(self.root / "steam"),
+            "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}", "RIMWORLD_STEAMAPPS": str(self.root / "steam"),
             "RIMWORLD_MODSCONFIG": str(self.config), "RIMWORLD_DECOMP": str(self.root / "decomp"),
             # Tool locations come from variables, so the fixture never depends on HOME.
             "RIMKIT_DOTNET": str(self.root / "home/.dotnet/dotnet"),
@@ -57,8 +60,9 @@ class JsonFixture(unittest.TestCase):
         return path
 
     def tool(self, tool, *args, **env):
-        return subprocess.run([str(BIN / tool), *map(str, args)], text=True,
-                              capture_output=True, timeout=20, env={**self.env, **env})
+        return subprocess.run([sys.executable, str(BIN / tool), *map(str, args)], text=True,
+                              capture_output=True, timeout=20,
+                              env={key: str(value) for key, value in {**self.env, **env}.items()})
 
     def report(self, tool, *args, status="found", code=0, **env):
         result = self.tool(tool, *args, **env)
@@ -129,6 +133,7 @@ else:
 
 
 class JsonContractTests(JsonFixture):
+    @unittest.skipIf(os.name == "nt", "the fixture file name contains ':', not valid on Windows")
     def test_find_results_and_scoped_provenance(self):
         source = self.write("decomp/file:one.cs", "public class Widget {\n\tpublic int Value;\n}\n")
         report = self.report("rwfind", "--json", "Widget")
@@ -185,6 +190,7 @@ class JsonContractTests(JsonFixture):
         self.assertEqual(report["result_count"], 90)
         self.assertEqual(len(set(report["evidence"])), 90)
 
+    @FAKE_POSIX
     def test_find_dll_and_signature_provenance_and_stale_status(self):
         dll = self.write("Fixture.dll", b"fixture DLL")
         ilspy = self.write("home/.dotnet/tools/ilspycmd",
@@ -223,6 +229,7 @@ class JsonContractTests(JsonFixture):
                             status="stale_index", code=1)
         self.assertEqual(stale["evidence"], [])
 
+    @FAKE_POSIX
     def test_rwcheck_finds_harmony_by_package_id_in_workshop(self):
         self.fake_compiler()
         shutil.rmtree(self.game / "Mods/Harmony")
@@ -236,6 +243,7 @@ class JsonContractTests(JsonFixture):
         report = self.report("rwcheck", "--json", "cs", source, status="source_missing", code=1)
         self.assertIn("brrainz.harmony", report["error"])
 
+    @FAKE_POSIX
     def test_rwcheck_compiler_success_and_failures(self):
         compiler = self.fake_compiler()
         source = self.write("Widget.cs", "public class Widget {}\n")
@@ -278,6 +286,7 @@ class JsonContractTests(JsonFixture):
         self.report("rwcheck", "--json", "--profile", self.root / "missing", "def", defs,
                     status="profile_missing", code=1)
 
+    @FAKE_POSIX
     def test_rwtest_distinguishes_startup_pickle_and_failed_setup(self):
         game = self.fake_game()
         args = ("--json", self.mod, "--idle", "1", "--max", "5", "--ready", "fixture ready")
@@ -375,6 +384,7 @@ class JsonContractTests(JsonFixture):
         self.assertEqual(missed["scoped"]["status"], "not_found")
         self.assertTrue(missed["unknowns"])
 
+    @STRICT_POSIX
     def test_policy_denial_exit_code_stays_compatible(self):
         policy = self.write("policy.json", '{"allowed_files": ["owned.xml"]}')
         denial = self.tool("rimallow.py", "--policy", policy, "--workspace", self.root,

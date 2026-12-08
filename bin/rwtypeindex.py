@@ -9,7 +9,6 @@ chain across assemblies and the declaring assembly; decompiled text is not
 consulted.
 """
 
-import fcntl
 import hashlib
 import json
 import os
@@ -56,8 +55,7 @@ def _helper():
     if not Path(dotnet).exists():
         raise IndexUnavailable(f".NET host not found ({dotnet}); see docs/setup.md")
     (KIT / "metadata/obj").mkdir(exist_ok=True)
-    with (KIT / "metadata/obj/.rwtypeindex.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with rwenv.file_lock(KIT / "metadata/obj/.rwtypeindex.lock"):
         sources = (PROJECT, KIT / "metadata/IndexProgram.cs")
         if not BINARY.is_file() or BINARY.stat().st_mtime_ns < max(p.stat().st_mtime_ns for p in sources):
             build = subprocess.run([dotnet, "build", str(PROJECT), "-c", "Release", "-v", "q", "--nologo"],

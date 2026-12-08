@@ -80,7 +80,7 @@ def stale(index):
 
 
 def read_index(path):
-    index = json.loads(path.read_text())
+    index = json.loads(path.read_text(encoding="utf-8"))
     if (not isinstance(index, dict) or index.get("schema") != 1
             or not isinstance(index.get("records"), list)
             or not all(isinstance(record, dict) for record in index["records"])):
@@ -157,7 +157,7 @@ def main():
                 payload = error("rwindex.status", "not_found",
                                 f"index not found: {destination}")
             else:
-                index = json.loads(destination.read_text())
+                index = json.loads(destination.read_text(encoding="utf-8"))
                 current_stale = stale(index)
                 payload = envelope(
                     "rwindex.status", "stale_index" if current_stale else "found",

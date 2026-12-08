@@ -147,6 +147,9 @@ def frames(ev, k=4):
 
 def snapshot(path, operation):
     def identity(stat):
+        if os.name == "nt":
+            # Windows fstat and stat disagree on device/inode/ctime fields.
+            return stat.st_size, stat.st_mtime_ns
         return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
     with open(path, "rb") as stream:

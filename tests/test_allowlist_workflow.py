@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/rimapply/rimreceipt) is POSIX-only")
+
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 OLD = b"<Defs><value>old</value></Defs>\n"
@@ -23,6 +25,7 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+@STRICT_POSIX
 class AllowlistWorkflowTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -72,7 +75,7 @@ class AllowlistWorkflowTests(unittest.TestCase):
         self.write_json(self.owner_path, self.owners)
 
     def cli(self, tool, *args, status="found", code=0):
-        result = subprocess.run([BIN / tool, *map(str, args)], cwd=self.root, timeout=20,
+        result = subprocess.run([sys.executable, str(BIN / tool), *map(str, args)], cwd=self.root, timeout=20,
                                 env={**os.environ, "RIMWORLD_DECOMP": str(self.root / "lookup"),
                                      "RIMWORLD_STEAMAPPS": str(self.root / "steamapps"),
                                      "RIMWORLD_MODSCONFIG": str(self.root / "profile/ModsConfig.xml"),

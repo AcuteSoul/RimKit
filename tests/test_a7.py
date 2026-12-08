@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -85,7 +86,7 @@ class A7Tests(unittest.TestCase):
             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list",
                         "params": {}}),
         ]) + "\n"
-        result = subprocess.run([str(ROOT / "bin/rimkit-mcp")], input=requests,
+        result = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input=requests,
                                 text=True, capture_output=True,
                                 env={**os.environ, "XDG_CACHE_HOME": tempfile.mkdtemp()})
         self.assertEqual(result.returncode, 0, result.stderr)

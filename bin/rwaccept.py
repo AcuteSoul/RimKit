@@ -45,8 +45,9 @@ def strict_json(raw):
 def installed_version(game):
     if not game.is_file():
         raise ValueError(f"RimWorld runtime is missing: {game}")
-    version_file = game.parent / "Version.txt"
-    value = version_file.read_text().strip()
+    version_file = next((folder / "Version.txt" for folder in list(game.parents)[:4]
+                         if (folder / "Version.txt").is_file()), game.parent / "Version.txt")
+    value = version_file.read_text(encoding="utf-8").strip()
     if not GAME_RELEASE.fullmatch(value):
         raise ValueError(f"invalid RimWorld Version.txt: {version_file}")
     return ".".join(value.split()[0].split(".")[:2]), value
@@ -533,7 +534,7 @@ def main():
         report["unknowns"].append("map_loaded")
     text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:
-        Path(args.output).write_text(text)
+        Path(args.output).write_text(text, encoding="utf-8")
     print(text, end="")
     return 0 if report["status"] == "PASS" else (2 if report["status"] == "BLOCKED" else 1)
 

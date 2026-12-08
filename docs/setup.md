@@ -52,9 +52,38 @@ bin/rimcode run "..."             # default agent rimmod, model llama/$RIMKIT_MO
   `~/.claude` prompts/skills into the small model) and
   `OPENCODE_DISABLE_MODELS_FETCH=1` (no online model catalog). Export either
   as `0` to restore OpenCode defaults.
-- `RIMKIT_ROOT`, `RIMKIT_MODEL`, `RIMKIT_LLM_URL` and the `RIMKIT_PROTECT_*`
-  folders must be set when `opencode` is started without `rimcode`; the
-  config uses them through `{env:...}`.
+- `RIMKIT_ROOT`, `RIMKIT_PYTHON`, `RIMKIT_MODEL`, `RIMKIT_LLM_URL` and the
+  `RIMKIT_PROTECT_*` folders must be set when `opencode` is started without
+  `rimcode`; the config uses them through `{env:...}` (`RIMKIT_PYTHON` is the
+  interpreter that starts `rimkit-mcp`).
+
+### Windows
+
+Supported: Linux and Windows. macOS paths are described in `rwenv.py`
+but not maintained or tested.
+
+- Install Python 3.9+ (python.org, with the `py` launcher), `pip install -r
+  requirements.txt`, ripgrep (`winget install BurntSushi.ripgrep.MSVC`) and,
+  for C#, the .NET 8 SDK.
+- Commands without an extension have `.cmd` launchers in `bin/` (`rimkit`,
+  `rimcode`, `rwfind`, `rwcheck`, `rwlog`, `rwtest`, `rimkit-mcp`); with
+  `bin` on `PATH` they work in cmd and PowerShell under the same names. They
+  use `RIMKIT_PYTHON`, else `py -3`, else `python`. Tools with `.py` run as
+  `python bin\rwbuild.py ...`.
+- OpenCode runs its shell tool in Git Bash. `rimcode` writes Git Bash
+  launchers for every RimKit command into `%RIMKIT_SCRATCH%\shims` and puts
+  them first on `PATH`, so the model calls `rwfind`, `rwbuild.py` and the
+  rest by the same names as on Linux. If OpenCode picks WSL bash instead,
+  set `SHELL` (and `OPENCODE_GIT_BASH_PATH`) to Git Bash's `bash.exe`.
+- `rimcode` sets `PYTHONUTF8=1`: tools print UTF-8 whatever the console
+  code page is.
+- `rwtest` adds the mod to the game's `Mods` folder as a directory junction
+  (no administrator rights needed) and removes it afterwards; the running-game
+  check uses `tasklist`.
+- Not yet verified on a real Windows install of the game: `rwtest`, `rwaccept.py`
+  and `rimcode` with OpenCode. Unit tests run on Windows in CI, except the strict
+  layer (`rimplan.py`, `rimallow.py`, `rimapply.py`, `rimreceipt.py`: Linux only)
+  and tests that fake the game or .NET with shell scripts.
 
 ## Paths
 

@@ -1,84 +1,162 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env python3
+"""rimcode: start OpenCode with RimKit's configuration (Linux and Windows).
 
-RIMKIT_ROOT="$(CDPATH='' cd -- "$(dirname -- "$(realpath -- "$0")")/.." && pwd)"
-# Make explicit locations absolute so they survive OpenCode's working directory.
-for name in RIMWORLD_GAME RIMWORLD_STEAMAPPS RIMWORLD_WORKSHOP RIMWORLD_DATA RIMWORLD_MODSCONFIG; do
-    eval "value=\${$name:-}"
-    if [ -n "$value" ]; then
-        value="$(realpath -m -- "$value")"
-        eval "$name=\$value"
-        export "$name"
-    fi
-done
-RIMWORLD_DECOMP="${RIMWORLD_DECOMP:-$RIMKIT_ROOT/decomp/Assembly-CSharp}"
-RIMWORLD_DECOMP="$(realpath -m -- "$RIMWORLD_DECOMP")"
-# OpenCode's sandbox allows /tmp/opencode; keep generated files there by default.
-RIMKIT_SCRATCH="${RIMKIT_SCRATCH:-/tmp/opencode/rimkit}"
-export RIMKIT_ROOT RIMWORLD_DECOMP RIMKIT_SCRATCH
-export XDG_CONFIG_HOME="$RIMKIT_ROOT/oc-home"
-# Keep the small local model's context to RimKit's own rules: do not import
-# ~/.claude prompts and skills. Override with OPENCODE_DISABLE_CLAUDE_CODE=0.
-export OPENCODE_DISABLE_CLAUDE_CODE="${OPENCODE_DISABLE_CLAUDE_CODE:-1}"
-# The local llama.cpp provider is declared in opencode.json; skip the online
-# model catalog so offline starts do not wait on network retries.
-export OPENCODE_DISABLE_MODELS_FETCH="${OPENCODE_DISABLE_MODELS_FETCH:-1}"
-export PATH="$RIMKIT_ROOT/bin:$HOME/.local/bin:$PATH"
-# Model and endpoint are parameters (opencode.json reads them).
-export RIMKIT_MODEL="${RIMKIT_MODEL:-qwen38-27b}"
-export RIMKIT_LLM_URL="${RIMKIT_LLM_URL:-http://127.0.0.1:8080/v1}"
-# MCP tools offered to the model: lookup (default), work or full.
-export RIMKIT_MCP_TOOLSET="${RIMKIT_MCP_TOOLSET:-lookup}"
-# Folders opencode's edit tool must not write (game, Workshop, user data).
-# An unknown location gets a path that matches nothing.
-for pair in GAME:game WORKSHOP:workshop DATA:data; do
-    var=RIMKIT_PROTECT_${pair%%:*}
-    value="$(python3 "$RIMKIT_ROOT/bin/rwenv.py" "${pair#*:}" 2>/dev/null || true)"
-    eval "$var=\${value:-/nonexistent-rimkit-protect}"
-    export "$var"
-done
-RIMWORLD_STEAMAPPS="${RIMWORLD_STEAMAPPS:-$(python3 "$RIMKIT_ROOT/bin/rwenv.py" steamapps 2>/dev/null || true)}"
-RIMWORLD_STEAMAPPS="${RIMWORLD_STEAMAPPS:-/nonexistent-rimkit-steamapps}"
-export RIMWORLD_STEAMAPPS
+  rimcode [opencode args]                  opencode with oc-home, RimKit tools on PATH
+  rimcode patch MOD TERM TASK [run opts]   opencode run with the mod's context in the prompt
+  rimcode trace ...                        rimtrace.py trace ...
+"""
 
-if [ "${1:-}" = patch ]; then
-    shift
-    if [ "$#" -lt 3 ]; then
-        printf '%s\n' 'Usage: rimcode patch MOD TERM TASK [opencode run options]' >&2
-        exit 2
-    fi
-    mod=$1 term=$2 task=$3
-    shift 3
-    context=$(rwfind --context "$mod")
-    hits=$(rwfind --in "$mod" -s "$term" 2>&1) || true
-    game_dll="$(python3 "$RIMKIT_ROOT/bin/rwenv.py" managed_dir)/Assembly-CSharp.dll"
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
 
-    notes=$(rimkit notes 2>/dev/null) || notes=""
+RIMKIT_ROOT = Path(os.path.realpath(__file__)).parents[1]
+BIN = RIMKIT_ROOT / "bin"
+sys.path.insert(0, str(BIN))
+import rwenv  # noqa: E402
 
+WINDOWS = os.name == "nt"
+
+
+def python_commands():
+    """RimKit's commands: every script in bin/ with a Python shebang."""
+    for path in sorted(BIN.iterdir()):
+        if path.is_file() and path.suffix in ("", ".py"):
+            with path.open("rb") as stream:
+                first = stream.readline()
+            if first.startswith(b"#!") and b"python" in first:
+                yield path
+
+
+def absolute(value):
+    return os.path.realpath(os.path.expanduser(value))
+
+
+def default(name, value):
+    os.environ[name] = os.environ.get(name) or value
+
+
+def write_shims(folder):
+    """Windows: launchers with the commands' own names for OpenCode's Git Bash.
+
+    Windows does not run a script by its shebang and ``python3`` is often
+    missing there; each launcher starts this interpreter on the real script.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    python = sys.executable.replace("\\", "/")
+    for script in python_commands():
+        target = str(script).replace("\\", "/")
+        (folder / script.name).write_text(f'#!/bin/sh\nexec "{python}" "{target}" "$@"\n',
+                                          encoding="utf-8", newline="\n")
+    return folder
+
+
+def prepare_environment():
+    # Make explicit locations absolute so they survive OpenCode's working directory.
+    for name in ("RIMWORLD_GAME", "RIMWORLD_STEAMAPPS", "RIMWORLD_WORKSHOP", "RIMWORLD_DATA",
+                 "RIMWORLD_MODSCONFIG"):
+        if os.environ.get(name):
+            os.environ[name] = absolute(os.environ[name])
+    os.environ["RIMKIT_ROOT"] = str(RIMKIT_ROOT)
+    os.environ["RIMWORLD_DECOMP"] = absolute(
+        os.environ.get("RIMWORLD_DECOMP") or RIMKIT_ROOT / "decomp/Assembly-CSharp")
+    # OpenCode's sandbox allows /tmp/opencode; keep generated files there by default.
+    temp = "/tmp" if not WINDOWS else tempfile.gettempdir()
+    default("RIMKIT_SCRATCH", str(Path(temp) / "opencode/rimkit"))
+    os.environ["XDG_CONFIG_HOME"] = str(RIMKIT_ROOT / "oc-home")
+    # Keep the small local model's context to RimKit's own rules: do not import
+    # ~/.claude prompts and skills. Override with OPENCODE_DISABLE_CLAUDE_CODE=0.
+    default("OPENCODE_DISABLE_CLAUDE_CODE", "1")
+    # The local llama.cpp provider is declared in opencode.json; skip the online
+    # model catalog so offline starts do not wait on network retries.
+    default("OPENCODE_DISABLE_MODELS_FETCH", "1")
+    # Python tools print UTF-8 whatever the Windows console code page is.
+    default("PYTHONUTF8", "1")
+    # The interpreter that runs RimKit's commands (opencode.json starts the MCP server with it).
+    os.environ["RIMKIT_PYTHON"] = sys.executable
+    path = [str(BIN), str(Path.home() / ".local/bin")]
+    if WINDOWS:
+        path.insert(0, str(write_shims(Path(os.environ["RIMKIT_SCRATCH"]) / "shims")))
+    os.environ["PATH"] = os.pathsep.join([*path, os.environ.get("PATH", "")])
+    # Model and endpoint are parameters (opencode.json reads them).
+    default("RIMKIT_MODEL", "qwen38-27b")
+    default("RIMKIT_LLM_URL", "http://127.0.0.1:8080/v1")
+    # MCP tools offered to the model: lookup (default), work or full.
+    default("RIMKIT_MCP_TOOLSET", "lookup")
+    # Folders opencode's edit tool must not write (game, Workshop, user data).
+    # An unknown location gets a path that matches nothing.
+    env = rwenv.Environment.from_environ(os.environ)
+    for name, value in (("GAME", env.game), ("WORKSHOP", env.workshop), ("DATA", env.data)):
+        os.environ[f"RIMKIT_PROTECT_{name}"] = str(value) if value else "/nonexistent-rimkit-protect"
+    default("RIMWORLD_STEAMAPPS", str(env.steamapps) if env.steamapps else "/nonexistent-rimkit-steamapps")
+    return env
+
+
+def tool(name, *args, check=True, stderr=None):
+    """Output of a RimKit command run with this interpreter."""
+    proc = subprocess.run([sys.executable, str(BIN / name), *args], stdout=subprocess.PIPE,
+                          stderr=stderr, text=True)
+    if check and proc.returncode:
+        sys.exit(proc.returncode)
+    return proc.stdout.rstrip("\n")
+
+
+def opencode():
+    found = shutil.which("opencode")
+    if not found:
+        print("rimcode: opencode is not on PATH; see docs/setup.md", file=sys.stderr)
+        sys.exit(127)
+    return found
+
+
+def run(argv, stdin_text=None):
+    if stdin_text is None and not WINDOWS:
+        os.execv(argv[0], argv)
+    return subprocess.run(argv, input=stdin_text, text=True).returncode
+
+
+def patch(env, argv):
+    if len(argv) < 3:
+        print("Usage: rimcode patch MOD TERM TASK [opencode run options]", file=sys.stderr)
+        return 2
+    mod, term, task, *rest = argv
+    context = tool("rwfind", "--context", mod)
+    hits = tool("rwfind", "--in", mod, "-s", term, check=False, stderr=subprocess.STDOUT)
+    game_dll = env.managed_dir / "Assembly-CSharp.dll"
+    notes = tool("rimkit", "notes", check=False, stderr=subprocess.DEVNULL)
+    first_hits = "\n".join(hits.splitlines()[:8])
     # The prompt goes through stdin: `opencode run` quotes and escapes a
     # multi-word argument, stdin reaches the model verbatim. The loop and the
     # rules come from AGENTS.md; this prompt only adds the task's context.
-    prompt="Task: $task
+    prompt = f"""Task: {task}
 
-Target: $mod
-Search term: $term
-Game DLL: $game_dll
-$context
+Target: {mod}
+Search term: {term}
+Game DLL: {game_dll}
+{context}
 
-Initial scoped results (rwfind --in \"$mod\" -s \"$term\", up to eight lines):
-$(printf '%s\n' "$hits" | head -n 8)
+Initial scoped results (rwfind --in "{mod}" -s "{term}", up to eight lines):
+{first_hits}
 
-$notes
+{notes}
 
 Before editing, note (rimkit note) four facts with file:line: caller, behavior owner, nearest existing patch, invariant. Example signature lookup:
-rwfind --signature \"$game_dll\" RimWorld.Building_Door PawnCanOpen"
-    printf '%s\n' "$prompt" | opencode run "$@"
-    exit $?
-fi
+rwfind --signature "{game_dll}" RimWorld.Building_Door PawnCanOpen
+"""
+    return run([opencode(), "run", *rest], stdin_text=prompt)
 
-if [ "${1:-}" = trace ]; then
-    shift
-    exec python3 "$RIMKIT_ROOT/bin/rimtrace.py" trace "$@"
-fi
 
-exec opencode "$@"
+def main(argv):
+    env = prepare_environment()
+    if argv[:1] == ["patch"]:
+        return patch(env, argv[1:])
+    if argv[:1] == ["trace"]:
+        return run([sys.executable, str(BIN / "rimtrace.py"), "trace", *argv[1:]])
+    return run([opencode(), *argv])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

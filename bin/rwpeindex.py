@@ -54,7 +54,7 @@ def main():
                                 f"index not found: {destination}")
                 print(json.dumps(payload))
                 return 1
-            index = json.loads(destination.read_text())
+            index = json.loads(destination.read_text(encoding="utf-8"))
             if not isinstance(index, dict) or not isinstance(index.get("types"), list):
                 raise ValueError("malformed PE index: types must be an array")
             assembly = Path(index.get("assembly", ""))
@@ -120,7 +120,7 @@ def main():
                 payload = error("rwpeindex.status", "not_found",
                                 f"index not found: {destination}")
             else:
-                index = json.loads(destination.read_text())
+                index = json.loads(destination.read_text(encoding="utf-8"))
                 status = "found" if index.get("assembly_sha256") == digest else "stale_index"
                 payload = envelope(
                     "rwpeindex.status", status, result_count=1,
