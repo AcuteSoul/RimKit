@@ -103,6 +103,8 @@ def resolve(explicit=(), config=None, include_defaults=True):
         package = SourcePackage(pid, pid in explicit)
         copies = installed.get(pid, [])
         active = profile is None or pid in profile.active
+        if not copies and not package.explicit:
+            continue
         if not copies:
             package.warnings.append(f"source package {pid} is not installed")
         elif not active and not package.explicit:

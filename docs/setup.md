@@ -133,5 +133,5 @@ Pickle runtime is optional external runtime evidence; the index and context-pack
 it.
 
 For local examples, use the active profile and installed local Mods; add the
-Workshop root and ExtraMod `Mods/extra/1.6/Source` explicitly when needed. Generated
+Workshop root and source-package `Source/` folders (`rwfind --context author.extra`) explicitly when needed. Generated
 A7 indexes and reports belong under `$RIMKIT_SCRATCH`.

@@ -19,15 +19,15 @@ writing. Match the type to the DLL selected by the test profile.
 - `rwfind --dll DLL TYPE MEMBER` returns bounded ILSpy C# and the input hash.
 - `rwfind --signature DLL TYPE MEMBER [--params TYPE ...]` reads exact PE signatures and SHA-256, including private overloads. Quote a parameter such as `'out System.Int32'`.
 - `RIMWORLD_MODSCONFIG` sets the shared base profile. Use `rwcheck --profile PATH patch FILE` when targeting an installed mod's Def.
-- `rwfind Type` / `rwfind Type.part`  quick lookup of public/protected members. A miss can mean a private member, an incomplete cache, or a type in another DLL. Use `rwfind -s` and inspect the target assembly.
+- `rwfind Type` / `rwfind Type.part`  type, base chain and members read from the installed DLL's metadata (game + source packages): access, static/virtual, every overload, declaring assembly. `--all` adds private/internal members. A result with `lookup: source_text` came from decompiled text only and is not verified against a DLL.
 - `rwfind -d defName`  real Def XML.   `rwfind -t tag`  real usages of an XML tag.
-- `rwfind -s 'text'`  grep game C# and ExtraMod source.   `rwfind -f part`  find type names.
-- `rwcheck cs file.cs [--extra]`  compile against the real game DLLs.
+- `rwfind -s 'text'`  grep game C# and source-package C#.   `rwfind -f part`  find type names.
+- `rwcheck cs file.cs [--with-source PKG]`  compile against the real game DLLs (+ that mod's DLLs; `--extra` = `--with-source author.extra`).
 - `rwcheck def file.xml`  `rwcheck patch file.xml`  check defs / patches against game data.
 - `rwcheck mod ModDir`  About.xml, LoadFolders, duplicate defNames, texPaths. Run before `rwtest`.
 - `rwtest ModDir`  load the mod in an isolated headless game (own savedata, own log), then triage. Needs RimWorld closed. Checks a startup smoke; add `--ready TEXT` for an explicit marker. For named assertions use `--pickle FILTER --expect NAME`.
 - `rwlog [LOG]`  group errors in Player.log with category and NEXT step. `--show G1` full stack, `--diff OLD NEW`, `--grep Word`. Clean log is not proof it works.
-- Game source: `decomp/Assembly-CSharp/` or `RIMWORLD_DECOMP`. Match it to the installed DLL. See [decompilation and lookup](docs/decompilation.md). ExtraMod source: `Mods/extra/1.6/Source/` in the game install.
+- Game source: `decomp/Assembly-CSharp/` or `RIMWORLD_DECOMP`. Match it to the installed DLL. See [decompilation and lookup](docs/decompilation.md). Source packages: mods whose `Source/`, `Defs/` and DLLs `rwfind`/`rwcheck` read like the game's. Default: ExtraMod (`author.extra`) when active in the profile; `RIMKIT_SOURCE_PACKAGES=a,b` replaces the list, `--with-source PKG` adds one.
 - Working templates that compile: `templates/`. For ExtraMod use `templates/extra_racegroup.xml`.
 - `rimtrace.py trace MOD TERM` (or `rimcode trace MOD TERM`)  read-only task trace; unknown owner/API fields are
   not permission to guess.
@@ -71,7 +71,7 @@ writing. Match the type to the DLL selected by the test profile.
 ## ExtraMod
 - Resolve ExtraMod from the selected 1.6 profile and read the actual ExtraMod 1.6 source,
   Defs and assembly before changing behavior.
-- Use `rwcheck cs file.cs --extra` when the code references ExtraMod types. Look up ExtraMod types with `rwfind` like game types.
+- Use `rwcheck cs file.cs --extra` when the code references ExtraMod types (ExtraMod is found by packageId in Mods or Workshop). Look up ExtraMod types with `rwfind` like game types.
 - Read the actual ExtraMod code before changing behavior. Anatomy, availability and job choice are separate layers.
 
 ## Report

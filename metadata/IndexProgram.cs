@@ -7,6 +7,8 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text;
 
+// Usage: Index ASSEMBLY [--types-only]. --types-only skips IL edges (rwfind's type index).
+var typesOnly = args.Contains("--types-only");
 using var file = File.OpenRead(args[0]);
 using var pe = new PEReader(file);
 var metadata = pe.GetMetadataReader();
@@ -26,6 +28,14 @@ foreach (var handle in metadata.TypeDefinitions)
     {
         var method = metadata.GetMethodDefinition(methodHandle);
         var signature = method.DecodeSignature(names, null);
+        var parameterNames = new string[signature.ParameterTypes.Length];
+        foreach (var parameterHandle in method.GetParameters())
+        {
+            var parameter = metadata.GetParameter(parameterHandle);
+            if (parameter.SequenceNumber > 0 && parameter.SequenceNumber <= parameterNames.Length)
+                parameterNames[parameter.SequenceNumber - 1] = metadata.GetString(parameter.Name);
+        }
+        var attributes = method.Attributes;
         methods.Add(new {
             name = metadata.GetString(method.Name),
             member_kind = "method",
@@ -36,6 +46,12 @@ foreach (var handle in metadata.TypeDefinitions)
             access = MethodAccess(method.Attributes),
             visibility = MethodAccess(method.Attributes),
             static_member = method.Attributes.HasFlag(MethodAttributes.Static),
+            parameter_names = parameterNames,
+            is_virtual = attributes.HasFlag(MethodAttributes.Virtual),
+            is_abstract = attributes.HasFlag(MethodAttributes.Abstract),
+            is_override = attributes.HasFlag(MethodAttributes.Virtual) && !attributes.HasFlag(MethodAttributes.NewSlot),
+            is_final = attributes.HasFlag(MethodAttributes.Final),
+            special_name = attributes.HasFlag(MethodAttributes.SpecialName),
             metadata_token = MetadataTokens.GetToken(methodHandle),
             signature = $"{signature.ReturnType} {typeName}.{metadata.GetString(method.Name)}" +
                         (signature.GenericParameterCount == 0 ? "" : $"`{signature.GenericParameterCount}") +
@@ -47,8 +63,12 @@ foreach (var handle in metadata.TypeDefinitions)
         return new {
             name = metadata.GetString(field.Name),
             member_kind = "field",
+            field_type = field.DecodeSignature(names, null),
             access = FieldAccess(field.Attributes),
             visibility = FieldAccess(field.Attributes),
+            static_member = field.Attributes.HasFlag(FieldAttributes.Static),
+            is_const = field.Attributes.HasFlag(FieldAttributes.Literal),
+            is_readonly = field.Attributes.HasFlag(FieldAttributes.InitOnly),
             metadata_token = MetadataTokens.GetToken(h)
         };
     }).ToArray();
@@ -56,21 +76,61 @@ foreach (var handle in metadata.TypeDefinitions)
         var @event = metadata.GetEventDefinition(h);
         return new {
             name = metadata.GetString(@event.Name),
+            event_type = names.GetType(metadata, @event.Type),
             access = @event.GetAccessors().Adder.IsNil
                 ? "unknown"
                 : MethodAccess(metadata.GetMethodDefinition(@event.GetAccessors().Adder).Attributes),
             metadata_token = MetadataTokens.GetToken(h)
         };
     }).ToArray();
+    var properties = definition.GetProperties().Select(h => {
+        var property = metadata.GetPropertyDefinition(h);
+        var accessors = property.GetAccessors();
+        var getter = accessors.Getter.IsNil ? (MethodAttributes?)null : metadata.GetMethodDefinition(accessors.Getter).Attributes;
+        var setter = accessors.Setter.IsNil ? (MethodAttributes?)null : metadata.GetMethodDefinition(accessors.Setter).Attributes;
+        var signature = property.DecodeSignature(names, null);
+        return new {
+            name = metadata.GetString(property.Name),
+            member_kind = "property",
+            property_type = signature.ReturnType,
+            parameter_types = signature.ParameterTypes.ToArray(),
+            getter = getter is null ? null : MethodAccess(getter.Value),
+            setter = setter is null ? null : MethodAccess(setter.Value),
+            static_member = ((getter ?? setter) ?? default(MethodAttributes)).HasFlag(MethodAttributes.Static),
+            is_virtual = ((getter ?? setter) ?? default(MethodAttributes)).HasFlag(MethodAttributes.Virtual),
+            is_abstract = ((getter ?? setter) ?? default(MethodAttributes)).HasFlag(MethodAttributes.Abstract),
+            metadata_token = MetadataTokens.GetToken(h)
+        };
+    }).ToArray();
+    var baseName = definition.BaseType.IsNil ? null : names.GetType(metadata, definition.BaseType);
+    var isInterface = (definition.Attributes & TypeAttributes.ClassSemanticsMask) == TypeAttributes.Interface;
     types.Add(new {
         name = typeName,
+        @namespace = metadata.GetString(definition.Namespace),
+        short_name = metadata.GetString(definition.Name),
+        declaring_type = definition.IsNested ? names.GetTypeFromDefinition(metadata, definition.GetDeclaringType(), 0) : null,
+        kind = isInterface ? "interface"
+             : baseName == "System.Enum" ? "enum"
+             : baseName == "System.ValueType" && typeName != "System.Enum" ? "struct"
+             : baseName == "System.MulticastDelegate" ? "delegate"
+             : "class",
         access = Access(definition.Attributes),
-        base_type = definition.BaseType.IsNil ? null : names.GetType(metadata, definition.BaseType),
+        is_abstract = !isInterface && definition.Attributes.HasFlag(TypeAttributes.Abstract),
+        is_sealed = definition.Attributes.HasFlag(TypeAttributes.Sealed),
+        is_static = definition.Attributes.HasFlag(TypeAttributes.Abstract) && definition.Attributes.HasFlag(TypeAttributes.Sealed),
+        generic_parameters = definition.GetGenericParameters()
+            .Select(g => metadata.GetString(metadata.GetGenericParameter(g).Name)).ToArray(),
+        interfaces = definition.GetInterfaceImplementations()
+            .Select(i => names.GetType(metadata, metadata.GetInterfaceImplementation(i).Interface)).ToArray(),
+        base_type = baseName,
         metadata_token = MetadataTokens.GetToken(handle),
         methods,
         fields,
+        properties,
         events
     });
+    if (typesOnly)
+        continue;
     if (!definition.BaseType.IsNil)
         edges.Add(Edge("inherits", TypeIdentity(typeName, null, MetadataTokens.GetToken(handle)),
                        TypeIdentity(names.GetType(metadata, definition.BaseType), null, MetadataTokens.GetToken(definition.BaseType)),

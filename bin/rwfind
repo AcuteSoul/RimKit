@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""rwfind: look up REAL RimWorld 1.6 / ExtraMod API and defs. Never guess a name; ask this first.
+"""rwfind: look up REAL RimWorld 1.6 API and defs (game + source packages). Never guess a name; ask this first.
 
-  rwfind Type              file, base chain, public/protected members (capped)
+  rwfind Type              declaration, base chain, public/protected members from DLL metadata (capped)
   rwfind Type.part         only members whose name contains 'part' (also searches base classes)
-  rwfind -s 'text'         grep game C# + ExtraMod source, 30 hits max (file:line:text)
-  rwfind -d defName        show the Def XML (Core, DLCs, ExtraMod) for a defName
+  rwfind --all Type.part   include private and internal members
+  rwfind -s 'text'         grep game C# + source-package C#, 30 hits max (file:line:text)
+  rwfind -d defName        show the Def XML (Core, DLCs, source packages) for a defName
   rwfind -t tagName        show 5 real usages of an XML tag (learn the correct shape)
   rwfind -f 'substr'       list type names containing substr
 
@@ -17,6 +18,14 @@
 MOD is a packageId or a path to a folder with About/About.xml. Set
 RIMWORLD_MODSCONFIG to point at an alternate ModsConfig.xml.
 
+Type lookups read PE metadata of Assembly-CSharp.dll and the source packages'
+DLLs (bin/rwtypeindex.py, cached by SHA-256). Without .NET or the DLL they fall
+back to the decompiled text and say so ("lookup": "source_text").
+
+Source packages (bin/rwsources.py): mods whose Source/, Defs/ and DLLs are read
+like the game's. Default ExtraMod (author.extra) when active; RIMKIT_SOURCE_PACKAGES
+replaces the list; --with-source PKG adds one; --extra = --with-source author.extra.
+
 Decompiled game source lives in rimkit/decomp/Assembly-CSharp (or RIMWORLD_DECOMP).
 """
 import base64
@@ -27,6 +36,7 @@ from lxml import etree
 from rwprofile import CONFIG, WORKSHOP, Profile, read_xml
 import rwenv
 import rwsources
+import rwtypeindex
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence
 
 HOME = os.path.expanduser("~")  # only shortens displayed paths
@@ -44,6 +54,9 @@ ILSPY = rwenv.ilspycmd()
 ILSPY_ENV = rwenv.ilspy_env()
 SIGNATURE_HELPER = Path(KIT) / "metadata/bin/Release/net8.0/Signatures.dll"
 json_output = False
+show_all = False  # --all: include private and internal members
+_type_index = None
+index_problems = []
 
 def rg(*a):
     p = subprocess.run(["rg", "--no-heading", "-n", *a], capture_output=True, text=True)
@@ -118,12 +131,13 @@ def chain(name, seen=None):
         cur = bases[0] if bases and not bases[0].startswith("I") else (bases[1] if len(bases) > 1 else None)
     return out
 
-def cmd_type(arg):
+def cmd_type_text(arg):
     name, _, part = arg.partition(".")
     ch = chain(name)
     if not ch:
-        names = fuzzy(name)
-        print(f"NOT FOUND: type '{name}' in the configured C# source trees." + (f" Similar: {', '.join(names[:10])}" if names else ""))
+        names = fuzzy(name) or index_suggestions(name)
+        print(f"NOT FOUND: type '{name}' in the "
+              + ("metadata index or " if type_index().indexes else "") + "configured C# source trees." + (f" Similar: {', '.join(names[:10])}" if names else ""))
         sys.exit(1)
     top = ch[0][1]
     ns = ""
@@ -144,6 +158,212 @@ def cmd_type(arg):
             if shown >= CAP:
                 print(f"... capped at {CAP}. Narrow with: rwfind {name}.<part>"); return
     if part and shown == 0: print(f"no member containing '{part}' in {name} or its bases")
+
+
+# ---- Type lookup from PE metadata (P4) --------------------------------------
+
+def index_assemblies():
+    """Assembly-CSharp.dll, then every DLL of the configured source packages."""
+    pinned = {"0harmony.dll", "assembly-csharp.dll"}
+    return [ENV.managed_dir / "Assembly-CSharp.dll", *(
+        path for package in PACKAGES for path in package.assemblies
+        if path.name.casefold() not in pinned)]
+
+
+def type_index():
+    global _type_index
+    if _type_index is None:
+        indexes = []
+        for dll in index_assemblies():
+            try:
+                index = rwtypeindex.load(dll)
+            except rwtypeindex.IndexUnavailable as exc:
+                index_problems.append(str(exc))
+                continue
+            if package := rwsources.owner(dll, PACKAGES):
+                index["package"] = package
+            indexes.append(index)
+        _type_index = rwtypeindex.TypeIndex(indexes)
+    return _type_index
+
+
+def fallback_note(name):
+    """Why a type lookup is answered from decompiled text, or None."""
+    if index_problems and not type_index().indexes:
+        return "metadata index unavailable (" + "; ".join(index_problems[:2]) + \
+               "); answered from decompiled text, not verified against the DLL"
+    where = ", ".join(Path(index["assembly"]).name for index in type_index().indexes)
+    extra = f"; also failed: {'; '.join(index_problems[:2])}" if index_problems else ""
+    return f"type {name!r} is not in the metadata of {where}{extra}; text match only, not verified against a DLL"
+
+
+def decomp_file(record):
+    namespace = record.get("namespace") or ""
+    outer = rwtypeindex.short(record.get("declaring_type") or record["name"]).split("+")[0]
+    if record.get("declaring_type"):
+        top = rwtypeindex.plain(record["declaring_type"]).split("+")[0]
+        namespace, outer = (top.rsplit(".", 1) + [""])[:2] if "." in top else ("", top)
+    for folder in (namespace, namespace.replace(".", "/")):
+        path = Path(DECOMP) / folder / f"{outer}.cs"
+        if namespace and path.is_file():
+            return path
+    return None
+
+
+def indexed(arg):
+    """(types, part, chain rows, member rows, hidden count) for ARG, or None."""
+    index = type_index()
+    found, part = index.split(arg)
+    if not found:
+        return None
+    found.sort(key=lambda item: (item[0], item[1]["name"]))
+    order, record = found[0]
+    chain = index.chain(order, record)
+    rows, hidden = [], 0
+    for link_order, link in (chain if part else chain[:1]):
+        if link_order is None:
+            continue
+        everything = rwtypeindex.members(link, include_all=True)
+        shown = rwtypeindex.members(link, include_all=show_all)
+        if part:
+            needle = part.casefold()
+            everything = [m for m in everything if needle in m["name"].casefold()]
+            shown = [m for m in shown if needle in m["name"].casefold()]
+        hidden += len(everything) - len(shown)
+        rows.extend((link_order, link, member) for member in shown)
+    return found, part, chain, rows, hidden
+
+
+def chain_names(chain):
+    return [rwtypeindex.plain(item["name"]) if order is not None else item for order, item in chain]
+
+
+def cmd_type(arg):
+    result = indexed(arg)
+    if result is None:
+        note = fallback_note(arg)
+        print(f"note: {note}", file=sys.stderr)
+        return cmd_type_text(arg)
+    found, part, chain, rows, hidden = result
+    index = type_index()
+    order, record = found[0]
+    dll, digest = index.assembly(order)
+    package = index.indexes[order].get("package")
+    print(f"{rwtypeindex.plain(record['name'])}  ({Path(dll).name}{f' from {package}' if package else ''}, "
+          f"sha256 {digest[:12]})")
+    print("decl: " + rwtypeindex.type_declaration(record))
+    print("chain: " + " > ".join(chain_names(chain)))
+    if source := decomp_file(record):
+        print(f"source: {str(source).replace(HOME, '~')}  (method bodies; rwfind --dll for the exact DLL)")
+    if len(found) > 1:
+        print("also: " + ", ".join(
+            f"{rwtypeindex.plain(r['name'])} ({Path(index.assembly(o)[0]).name})" for o, r in found[1:6]))
+    current = None
+    for shown, (link_order, link, member) in enumerate(rows):
+        if shown >= CAP:
+            print(f"... capped at {CAP}. Narrow with: rwfind {arg.split('.')[0]}.<part>")
+            break
+        if link is not current:
+            current = link
+            print(f"-- {rwtypeindex.plain(link['name'])}")
+        print(member["signature"])
+    if part and not rows:
+        print(f"no member containing '{part}' in {rwtypeindex.plain(record['name'])} or its bases")
+    if hidden and not show_all:
+        print(f"({hidden} private/internal member(s) hidden; add --all to show them)")
+
+
+def index_suggestions(name):
+    import difflib
+    index = type_index()
+    if not index.indexes:
+        return []
+    names = index.names(name.split(".")[0]) or difflib.get_close_matches(
+        name.split(".")[0], list(index.by_short), n=10, cutoff=0.6)
+    return names[:10]
+
+
+def json_index_names(term, operation):
+    index = type_index()
+    names = index.names(term)
+    matches = []
+    for name in names[:40]:
+        order, record = index.locate(name)
+        dll, digest = index.assembly(order)
+        matches.append(with_evidence(
+            {"type": rwtypeindex.plain(record["name"]), "assembly": dll, "source_kind": "pe_metadata"},
+            provenance(operation, "pe_metadata", dll, digest, assembly_path=dll, assembly_sha256=digest,
+                       metadata_token=record.get("metadata_token"))))
+    report = envelope(operation, "found" if names else "not_found",
+                      results=names[:40], matches=matches, truncated=len(names) > 40,
+                      evidence=[item["evidence_id"] for item in matches],
+                      unknowns=[] if names else ["no type name matched the substring"],
+                      **search_scope(term, [i["assembly"] for i in index.indexes]))
+    report["lookup"] = "pe_metadata"
+    return report
+
+
+def json_type(arg):
+    result = indexed(arg)
+    if result is None:
+        report = json_type_text(arg)
+        if type_index().indexes and report["status"] in ("source_missing", "not_found"):
+            operation = report["operation"]
+            report = lookup_report(operation, [], {
+                **search_scope(arg, [i["assembly"] for i in type_index().indexes], [
+                    *[i["assembly"] for i in type_index().indexes], *CS_ROOTS]),
+                "suggestions": index_suggestions(arg) or report.get("suggestions", [])})
+        report["lookup"] = "source_text"
+        report["unknowns"] = [*report.get("unknowns", []), fallback_note(arg)]
+        return report
+    found, part, chain, rows, hidden = result
+    index = type_index()
+    operation = "rwfind.member" if part else "rwfind.type"
+    order, record = found[0]
+    sources = [index_["assembly"] for index_ in index.indexes]
+    scope = search_scope(arg, sources)
+    unknowns = ["metadata shows declarations only; read method bodies with rwfind --dll or the decompiled source"]
+    if index_problems:
+        unknowns.append("some assemblies were not indexed: " + "; ".join(index_problems[:3]))
+
+    def origin(item_order, token):
+        dll, digest = index.assembly(item_order)
+        fields = {"assembly_path": dll, "assembly_sha256": digest, "metadata_token": token}
+        if package := index.indexes[item_order].get("package"):
+            fields["package"] = package
+        return dll, provenance(operation, "pe_metadata", dll, digest, **fields)
+
+    out = []
+    if part:
+        for link_order, link, member in rows:
+            dll, prov = origin(link_order, member["metadata_token"])
+            out.append(with_evidence({
+                "type": rwtypeindex.plain(link["name"]), "member": member["name"],
+                "member_kind": member["kind"], "signature": member["signature"],
+                "access": member["access"], "static": member["static"],
+                "assembly": dll, "source_kind": "pe_metadata",
+                **({"package": prov["package"]} if "package" in prov else {}),
+            }, prov))
+    else:
+        dll, prov = origin(order, record.get("metadata_token"))
+        source = decomp_file(record)
+        out.append(with_evidence({
+            "type": rwtypeindex.plain(record["name"]), "member": None, "signature": None,
+            "kind": record.get("kind"), "declaration": rwtypeindex.type_declaration(record),
+            "chain": chain_names(chain), "assembly": dll, "source_kind": "pe_metadata",
+            "members": [m["signature"] for _, _, m in rows[:CAP]],
+            **({"source_file": str(source)} if source else {}),
+            **({"package": prov["package"]} if "package" in prov else {}),
+        }, prov))
+    if not out:
+        scope["suggestions"] = [m["name"] for m in rwtypeindex.members(record, True)][:10]
+    report = lookup_report(operation, out[:CAP], scope, truncated=len(out) > CAP or (
+        not part and len(rows) > CAP), unknowns=unknowns)
+    report["lookup"] = "pe_metadata"
+    report["hidden_members"] = hidden
+    if len(found) > 1:
+        report["alternatives"] = [rwtypeindex.plain(r["name"]) for _, r in found[1:10]]
+    return report
 
 
 class LookupFailure(ValueError):
@@ -196,7 +416,7 @@ def source_results(operation, rows, profile=None):
     return results
 
 
-def json_type(arg):
+def json_type_text(arg):
     name, _, part = arg.partition(".")
     operation = "rwfind.member" if part else "rwfind.type"
     roots = cs_roots()
@@ -328,7 +548,7 @@ def cmd_tag(tag):
             f, ln, t = l.split(":", 2)
             print(f"{f.replace(HOME, '~')}:{ln}: {t.strip()[:150]}"); n += 1
             if n >= 5: return
-    if n == 0: print(f"NOT FOUND: tag <{tag}> is not used in any game or ExtraMod def")
+    if n == 0: print(f"NOT FOUND: tag <{tag}> is not used in any game or source-package def")
 
 
 def source_dirs(mod, folders):
@@ -609,6 +829,8 @@ def json_lookup(args, operation):
         if len(args) != 2 or not args[1].strip():
             raise LookupFailure("invalid_input", f"{mode} requires exactly one argument")
         term = args[1]
+        if mode == "-f" and type_index().indexes:
+            return json_index_names(term, operation)
         configured = CS_ROOTS if mode == "-f" else DEF_ROOTS
         roots = [root for root in configured if os.path.isdir(root)]
         scope = search_scope(term, roots, configured)
@@ -658,6 +880,9 @@ def main():
             return emit(error("rwfind", "invalid_input", str(exc)), 2)
         sys.exit(f"FAIL {exc}")
     warnings = configure_sources(explicit)
+    global show_all
+    show_all = "--all" in a
+    a = [arg for arg in a if arg != "--all"]
     if not json_output:
         for warning in warnings:
             print(f"warning: {warning}", file=sys.stderr)
@@ -700,12 +925,14 @@ def main():
         except (ValueError, OSError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
             sys.exit(f"FAIL {exc}")
         return
-    if a[0] not in ("-d", "-t") and not os.path.isdir(DECOMP):
+    if a[0] == "-s" and not os.path.isdir(DECOMP):
         print(f"Game C# cache missing: {DECOMP}. See docs/decompilation.md or set RIMWORLD_DECOMP.", file=sys.stderr)
     if a[0] == "-s" and len(a) > 1: cmd_search(" ".join(a[1:]))
     elif a[0] == "-d" and len(a) > 1: cmd_def(a[1])
     elif a[0] == "-t" and len(a) > 1: cmd_tag(a[1])
-    elif a[0] == "-f" and len(a) > 1: print("\n".join(fuzzy(a[1])[:40]))
+    elif a[0] == "-f" and len(a) > 1:
+        names = type_index().names(a[1]) if type_index().indexes else fuzzy(a[1])
+        print("\n".join(names[:40]))
     else: cmd_type(a[0])
 
 if __name__ == "__main__":

@@ -21,8 +21,8 @@
 | Сборки игры | `RimWorldLinux_Data/Managed/` относительно игры |
 | Основная игровая DLL | `RimWorldLinux_Data/Managed/Assembly-CSharp.dll` |
 | Определения DLC | `Data/<DLC>/Defs/` |
-| Исходники ExtraMod | `Mods/extra/1.6/Source/` |
-| Сборка ExtraMod | `Mods/extra/1.6/Assemblies/Extra.dll` |
+| Исходники ExtraMod | `Source/` в папке загрузки мода `author.extra` (в `Mods/` или Workshop; ищется по packageId, см. `rwfind --context author.extra`) |
+| Сборка ExtraMod | `Assemblies/Extra.dll` там же |
 | Исходники нашего addon | `AnomalyCompat` — отдельный репозиторий/папка мода, в RimKit не входит |
 | .NET SDK 8 | `~/.dotnet/dotnet` (путь зашит в `rwcheck`/`rwfind`) |
 | Декомпилятор | `~/.dotnet/tools/ilspycmd` (путь зашит в `rwfind`) |
