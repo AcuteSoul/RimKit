@@ -1,12 +1,12 @@
-"""rwlog: compact RimWorld Player.log triage for small models. Read-only, stdlib only.
+"""rimkit log: compact RimWorld Player.log triage for small models. Read-only, stdlib only.
 
-  rwlog [LOG]                  summary + top groups (default: real Player.log, current session)
-  rwlog --prev                 previous session log (Player-prev.log)
-  rwlog LOG --show G3          full evidence of group G3 (first occurrence)
-  rwlog LOG --grep Prisoner    only groups whose text mentions this (case-insensitive)
-  rwlog --diff OLD NEW         groups new / gone / more frequent between two logs
-  rwlog LOG --all              include known noise groups
-  rwlog LOG --json             machine-readable output
+  rimkit log [LOG]                summary + top groups (default: real Player.log, current session)
+  rimkit log --prev               previous session log (Player-prev.log)
+  rimkit log LOG --show G3        full evidence of group G3 (first occurrence)
+  rimkit log LOG --grep Prisoner  only groups whose text mentions this (case-insensitive)
+  rimkit log --diff OLD NEW       groups new / gone / more frequent between two logs
+  rimkit log LOG --all            include known noise groups
+  rimkit log LOG --json           machine-readable output
 
 Ideas taken from RimWorldForge (storm collapse, Harmony wrapper de-mangling, phases) and
 RimDiag (event grouping, normalisation, category -> next check, impact ranking).
@@ -32,7 +32,7 @@ RULES = [
     (r"MissingMethodException|MissingFieldException", "api_signature", "Member missing in this game version. `rwfind` the exact member."),
     (r"TypeLoadException|Could not find (?:a )?(?:type|class)|Could not load type", "type_missing", "Class not found. Check namespace in `rwfind`; for a mod type check it is loaded and ordered before this mod."),
     (r"Could not resolve cross-reference|Failed to find a named object", "cross_ref", "A defName reference does not exist. `rwfind` the def; check loadAfter / patch order."),
-    (r"Failed to find a node with the given xpath|Patch operation .*failed|XML patch", "xpath", "xpath matched nothing. Run `rwcheck patch`; mind <success> and mod load order."),
+    (r"Failed to find a node with the given xpath|Patch operation .*failed|XML patch", "xpath", "xpath matched nothing. Run `rimkit check patch`; mind <success> and mod load order."),
     (r"XML error|XML format error|doesn't correspond to any field", "xml_field", "Wrong tag for this class. Find a vanilla def of the same class."),
     (r"Config error in|\[Def Error\]", "def_config", "Def validation failed. Read the message tail; often follows a type_missing or cross_ref above."),
     (r"Exception loading def", "def_load", "Def could not be built. Usually missing type or bad value; see the inner message."),

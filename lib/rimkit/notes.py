@@ -3,7 +3,7 @@
   rimkit note "text"         append a line to MOD/.rimkit/notes.md (a fact with
                              file:line, or an open question)
   rimkit notes [--clear]     print the notes (or delete them)
-  rimkit check [PATH ...]    run the matching rwcheck for each path: Patch XML ->
+  rimkit check [PATH ...]    run the matching rimkit check for each path: Patch XML ->
                              patch, Defs XML -> def, .cs -> cs, mod folder or
                              About.xml/LoadFolders.xml -> mod. Without PATH: the
                              files Git reports as changed under the current folder.
@@ -62,7 +62,7 @@ def cmd_notes(args):
 
 
 def check_argv(path):
-    """The rwcheck call for one path, or a reason why none applies."""
+    """The rimkit check call for one path, or a reason why none applies."""
     if path.is_dir():
         return ["mod", str(path)] if (path / "About" / "About.xml").is_file() else "not a mod folder"
     name = path.name.casefold()
@@ -108,7 +108,7 @@ def run_one(path, extra):
         report = json.loads(proc.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         return {"path": str(path), "ok": False, "status": "tool_failure", "command": argv,
-                "problems": [(proc.stderr or proc.stdout).strip()[-300:] or "rwcheck gave no report"]}
+                "problems": [(proc.stderr or proc.stdout).strip()[-300:] or "rimkit check gave no report"]}
     ok = proc.returncode == 0 and report.get("status") not in FAILURE_STATUSES
     problems = [] if ok else ([w for w in report.get("warnings", [])
                                if w and not re.fullmatch(r"\d+ problem\(s\)", w)]
@@ -153,7 +153,7 @@ def main(argv=None):
     note.add_argument("text", nargs="+")
     notes = sub.add_parser("notes", help="print the notes")
     notes.add_argument("--clear", action="store_true")
-    check = sub.add_parser("check", help="run the matching rwcheck for each path")
+    check = sub.add_parser("check", help="run the matching rimkit check for each path")
     check.add_argument("paths", nargs="*")
     check.add_argument("--with-source", action="append", default=[], metavar="PKG")
     check.add_argument("--json", action="store_true")

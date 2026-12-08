@@ -33,8 +33,7 @@ def digest(path):
 
 
 def default_output():
-    explicit = os.environ.get("RIMKIT_DECOMP") or os.environ.get("RIMWORLD_DECOMP")
-    return Path(explicit).expanduser().parent if explicit else KIT / "decomp"
+    return rwenv.decomp_dir().parent
 
 
 def pinned(output):

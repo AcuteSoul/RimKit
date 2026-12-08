@@ -1,6 +1,6 @@
 """Run RimWorld in an isolated profile and check startup or a Pickle scenario.
 
-  rwtest MODDIR [--profile MODSCONFIG] [--version 1.6] [--output REPORT]
+  rimkit test MODDIR [--profile MODSCONFIG] [--version 1.6] [--output REPORT]
                 [--dry] [--max 240] [--idle 25] [--window] [--with ID,ID]
                 [--ready LOG_TEXT] [--keep] [--pickle FILTER --expect SCENARIO]
 
@@ -118,7 +118,7 @@ def write_config(directory, profile, order):
 
 
 def interrupted(signum, frame):
-    raise InterruptedError(f"rwtest received signal {signum}")
+    raise InterruptedError(f"rimkit test received signal {signum}")
 
 
 WINDOWS = os.name == "nt"
@@ -430,7 +430,7 @@ def main():
             try:
                 held.enter_context(rwenv.file_lock(cache / ".process.lock", blocking=False))
             except BlockingIOError as exc:
-                raise ValueError("another rwtest run is using this cache") from exc
+                raise ValueError("another rimkit test run is using this cache") from exc
             executable = ENV.executable
             release, installed = installed_version(executable)
             if release != args.version:

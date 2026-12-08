@@ -84,13 +84,10 @@ def ilspy_env():
     return {**os.environ, "DOTNET_ROOT": dotnet_root(), "DOTNET_ROLL_FORWARD": "Major"}
 
 
-# Historical fixed roots stay accepted by MCP so existing reports remain readable.
-LEGACY_SCRATCH = (
-    Path("/tmp/opencode/rimkit-a4-a6"),
-    Path("/tmp/opencode/rimkit-a8-a9"),
-    Path("/tmp/opencode/rimkit-a7-pre-embeddings"),
-    Path("/tmp/opencode/rimkit-a7-complete"),
-)
+def decomp_dir():
+    """Decompiled game C#: RIMKIT_DECOMP (old name RIMWORLD_DECOMP), default $RIMKIT_ROOT/decomp/Assembly-CSharp."""
+    explicit = os.environ.get("RIMKIT_DECOMP") or os.environ.get("RIMWORLD_DECOMP")
+    return Path(explicit).expanduser() if explicit else ROOT / "decomp/Assembly-CSharp"
 
 
 def scratch_root(create=False):
@@ -352,7 +349,7 @@ def environment():
 
 
 def main(argv=None):
-    """``rwenv.py [KEY]``: print the resolved environment as JSON, or one value."""
+    """``rimkit env [KEY]``: print the resolved environment as JSON, or one value."""
     argv = sys.argv[1:] if argv is None else argv
     described = environment().describe()
     described["scratch"] = str(scratch_root())
@@ -361,7 +358,7 @@ def main(argv=None):
         return 0
     if len(argv) != 1 or argv[0] not in described or argv[0] == "sources":
         keys = ", ".join(key for key in described if key != "sources")
-        print(f"usage: rwenv.py [KEY]; KEY is one of: {keys}", file=sys.stderr)
+        print(f"usage: rimkit env [KEY]; KEY is one of: {keys}", file=sys.stderr)
         return 2
     print(described[argv[0]] or "")
     return 0

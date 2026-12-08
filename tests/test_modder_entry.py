@@ -146,3 +146,47 @@ class CatalogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DispatcherTests(unittest.TestCase):
+    def test_lists_every_command(self):
+        result = run(BIN / "rimkit")
+        self.assertEqual(result.returncode, 2)
+        sys.path.insert(0, str(ROOT / "lib"))
+        self.addCleanup(sys.path.remove, str(ROOT / "lib"))
+        from rimkit.cli import COMMANDS
+        for name, (module, _, _) in COMMANDS.items():
+            self.assertIn(f"  {name} ", result.stdout)
+            self.assertTrue((ROOT / "lib/rimkit" / f"{module}.py").is_file(), module)
+        self.assertEqual(run(BIN / "rimkit", "--help").returncode, 0)
+
+    def test_unknown_command(self):
+        result = run(BIN / "rimkit", "fnid", "Pawn")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown command 'fnid'", result.stderr)
+
+    def test_new_and_old_names_run_the_same_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mod = Path(folder) / "m"
+            self.assertEqual(run(BIN / "rimkit", "new", mod, "--package", "me.m").returncode, 0)
+            new = run(BIN / "rimkit", "check", "mod", mod)
+            old = run(BIN / "rwcheck", "mod", mod)
+            self.assertEqual((new.returncode, new.stdout), (old.returncode, old.stdout))
+            self.assertIn("Next: rimkit test", new.stdout)
+            auto = run(BIN / "rimkit", "check", mod / "About/About.xml")
+            self.assertNotIn("unknown command", auto.stderr)
+        game = run(BIN / "rimkit", "env", "game", env={"RIMWORLD_GAME": str(ROOT)})
+        self.assertEqual(game.stdout.strip(), str(ROOT))
+        self.assertEqual(run(BIN / "rwenv.py", "game", env={"RIMWORLD_GAME": str(ROOT)}).stdout, game.stdout)
+
+    def test_subcommand_in_front_is_added_once(self):
+        for argv in (("trace",), ("trace", "trace")):
+            result = run(BIN / "rimkit", *argv)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("usage: rimkit trace MOD TERM", result.stderr)
+
+    def test_old_module_names_still_import(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import rwenv, rwjson; "
+                "from rimkit import env, report; print(rwenv is env and rwjson is report)")
+        result = run("-c", code, BIN)
+        self.assertEqual(result.stdout.strip(), "True", result.stderr)

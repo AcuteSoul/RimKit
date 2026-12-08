@@ -1,4 +1,4 @@
-"""Run rwtest and report runtime acceptance evidence for RimWorld 1.6."""
+"""Run rimkit test and report runtime acceptance evidence for RimWorld 1.6."""
 
 import argparse
 import json
@@ -241,7 +241,7 @@ def verify_log(path, expected_hash):
                             capture_output=True, text=True, timeout=15)
     payload = validate_envelope(strict_json(parsed.stdout))
     if payload.get("operation") != "rwlog.summary" or not isinstance(payload.get("groups"), list):
-        raise ValueError("invalid rwlog output")
+        raise ValueError("invalid rimkit log output")
     groups = payload["groups"]
     keys = ("status", "parser_version", "input_sha256", "incomplete", "changed_during_read",
             "snapshot_id", "unknowns")
@@ -272,7 +272,7 @@ def collect_log(run, report):
             raw = path.read_bytes()
         else:
             # Retain this legacy run's log for diagnostics. Acceptance requires
-            # the original rwtest snapshot for passing runtime provenance.
+            # the original rimkit test snapshot for passing runtime provenance.
             raw = player_log.read_bytes()
             with tempfile.NamedTemporaryFile(dir=directory, prefix="rwaccept-", suffix=".log",
                                              delete=False) as snapshot:
@@ -348,19 +348,19 @@ def run_acceptance(args, profile, report):
         rwtest = None
     if not isinstance(rwtest, dict) or rwtest.get("operation") != "rwtest.run":
         report["status"] = "FAIL"
-        report["reasons"].append("invalid or missing rwtest report")
+        report["reasons"].append("invalid or missing rimkit test report")
         return
     report["rwtest"] = rwtest
     blocked = rwtest.get("status") in {"profile_missing", "tool_failure"}
     failures = report["reasons"]
     results = rwtest.get("results")
     if blocked:
-        failures.append((rwtest.get("warnings") or ["rwtest setup failed"])[0])
+        failures.append((rwtest.get("warnings") or ["rimkit test setup failed"])[0])
         if not results:
             return
     if not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], dict):
         report["status"] = "FAIL"
-        failures.append("rwtest did not return one runtime result")
+        failures.append("rimkit test did not return one runtime result")
         return
     run = results[0]
     log_text = collect_log(run, report)
@@ -428,7 +428,7 @@ def run_acceptance(args, profile, report):
             report["save_reload"]["problem"] = str(exc)
 
     if not rwtest_passed:
-        failures.append("rwtest did not pass")
+        failures.append("rimkit test did not pass")
     if not report["readiness"]:
         failures.append("readiness marker missing")
     if args.map_marker and not report["map_marker_observed"]:
@@ -463,7 +463,7 @@ def main():
     ap.add_argument("--save-reload-report")
     ap.add_argument("--require-save-reload", action="store_true",
                     help="require a passing external save/reload report")
-    ap.add_argument("--build-manifest", type=Path, help="rwbuild.py staging manifest")
+    ap.add_argument("--build-manifest", type=Path, help="rimkit build staging manifest")
     ap.add_argument("--rwtest", default=str((Path(__file__).resolve().parents[2] / "bin" / "rwtest")))
     ap.add_argument("--max", type=int, default=240)
     ap.add_argument("--idle", type=int, default=25)

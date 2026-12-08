@@ -1,14 +1,14 @@
-"""rwcheck: mechanical checks for RimWorld 1.6 mod code. Exit 0 = pass, 1 = fail.
+"""rimkit check: mechanical checks for RimWorld 1.6 mod code. Exit 0 = pass, 1 = fail.
 
-  rwcheck cs <file.cs|dir> [--with-source PKG]  compile against Assembly-CSharp, Unity, Harmony
-                                     (+ DLLs of mod PKG; --extra = --with-source author.extra)
-  rwcheck def <file.xml>             Defs file: well-formed, fields exist on the Def class (DLL
-                                     metadata, base chain, nested types), ParentName/refs exist
-  rwcheck patch <file.xml>           Check common operations and XPath against raw Def XML
-  rwcheck csproj <Source/x.csproj>   build an existing mod project
-  rwcheck mod <ModDir>               About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
+  rimkit check cs <file.cs|dir> [--with-source PKG]  compile against Assembly-CSharp, Unity, Harmony
+                                      (+ DLLs of mod PKG; --extra = --with-source author.extra)
+  rimkit check def <file.xml>         Defs file: well-formed, fields exist on the Def class (DLL
+                                      metadata, base chain, nested types), ParentName/refs exist
+  rimkit check patch <file.xml>       Check common operations and XPath against raw Def XML
+  rimkit check csproj <x.csproj>      build an existing mod project
+  rimkit check mod <ModDir>           About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
 
-Default XML corpus: Core + DLCs + source packages (rwsources.py; ExtraMod by default). Set RIMWORLD_MODSCONFIG (or use
+Default XML corpus: Core + DLCs + source packages (lib/rimkit/sources.py; ExtraMod by default). Set RIMWORLD_MODSCONFIG (or use
 --profile PATH before the subcommand) to check the installed mods in that load
 order. Use --json for structured diagnostics and evidence. For patch history
 across a selected profile, add --history to replay installed patch files before
@@ -382,7 +382,7 @@ def cmd_def(args):
             errs.append(f"<{el.tag}> without defName")
     for e in dict.fromkeys(errs): print(e)
     if errs:
-        fail(f"{len(errs)} problem(s). Look up real fields: rwfind ThingDef.part"
+        fail(f"{len(errs)} problem(s). Look up real fields: rimkit find ThingDef.part"
              if schema is not None else
              f"{len(errs)} problem(s). Look up real tags: rg '<tagname>' in Data/Core/Defs")
     print(f"OK defs ({'fields checked against DLL metadata' if schema is not None else 'tags checked against corpus only'})")
@@ -864,7 +864,7 @@ def cmd_mod(args):
     for w in warns: print("warn " + w)
     for e in errs: print(e)
     if errs: fail(f"{len(errs)} problem(s)")
-    print(f"OK mod ({len(names)} defs, {len(warns)} warning(s)). Next: rwtest {d}")
+    print(f"OK mod ({len(names)} defs, {len(warns)} warning(s)). Next: rimkit test {d}")
 
 def json_static_check(command, args):
     source = Path(args[0]) if command != "mod" else Path(args[0]) / "About/About.xml"

@@ -15,6 +15,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
 SERVER = BIN / "rimkit-mcp"
+LIB = ROOT / "lib/rimkit"
+sys.path.insert(0, str(ROOT / "lib"))
+from rimkit.cli import COMMANDS  # noqa: E402
+
 PROMPTS = [ROOT / "AGENTS.md", *sorted((ROOT / "oc-home/opencode/agents").glob("*.md")), BIN / "rimcode"]
 
 
@@ -95,7 +99,7 @@ class ClientExampleTests(unittest.TestCase):
         self.assertIn(".rimkit/notes.md", config["instructions"])
         self.assertEqual(config["mcp"]["rimkit"]["environment"]["RIMKIT_MCP_TOOLSET"], "{env:RIMKIT_MCP_TOOLSET}")
         edit = config["permission"]["edit"]
-        for name in ("RIMKIT_ROOT", "RIMWORLD_DECOMP", "RIMKIT_PROTECT_GAME",
+        for name in ("RIMKIT_ROOT", "RIMKIT_DECOMP", "RIMKIT_PROTECT_GAME",
                      "RIMKIT_PROTECT_WORKSHOP", "RIMKIT_PROTECT_DATA"):
             self.assertEqual(edit[f"{{env:{name}}}/**"], "deny")
         rimcode = (BIN / "rimcode").read_text()
@@ -122,10 +126,16 @@ class PromptTests(unittest.TestCase):
                 if not words or words[0] not in tools:
                     continue
                 source = (BIN / words[0]).read_text()
+                shim = re.search(r'run_module\("(\w+)"', source)
+                if shim:  # an old name: check the options of the module it runs
+                    source = (LIB / f"{shim.group(1)}.py").read_text()
                 if words[0] == "rimkit":
-                    source += (BIN / "rimnotes.py").read_text()
-                    if len(words) > 1 and not words[1].startswith(("-", '"')):
-                        self.assertIn(f'"{words[1]}"', source, f"{path.name}: {snippet}")
+                    if len(words) > 1 and not words[1].startswith(("-", '"', "<")):
+                        self.assertIn(words[1], COMMANDS, f"{path.name}: {snippet}")
+                        module, _, _ = COMMANDS[words[1]]
+                        source = (LIB / f"{module}.py").read_text()
+                        if words[1] == "check":
+                            source += (LIB / "notes.py").read_text()
                 for word in words[1:]:
                     option = re.match(r"(--?[A-Za-z][\w-]*)", word)
                     if option and word not in ("-",):

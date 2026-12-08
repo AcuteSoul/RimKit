@@ -1,5 +1,9 @@
 # RimKit JSON contract
 
+Operation names keep the historical tool names (`rwfind.type`,
+`rwcheck.cs`, `rwtest.run`, …) so stored reports stay comparable; the
+commands themselves are `rimkit find`, `rimkit check`, `rimkit test` and so on.
+
 This contract covers RimWorld 1.6. Use the executables under this checkout's
 `bin/` when another RimKit installation is on PATH. The default CLI output
 is text wherever the command previously offered a text interface.

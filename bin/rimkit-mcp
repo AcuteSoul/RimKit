@@ -103,8 +103,8 @@ def safe_json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 def allowed_roots():
-    roots = [ROOT, rwenv.scratch_root(), *rwenv.LEGACY_SCRATCH]
-    for name in ("RIMWORLD_STEAMAPPS", "RIMWORLD_DECOMP", "RIMWORLD_MODSCONFIG"):
+    roots = [ROOT, rwenv.scratch_root(), rwenv.decomp_dir()]
+    for name in ("RIMWORLD_STEAMAPPS", "RIMWORLD_MODSCONFIG"):
         if os.environ.get(name):
             roots.append(Path(os.environ[name]).expanduser())
     roots.append(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rimkit")

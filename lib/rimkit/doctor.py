@@ -54,7 +54,7 @@ def tool_checks():
         rows.append(row("lxml", FAIL, "not importable", "python3 -m pip install -r requirements.txt"))
     rg = shutil.which("rg")
     rows.append(row("ripgrep", OK if rg else FAIL, rg or "rg not on PATH",
-                    None if rg else "install ripgrep (rwfind and rwcheck search with rg)"))
+                    None if rg else "install ripgrep (rimkit find and rimkit check search with rg)"))
 
     dotnet = rwenv.dotnet()
     code, output = run([dotnet, "--list-sdks"]) if Path(dotnet).is_file() else (None, "")
@@ -63,11 +63,11 @@ def tool_checks():
         rows.append(row("dotnet", OK, f"{dotnet} (SDK {max(majors)})"))
     else:
         rows.append(row("dotnet", FAIL, f"{dotnet}: no .NET SDK 8+",
-                        "install .NET SDK 8+ or set RIMKIT_DOTNET (needed by rwcheck cs and rwbuild)"))
+                        "install .NET SDK 8+ or set RIMKIT_DOTNET (needed by rimkit check cs and rimkit build)"))
     ilspy = rwenv.ilspycmd()
     rows.append(row("ilspycmd", OK if ilspy.is_file() else WARN, str(ilspy),
                     None if ilspy.is_file() else
-                    "dotnet tool install -g ilspycmd, or set RIMKIT_ILSPYCMD (needed by rwfind --dll)"))
+                    "dotnet tool install -g ilspycmd, or set RIMKIT_ILSPYCMD (needed by rimkit find --dll)"))
     return rows
 
 
@@ -91,7 +91,7 @@ def game_checks(env):
                     f"{env.managed_dir} ({env.layout} layout)" + (f", missing {', '.join(missing)}" if missing else ""),
                     variables if missing else None))
     rows.append(row("executable", OK if env.executable.is_file() else WARN, str(env.executable),
-                    None if env.executable.is_file() else "rwtest needs the game executable"))
+                    None if env.executable.is_file() else "rimkit test needs the game executable"))
     if env.workshop is None:
         rows.append(row("workshop", OK, "none (non-Steam game); mods come from Data and Mods"))
     else:
@@ -128,7 +128,7 @@ def profile_checks(env):
     harmony = "brrainz.harmony"
     if harmony not in profile.active:
         rows.append(row("harmony", WARN, f"{harmony} is not active in the profile",
-                        "activate Harmony for C# mods and rwbuild.py lock"))
+                        "activate Harmony for C# mods and rimkit lock"))
     else:
         try:
             path = mod_assembly(harmony, "0Harmony.dll", profile=profile, strict=True)
@@ -141,10 +141,10 @@ def profile_checks(env):
 
 
 def decomp_checks(assembly_hash):
-    source = Path(os.environ.get("RIMKIT_DECOMP") or os.environ.get("RIMWORLD_DECOMP") or KIT / "decomp/Assembly-CSharp").expanduser()
+    source = rwenv.decomp_dir()
     fix = "rimkit decomp"
     if not source.is_dir():
-        return [row("decomp", WARN, f"{source} not found; rwfind -s cannot search game C#", fix)]
+        return [row("decomp", WARN, f"{source} not found; rimkit find -s cannot search game C#", fix)]
     pin = source.parent / "assembly.sha256"
     try:
         pinned = pin.read_text().split()[0].lower()

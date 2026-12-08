@@ -22,13 +22,13 @@
   "permission": {
     "external_directory": {
       "{env:RIMKIT_ROOT}/**": "allow",
-      "{env:RIMWORLD_DECOMP}/**": "allow",
+      "{env:RIMKIT_DECOMP}/**": "allow",
       "{env:RIMWORLD_STEAMAPPS}/**": "allow"
     },
     "edit": {
       "*": "allow",
       "{env:RIMKIT_ROOT}/**": "deny",
-      "{env:RIMWORLD_DECOMP}/**": "deny",
+      "{env:RIMKIT_DECOMP}/**": "deny",
       "{env:RIMKIT_PROTECT_GAME}/**": "deny",
       "{env:RIMKIT_PROTECT_WORKSHOP}/**": "deny",
       "{env:RIMKIT_PROTECT_DATA}/**": "deny"

@@ -8,13 +8,13 @@ generated indexes outside this repository.
 
 | Dependency | Needed by | Notes |
 |---|---|---|
-| Python ≥ 3.9 | all `bin/` tools | `graphlib` is used by `rwtest`; tested with 3.13 |
-| `lxml` (Python) | `rwfind`, `rwcheck`, `rwtest`, `rwaccept.py`, `rimplan.py`, `rimapply.py`, index | `pip install lxml`; only `rimkit-mcp` itself is stdlib-only |
-| ripgrep (`rg`) | `rwfind -s`, `rwfind --in`, `rimtrace.py` | must be on `PATH` |
-| .NET SDK 8+ | `rwcheck cs/csproj`, `rwfind --signature`, `rwpeindex.py`, `rwbuild.py` | found via `RIMKIT_DOTNET`, then `~/.dotnet/dotnet`, then `dotnet` on `PATH`; `rwbuild.py --dotnet` overrides |
-| `ilspycmd` 8.2 | `rwfind --dll`, decompiled snapshot | `RIMKIT_ILSPYCMD`, then `~/.dotnet/tools/ilspycmd`, then `PATH`; see [decompilation.md](decompilation.md) |
+| Python ≥ 3.9 | every `rimkit` command | `graphlib` is used by `rimkit test`; tested with 3.13 |
+| `lxml` (Python) | `rimkit find`, `rimkit check`, `rimkit test`, `rimkit accept`, `rimplan.py`, `rimapply.py`, index | `pip install lxml`; only `rimkit-mcp` itself is stdlib-only |
+| ripgrep (`rg`) | `rimkit find -s`, `rimkit find --in`, `rimkit trace` | must be on `PATH` |
+| .NET SDK 8+ | `rimkit check cs/csproj`, `rimkit find --signature`, `rwpeindex.py`, `rimkit build` | found via `RIMKIT_DOTNET`, then `~/.dotnet/dotnet`, then `dotnet` on `PATH`; `rimkit build --dotnet` overrides |
+| `ilspycmd` 8.2 | `rimkit find --dll`, decompiled snapshot | `RIMKIT_ILSPYCMD`, then `~/.dotnet/tools/ilspycmd`, then `PATH`; see [decompilation.md](decompilation.md) |
 | RimWorld 1.6 (+ DLC, ExtraMod 1.6) | every game/profile lookup and check | external, never committed |
-| Pickle 1.6 runtime (`RimWorks.Pickle.dll`) | named scenarios in `rwtest`/`rwaccept.py` | optional |
+| Pickle 1.6 runtime (`RimWorks.Pickle.dll`) | named scenarios in `rimkit test`/`rimkit accept` | optional |
 | OpenCode CLI | `bin/rimcode`, benchmarks | optional, see below |
 | llama.cpp `llama-server` (OpenAI-compatible) | the `rimmod` agent | optional, `http://127.0.0.1:8080/v1` |
 
@@ -59,36 +59,35 @@ bin/rimcode run "..."             # default agent rimmod, model llama/$RIMKIT_MO
 
 ### Windows
 
-Supported: Linux and Windows. macOS paths are described in `rwenv.py`
+Supported: Linux and Windows. macOS paths are described in `lib/rimkit/env.py`
 but not maintained or tested.
 
 - Install Python 3.9+ (python.org, with the `py` launcher), `pip install -r
   requirements.txt`, ripgrep (`winget install BurntSushi.ripgrep.MSVC`) and,
   for C#, the .NET 8 SDK.
-- Commands without an extension have `.cmd` launchers in `bin/` (`rimkit`,
-  `rimcode`, `rwfind`, `rwcheck`, `rwlog`, `rwtest`, `rimkit-mcp`); with
-  `bin` on `PATH` they work in cmd and PowerShell under the same names. They
-  use `RIMKIT_PYTHON`, else `py -3`, else `python`. Tools with `.py` run as
-  `python bin\rwbuild.py ...`.
+- `rimkit`, `rimcode` and `rimkit-mcp` have `.cmd` launchers in `bin/` (so do
+  the old names `rwfind`, `rwcheck`, `rwlog`, `rwtest`); with `bin` on `PATH`
+  every `rimkit <command>` works in cmd and PowerShell. The launchers use
+  `RIMKIT_PYTHON`, else `py -3`, else `python`.
 - OpenCode runs its shell tool in Git Bash. `rimcode` writes Git Bash
   launchers for every RimKit command into `%RIMKIT_SCRATCH%\shims` and puts
-  them first on `PATH`, so the model calls `rwfind`, `rwbuild.py` and the
+  them first on `PATH`, so the model calls `rimkit find`, `rimkit build` and the
   rest by the same names as on Linux. If OpenCode picks WSL bash instead,
   set `SHELL` (and `OPENCODE_GIT_BASH_PATH`) to Git Bash's `bash.exe`.
 - `rimcode` sets `PYTHONUTF8=1`: tools print UTF-8 whatever the console
   code page is.
-- `rwtest` adds the mod to the game's `Mods` folder as a directory junction
+- `rimkit test` adds the mod to the game's `Mods` folder as a directory junction
   (no administrator rights needed) and removes it afterwards; the running-game
   check uses `tasklist`.
-- Not yet verified on a real Windows install of the game: `rwtest`, `rwaccept.py`
+- Not yet verified on a real Windows install of the game: `rimkit test`, `rimkit accept`
   and `rimcode` with OpenCode. Unit tests run on Windows in CI, except the strict
   layer (`rimplan.py`, `rimallow.py`, `rimapply.py`, `rimreceipt.py`: Linux only)
   and tests that fake the game or .NET with shell scripts.
 
 ## Paths
 
-All tools resolve the game and user data in one place, `bin/rwenv.py`.
-`python3 bin/rwenv.py` prints the result; `bin/rimkit doctor` also checks it.
+All tools resolve the game and user data in one place, `lib/rimkit/env.py`.
+`rimkit env` prints the result; `rimkit doctor` also checks it.
 First match wins:
 
 1. `RIMWORLD_GAME`: the game folder itself (Steam, GOG, DRM-free, any disk);
@@ -113,7 +112,7 @@ export RIMKIT_ROOT="$PWD"
 # only when the defaults do not find the game or its data:
 # export RIMWORLD_GAME="/path/to/RimWorld"
 # export RIMWORLD_DATA="/path/to/RimWorld by Ludeon Studios"
-export RIMWORLD_DECOMP="$HOME/.local/share/rimkit/decomp/Assembly-CSharp"
+rimkit decomp     # or: export RIMKIT_DECOMP=/path/to/decomp/Assembly-CSharp
 rimkit doctor
 ```
 
@@ -121,24 +120,24 @@ Install Python dependencies with `python3 -m pip install -r requirements.txt`.
 
 ## Reference lock for C# builds
 
-`rwbuild.py` builds only against pinned DLLs. Generate the lock from the
+`rimkit build` builds only against pinned DLLs. Generate the lock from the
 installed game and a profile instead of writing JSON by hand:
 
 ```sh
-rwbuild.py lock --profile "$RIMWORLD_MODSCONFIG" --output references.json \
+rimkit lock --profile "$RIMWORLD_MODSCONFIG" --output references.json \
     [--mod author.extra=Extra.dll] [--relative]
-rwbuild.py Source/MyMod.csproj --version 1.6 --references references.json --stage /tmp/mymod-stage
+rimkit build Source/MyMod.csproj --version 1.6 --references references.json --stage /tmp/mymod-stage
 ```
 
 The lock pins `Assembly-CSharp.dll` and the Unity modules from the game's
 `Managed` folder and `0Harmony.dll` of the active `brrainz.harmony`, each with
 SHA-256. `--mod PACKAGE[=File.dll]` adds DLLs of another active mod.
-Regenerate the lock after a game or Harmony update: `rwbuild.py` refuses a
+Regenerate the lock after a game or Harmony update: `rimkit build` refuses a
 lock whose hashes no longer match.
 
 ## Environment
 
-Check the selected profile with `rwfind --context MOD` (MOD is a packageId,
+Check the selected profile with `rimkit find --context MOD` (MOD is a packageId,
 for example `ludeon.rimworld`). Verify the installed
 `Assembly-CSharp.dll` and, for PE decompilation, `ilspycmd`. A missing profile
 or assembly is a blocker, not a passing empty result. Generated indexes and
@@ -148,9 +147,9 @@ The local MCP server is stdio-only. The smoke path is:
 
 ```sh
 bin/rimcode mcp list
-bin/rimkit-index.py index_build --request '{"assemblies":[],"metadata_indexes":[],"output":"'"$RIMKIT_SCRATCH"'/index.json"}'
-bin/rimkit-index.py graph_query --request '{"index":"'"$RIMKIT_SCRATCH"'/index.json","query":"Fixture"}'
-bin/rimkit-index.py build_context_pack --request '{"query":"Fixture","max_bytes":4096}'
+rimkit index index_build --request '{"assemblies":[],"metadata_indexes":[],"output":"'"$RIMKIT_SCRATCH"'/index.json"}'
+rimkit index graph_query --request '{"index":"'"$RIMKIT_SCRATCH"'/index.json","query":"Fixture"}'
+rimkit index build_context_pack --request '{"query":"Fixture","max_bytes":4096}'
 ```
 
 `RIMWORLD_MODSCONFIG` selects the 1.6 profile, and `RIMKIT_ROOT` must contain
@@ -158,12 +157,12 @@ bin/rimkit-index.py build_context_pack --request '{"query":"Fixture","max_bytes"
 scratch packages and receipts belong under `$RIMKIT_SCRATCH` (default
 `<system temp>/rimkit`; `rimcode` uses `/tmp/opencode/rimkit` for OpenCode) or the cache directory, never in Git. The MCP server
 accepts paths below `$RIMKIT_SCRATCH`, `$XDG_CACHE_HOME/rimkit` and, for
-existing reports, the older `/tmp/opencode/rimkit-a4-a6`, `-a7-*` and `-a8-a9`. Pickle runtime is installed separately:
+Pickle runtime is installed separately:
 the reference assembly does not provide `RimWorks.Pickle.dll` at runtime.
 
 Pickle runtime is optional external runtime evidence; the index and context-pack pipeline does not require
 it.
 
 For local examples, use the active profile and installed local Mods; add the
-Workshop root and source-package `Source/` folders (`rwfind --context author.extra`) explicitly when needed. Generated
-A7 indexes and reports belong under `$RIMKIT_SCRATCH`.
+Workshop root and source-package `Source/` folders (`rimkit find --context author.extra`) explicitly when needed. Generated
+Indexes and reports belong under `$RIMKIT_SCRATCH`.

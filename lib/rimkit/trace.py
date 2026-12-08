@@ -22,7 +22,7 @@ def lookup(operation, *args):
             raise ValueError("unexpected operation or exit status")
         return payload
     except (OSError, ValueError) as exc:
-        return error(operation, "tool_failure", f"rwfind {' '.join(args)}: {exc}")
+        return error(operation, "tool_failure", f"rimkit find {' '.join(args)}: {exc}")
 
 
 def main():
@@ -30,8 +30,8 @@ def main():
     operation = "rimcode.trace"
     if len(args) != 3 or args[0] != "trace" or not all(arg.strip() for arg in args[1:]):
         if "--json" not in sys.argv[1:]:
-            print("usage: rimtrace trace MOD TERM", file=sys.stderr)
-        return emit(error(operation, "invalid_input", "usage: rimtrace trace MOD TERM"), 2)
+            print("usage: rimkit trace MOD TERM", file=sys.stderr)
+        return emit(error(operation, "invalid_input", "usage: rimkit trace MOD TERM"), 2)
     mod, term = args[1:]
     context = lookup("rwfind.context", "--context", mod)
     scoped = lookup("rwfind.scoped", "--in", mod, "-s", term)

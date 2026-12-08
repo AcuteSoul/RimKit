@@ -1,18 +1,18 @@
-"""rwfind: look up REAL RimWorld 1.6 API and defs (game + source packages). Never guess a name; ask this first.
+"""rimkit find: look up REAL RimWorld 1.6 API and defs (game + source packages). Never guess a name; ask this first.
 
-  rwfind Type              declaration, base chain, public/protected members from DLL metadata (capped)
-  rwfind Type.part         only members whose name contains 'part' (also searches base classes)
-  rwfind --all Type.part   include private and internal members
-  rwfind -s 'text'         grep game C# + source-package C#, 30 hits max (file:line:text)
-  rwfind -d defName        show the Def XML (Core, DLCs, source packages) for a defName
-  rwfind -t tagName        show 5 real usages of an XML tag (learn the correct shape)
-  rwfind -f 'substr'       list type names containing substr
+  rimkit find Type              declaration, base chain, public/protected members from DLL metadata (capped)
+  rimkit find Type.part         only members whose name contains 'part' (also searches base classes)
+  rimkit find --all Type.part   include private and internal members
+  rimkit find -s 'text'         grep game C# + source-package C#, 30 hits max (file:line:text)
+  rimkit find -d defName        show the Def XML (Core, DLCs, source packages) for a defName
+  rimkit find -t tagName        show 5 real usages of an XML tag (learn the correct shape)
+  rimkit find -f 'substr'       list type names containing substr
 
-  rwfind --context MOD     loaded folders, assemblies, source roots and entry files
-  rwfind --in MOD -s TERM  find existing C# and XML usage in one installed mod or checkout
-  rwfind --in MOD -d NAME  find a Def or abstract parent in that mod's loaded XML
-  rwfind --dll DLL TYPE [MEMBER]  inspect a fully qualified type in an actual assembly
-  rwfind --signature DLL TYPE MEMBER [--params TYPE ...]  exact PE metadata, including private methods
+  rimkit find --context MOD     loaded folders, assemblies, source roots and entry files
+  rimkit find --in MOD -s TERM  find existing C# and XML usage in one installed mod or checkout
+  rimkit find --in MOD -d NAME  find a Def or abstract parent in that mod's loaded XML
+  rimkit find --dll DLL TYPE [MEMBER]  inspect a fully qualified type in an actual assembly
+  rimkit find --signature DLL TYPE MEMBER [--params TYPE ...]  exact PE metadata, including private methods
 
 MOD is a packageId or a path to a folder with About/About.xml. Set
 RIMWORLD_MODSCONFIG to point at an alternate ModsConfig.xml.
@@ -25,7 +25,7 @@ Source packages (bin/rwsources.py): mods whose Source/, Defs/ and DLLs are read
 like the game's. Default ExtraMod (author.extra) when active; RIMKIT_SOURCE_PACKAGES
 replaces the list; --with-source PKG adds one; --extra = --with-source author.extra.
 
-Decompiled game source lives in rimkit/decomp/Assembly-CSharp (or RIMWORLD_DECOMP).
+Decompiled game source: `rimkit decomp` writes it to decomp/Assembly-CSharp (or RIMKIT_DECOMP).
 """
 import base64
 import glob, json, os, re, subprocess, sys
@@ -42,7 +42,7 @@ HOME = os.path.expanduser("~")  # only shortens displayed paths
 ENV = rwenv.environment()
 GAME = str(ENV.game)
 KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-DECOMP = os.environ.get("RIMWORLD_DECOMP", f"{KIT}/decomp/Assembly-CSharp")
+DECOMP = str(rwenv.decomp_dir())
 # Filled by configure_sources() from rwsources: the decompiled game plus the
 # Source/ and Defs/ folders of the configured source packages (ExtraMod by default).
 PACKAGES = []
@@ -137,7 +137,7 @@ def cmd_type_text(arg):
         names = fuzzy(name) or index_suggestions(name)
         print(f"NOT FOUND: type '{name}' in the "
               + ("metadata index or " if type_index().indexes else "") + "configured C# source trees." + (f" Similar: {', '.join(names[:10])}" if names else ""))
-        print(f"next: rwfind -f {name[:6]} lists type names; rwfind -s '{name}' finds it in C# text")
+        print(f"next: rimkit find -f {name[:6]} lists type names; rimkit find -s '{name}' finds it in C# text")
         sys.exit(1)
     top = ch[0][1]
     ns = ""
@@ -156,7 +156,7 @@ def cmd_type_text(arg):
         for n, s in ms:
             print(f"{n}: {s}"); shown += 1
             if shown >= CAP:
-                print(f"... capped at {CAP}. Narrow with: rwfind {name}.<part>"); return
+                print(f"... capped at {CAP}. Narrow with: rimkit find {name}.<part>"); return
     if part and shown == 0: print(f"no member containing '{part}' in {name} or its bases")
 
 
@@ -254,14 +254,14 @@ def cmd_type(arg):
     print("decl: " + rwtypeindex.type_declaration(record))
     print("chain: " + " > ".join(chain_names(chain)))
     if source := decomp_file(record):
-        print(f"source: {str(source).replace(HOME, '~')}  (method bodies; rwfind --dll for the exact DLL)")
+        print(f"source: {str(source).replace(HOME, '~')}  (method bodies; rimkit find --dll for the exact DLL)")
     if len(found) > 1:
         print("also: " + ", ".join(
             f"{rwtypeindex.plain(r['name'])} ({Path(index.assembly(o)[0]).name})" for o, r in found[1:6]))
     current = None
     for shown, (link_order, link, member) in enumerate(rows):
         if shown >= CAP:
-            print(f"... capped at {CAP}. Narrow with: rwfind {arg.split('.')[0]}.<part>")
+            print(f"... capped at {CAP}. Narrow with: rimkit find {arg.split('.')[0]}.<part>")
             break
         if link is not current:
             current = link
@@ -322,7 +322,7 @@ def json_type(arg):
     order, record = found[0]
     sources = [index_["assembly"] for index_ in index.indexes]
     scope = search_scope(arg, sources)
-    unknowns = ["metadata shows declarations only; read method bodies with rwfind --dll or the decompiled source"]
+    unknowns = ["metadata shows declarations only; read method bodies with rimkit find --dll or the decompiled source"]
     if index_problems:
         unknowns.append("some assemblies were not indexed: " + "; ".join(index_problems[:3]))
 
@@ -541,7 +541,7 @@ def cmd_def(name):
             if n >= 2: return
     if n == 0:
         print(f"NOT FOUND: no def with defName '{name}'")
-        print(f"next: a mod's Def: rwfind --in MOD -d {name}; similar names: rwfind -s '{name[:8]}'")
+        print(f"next: a mod's Def: rimkit find --in MOD -d {name}; similar names: rimkit find -s '{name[:8]}'")
 
 def cmd_tag(tag):
     n = 0
@@ -552,7 +552,7 @@ def cmd_tag(tag):
             if n >= 5: return
     if n == 0:
         print(f"NOT FOUND: tag <{tag}> is not used in any game or source-package def")
-        print("next: rwfind DefClass shows the real fields; rwcheck def FILE suggests the closest one")
+        print("next: rimkit find DefClass shows the real fields; rimkit check def FILE suggests the closest one")
 
 
 def source_dirs(mod, folders):
@@ -663,7 +663,7 @@ def scoped(args):
             if proc.returncode in (0, -13):
                 return
         raise ValueError(f"no matching C# or XML in {mod.path} for {term!r}; "
-                         f"next: a shorter term, or rwfind -s {term!r} for the game")
+                         f"next: a shorter term, or rimkit find -s {term!r} for the game")
     found = 0
     if json_output:
         scope = search_scope(term, defs, profile=selected_profile, mod=mod.id)
@@ -695,7 +695,7 @@ def scoped(args):
                 return
     if not found:
         raise ValueError(f"no Def or Name {term!r} in selected folders of {mod.id}; "
-                         f"next: rwfind -d {term} for Core, DLCs and source packages")
+                         f"next: rimkit find -d {term} for Core, DLCs and source packages")
 
 
 def assembly_type(args, dll):
@@ -931,7 +931,7 @@ def main():
             sys.exit(f"FAIL {exc}")
         return
     if a[0] == "-s" and not os.path.isdir(DECOMP):
-        print(f"Game C# cache missing: {DECOMP}. See docs/decompilation.md or set RIMWORLD_DECOMP.", file=sys.stderr)
+        print(f"Game C# cache missing: {DECOMP}. Run `rimkit decomp` or set RIMKIT_DECOMP.", file=sys.stderr)
     if a[0] == "-s" and len(a) > 1: cmd_search(" ".join(a[1:]))
     elif a[0] == "-d" and len(a) > 1: cmd_def(a[1])
     elif a[0] == "-t" and len(a) > 1: cmd_tag(a[1])

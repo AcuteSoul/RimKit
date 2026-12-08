@@ -1,7 +1,7 @@
 """Source packages: mods whose C# source, Defs and DLLs RimKit reads like the game's.
 
 ``rwfind`` searches their ``Source/`` folders and Defs next to the decompiled
-game, and ``rwcheck cs`` compiles against their assemblies.  No mod is special
+game, and ``rimkit check cs`` compiles against their assemblies.  No mod is special
 in code: the default list is ``source_packages`` in ``templates/catalog.json``
 (ExtraMod, ``author.extra``), ``RIMKIT_SOURCE_PACKAGES`` replaces it (comma
 separated, empty for none), and ``--with-source PKG`` adds one for a single

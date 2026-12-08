@@ -16,7 +16,8 @@ STRICT_POSIX = unittest.skipIf(os.name == "nt", "strict layer (rimplan/rimallow/
 FAKE_POSIX = unittest.skipIf(os.name == "nt", "fake game and .NET executables here are POSIX scripts")
 
 
-BIN = Path(__file__).resolve().parents[1] / "bin"
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
 LEVELS = {"syntax_valid", "references_valid", "compiled", "load_tested",
           "runtime_tested", "save_reload_tested", "visual_tested"}
 
@@ -204,8 +205,9 @@ class JsonContractTests(JsonFixture):
         self.assertEqual(row["provenance"]["tool_version"], "8.2.0")
         scratch_bin = self.root / "fixture-kit/bin"
         scratch_bin.mkdir(parents=True)
-        for name in ("rwfind", "rwjson.py", "rwprofile.py", "rwenv.py", "rwsources.py", "rwtypeindex.py"):
-            shutil.copy2(BIN / name, scratch_bin / name)
+        shutil.copy2(BIN / "rwfind", scratch_bin / "rwfind")
+        shutil.copytree(ROOT / "lib", self.root / "fixture-kit/lib",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("Signatures.csproj", "Program.cs", "IndexProgram.cs"):
             self.write(f"fixture-kit/metadata/{name}", b"fixture helper")
         self.write("home/.dotnet/dotnet", "#!/bin/sh\n"
@@ -347,8 +349,8 @@ class JsonContractTests(JsonFixture):
 
     def test_rwlog_detects_changed_snapshot(self):
         log = self.write("Player.log", "Error: fixture\n")
-        with patch.object(sys, "path", [str(BIN), *sys.path]):
-            module = runpy.run_path(str(BIN / "rwlog"))
+        with patch.object(sys, "path", [str(ROOT / "lib"), *sys.path]):
+            module = runpy.run_path(str(ROOT / "lib/rimkit/log.py"))
         real_fstat = os.fstat
         calls = 0
 

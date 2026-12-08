@@ -21,7 +21,7 @@ GAME_VERSION = rwenv.GAME_VERSION
 DLL_NAME = re.compile(r"[A-Za-z0-9_.-]+\.dll", re.IGNORECASE)
 INCOMPATIBLE_DLLS = {"unitystubs.dll", "waylith.dll"}
 
-# Read PE metadata without loading or running the assemblies, as rwfind does.
+# Read PE metadata without loading or running the assemblies, as rimkit find does.
 PE_PROBE = r"""
 using System;
 using System.IO;
@@ -496,7 +496,7 @@ def generate_lock(args):
 
 def lock_main(argv):
     parser = argparse.ArgumentParser(
-        prog="rwbuild.py lock",
+        prog="rimkit lock",
         description="Generate a reference lock (paths and SHA-256) from the installed game DLLs and "
                     "the mods of a ModsConfig.xml profile. Game location comes from RIMWORLD_GAME, "
                     "RIMWORLD_STEAMAPPS or the Steam default; Harmony is found by packageId.",
@@ -526,7 +526,7 @@ def main(argv=None):
         description=__doc__,
         epilog='Reference lock JSON: {"game_version":"1.6","dlls":{"Assembly-CSharp.dll":'
                '{"path":"relative/or/absolute/path/Assembly-CSharp.dll","sha256":"..."}, ...}}. '
-               'Generate it with: rwbuild.py lock --profile ModsConfig.xml --output references.json. The project must have a Git HEAD. '
+               'Generate it with: rimkit lock --profile ModsConfig.xml --output references.json. The project must have a Git HEAD. '
                'The stage parent must exist. Reusing the same stage requires an identical manifest and DLL.',
     )
     parser.add_argument("project", type=Path)

@@ -368,7 +368,7 @@ def patch_history(request):
     try:
         report = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        return error("rimkit.patch_history", "tool_failure", proc.stderr or "invalid rwcheck output")
+        return error("rimkit.patch_history", "tool_failure", proc.stderr or "invalid rimkit check output")
     history_rows = report.get("patch_history", [])
     relations = [{
         "kind": "patches",

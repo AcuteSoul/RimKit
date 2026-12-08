@@ -61,8 +61,7 @@ def prepare_environment():
         if os.environ.get(name):
             os.environ[name] = absolute(os.environ[name])
     os.environ["RIMKIT_ROOT"] = str(RIMKIT_ROOT)
-    os.environ["RIMWORLD_DECOMP"] = absolute(
-        os.environ.get("RIMWORLD_DECOMP") or RIMKIT_ROOT / "decomp/Assembly-CSharp")
+    os.environ["RIMKIT_DECOMP"] = absolute(rwenv.decomp_dir())
     # OpenCode's sandbox allows /tmp/opencode; keep generated files there by default.
     temp = "/tmp" if not WINDOWS else tempfile.gettempdir()
     default("RIMKIT_SCRATCH", str(Path(temp) / "opencode/rimkit"))
@@ -123,8 +122,8 @@ def patch(env, argv):
         print("Usage: rimcode patch MOD TERM TASK [opencode run options]", file=sys.stderr)
         return 2
     mod, term, task, *rest = argv
-    context = tool("rwfind", "--context", mod)
-    hits = tool("rwfind", "--in", mod, "-s", term, check=False, stderr=subprocess.STDOUT)
+    context = tool("rimkit", "find", "--context", mod)
+    hits = tool("rimkit", "find", "--in", mod, "-s", term, check=False, stderr=subprocess.STDOUT)
     game_dll = env.managed_dir / "Assembly-CSharp.dll"
     notes = tool("rimkit", "notes", check=False, stderr=subprocess.DEVNULL)
     first_hits = "\n".join(hits.splitlines()[:8])
@@ -138,13 +137,13 @@ Search term: {term}
 Game DLL: {game_dll}
 {context}
 
-Initial scoped results (rwfind --in "{mod}" -s "{term}", up to eight lines):
+Initial scoped results (rimkit find --in "{mod}" -s "{term}", up to eight lines):
 {first_hits}
 
 {notes}
 
 Before editing, note (rimkit note) four facts with file:line: caller, behavior owner, nearest existing patch, invariant. Example signature lookup:
-rwfind --signature "{game_dll}" RimWorld.Building_Door PawnCanOpen
+rimkit find --signature "{game_dll}" RimWorld.Building_Door PawnCanOpen
 """
     return run([opencode(), "run", *rest], stdin_text=prompt)
 

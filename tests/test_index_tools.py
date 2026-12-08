@@ -37,7 +37,7 @@ def tearDownModule():
     _SCRATCH_DIR.cleanup()
 
 
-class A7Tests(unittest.TestCase):
+class IndexToolTests(unittest.TestCase):
     def run_index(self, command, request):
         return subprocess.run(
             ["python3", str(INDEX), command, "--request", json.dumps(request)],
@@ -79,7 +79,7 @@ class A7Tests(unittest.TestCase):
         self.assertEqual(len(pack["relations"]), 1)
         self.assertTrue(pack["unknowns"])
 
-    def test_mcp_lists_all_a7_tools(self):
+    def test_mcp_lists_all_index_tools(self):
         requests = "\n".join([
             json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                         "params": {"protocolVersion": "2025-11-25"}}),
