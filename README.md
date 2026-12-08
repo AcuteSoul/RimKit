@@ -202,7 +202,7 @@ OpenCode's `node_modules` are ignored.
 | [docs/templates.md](docs/templates.md) | template verification |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | common failures |
 | [docs/doc-audit.md](docs/doc-audit.md) | documentation and prompt audit with recommendation status (Russian) |
-| [docs/improvement-plan.md](docs/improvement-plan.md) | roadmap for portability and universality (Russian) |
+| [docs/improvement-plan.md](docs/improvement-plan.md) | unified RimWorld 1.6 improvement plan: review, audit and portability (Russian) |
 | [acceptance/README.md](acceptance/README.md) | in-game fixtures (Russian) |
 | [bench/README.md](bench/README.md) | local-model benchmarks (Russian) |
 
