@@ -33,7 +33,10 @@ feature/scenario, probe, build manifest, save/reload report, isolated extras,
 output and timing parameters. `rimkit.inspect_patch_effect` exposes
 `profile`, `package`, `expect_matches` and `history_limit`.
 `rimkit.stage` exposes `pickle_steps`, which maps to `rwstage.py
---pickle-steps`.
+--pickle-steps`. `rimkit.list_templates` exposes `references` (pinned DLL
+lock, required for C# tasks), `mods_config` (required for XML tasks) and
+`set` (`KEY=VALUE` template slots). `rimkit.test` always requests the JSON
+report from `rwtest`.
 
 Tool schemas are returned by `tools/list`. Every call preserves CLI failures
 such as `invalid_input`, `not_found`, `profile_missing`, `unchecked`,
@@ -46,7 +49,8 @@ Example:
 ```json
 {"name":"rimkit.search_source","arguments":{"mod":"ExampleMod","term":"CompThing"}}
 ```
-# A7 deterministic read-only tools
+
+## A7 deterministic read-only tools
 
 The adapter exposes these additional read-only tools:
 

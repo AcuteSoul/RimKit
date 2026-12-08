@@ -1,176 +1,213 @@
 # RimKit
 
 RimKit is a small, repository-local toolkit for developing and checking
-RimWorld mods. It provides API lookup, deterministic C# builds, XML checks,
-safe file application, isolated startup tests, log triage, reusable templates,
-and an optional OpenCode runner for local models.
+RimWorld mods, built so that small local models (and people) work from
+evidence instead of memory. It provides API lookup, XML/C# checks,
+deterministic builds, safe file application with rollback, isolated startup
+tests, log triage, reusable templates, a read-only MCP server and an optional
+OpenCode agent (`rimmod`) for a local llama.cpp model.
 
-The 1.6 toolchain also provides exact PE/Def facts, static graph edges, XML
-patch history, bounded local-example search and deterministic evidence context
-packs through read-only MCP tools. It has no embeddings, vector database,
-semantic ranking or required LLM.
+This branch supports **RimWorld 1.6 only**: `net472`, Harmony 2, the Unity
+game assemblies, ExtraMod 1.6 and Pickle 1.6. RimWorld 1.7 is out of scope.
 
-This branch supports RimWorld 1.6 with `net472`, Harmony 2, the Unity game
-assemblies, and Pickle 1.6. RimWorld 1.7 is outside this profile.
+RimKit does not include RimWorld, game assemblies, Workshop mods, saves or
+decompiled game source. It reads them from your installation through
+environment variables and explicit paths.
 
 ## Contents
 
-- `bin/` — lookup, checking, deterministic build, safe apply, acceptance, and
-  log tools.
-- `templates/` — starter C#, Def, and patch files.
-- `acceptance/` — Pickle-based in-game acceptance fixtures.
-- `bench/` — repeatable local-model benchmarks.
-- `docs/` — setup, decompilation, and modding guidance.
-- `tests/` — unit tests for the repository tools.
-- `oc-home/` — optional OpenCode configuration and the `rimmod` agent.
+| Path | What it is |
+|---|---|
+| `AGENTS.md` | Rules for agents/models: mandatory lookup loop, hard rules, report format |
+| `bin/` | Command-line tools (see [Tools](#tools)) |
+| `templates/` | Verified starter C#, Def and patch fragments plus `catalog.json` for `rwtemplates.py` |
+| `acceptance/` | Pickle-based in-game fixtures: `RuntimeProbe`, `DoorStartup`, `AnomalyContainment` |
+| `schemas/` | JSON schemas: allowlist, plan, apply plan, acceptance, receipt, MCP tools |
+| `metadata/` | C# helpers for PE signatures and the exact metadata/IL index (`rwfind --signature`, `rimkit-index.py`) |
+| `docs/` | Setup, workflow, MCP, JSON contract, modding and decompilation guides |
+| `bench/` | Local-model benchmarks and stored results |
+| `tests/` | `unittest` suite for the tools (no game needed) |
+| `oc-home/opencode/` | OpenCode config (`opencode.json`) and the `rimmod` agent prompt |
+
+## Requirements
+
+| Dependency | Needed for |
+|---|---|
+| Python ≥ 3.9 with `lxml` | all tools (`pip install lxml`; only `rimkit-mcp` is stdlib-only) |
+| ripgrep (`rg`) | `rwfind -s`, `rwfind --in`, `rimtrace.py` |
+| .NET SDK 8+ at `~/.dotnet/dotnet` | `rwcheck cs/csproj`, `rwfind --signature`, `rwbuild.py` |
+| `ilspycmd` 8.2 at `~/.dotnet/tools/ilspycmd` | `rwfind --dll` and the decompiled snapshot |
+| RimWorld 1.6 (+ DLC, ExtraMod 1.6 as needed) | every profile lookup and game check |
+| Pickle 1.6 runtime | optional, named in-game scenarios |
+| OpenCode CLI + llama.cpp server | optional, the `rimmod` agent |
+
+Details, versions and paths are in [docs/setup.md](docs/setup.md).
 
 ## Quick start
-
-RimKit does not include RimWorld, game assemblies, Workshop mods, saves, or
-decompiled game source. Install those locally and point the tools at them with
-`RIMWORLD_STEAMAPPS`, `RIMWORLD_DECOMP`, and, when needed,
-`RIMWORLD_MODSCONFIG`.
-
-From the repository root:
-
-```sh
-export PATH="$PWD/bin:$PATH"
-rwfind Building_Door.PawnCanOpen
-rwcheck mod /path/to/your/mod
-rwlog /path/to/Player.log
-python3 -m unittest discover -s tests
-```
-
-### Deterministic build
-
-`rwbuild.py` requires an explicit version-specific reference lock. The lock
-contains paths and SHA-256 values for every game/mod DLL used by the compiler.
-The output is staged separately and contains only the mod DLL and
-`manifest.json`:
-
-```sh
-bin/rwbuild.py Source/Example.csproj \
-  --version 1.6 \
-  --references references-1.6.json \
-  --stage /path/to/staging
-```
-
-### Safe apply and runtime acceptance
-
-`rimapply.py` applies only an owned, hash-checked plan and creates a rollback
-manifest. For a testable package, run `rwstage.py` after the build.
-
-- **Build staging** contains the compiled DLL and build manifest from
-  `rwbuild.py`.
-- **Loadable mod directory** contains the source mod's metadata and assets,
-  the versioned DLL and a packaging manifest from `rwstage.py`.
-- **Installed mod** is registered through the game's local Mods or Workshop
-  directories. `rwtest` can temporarily link a loadable package for a test.
-
-Install the real 1.6 game and any required mods, including Pickle for named
-scenarios, separately. Run acceptance against the loadable package and pass
-the build staging manifest for an on-disk DLL hash check.
-
-```sh
-bin/rimapply.py dry-run apply-plan.json
-bin/rwstage.py /path/to/staging \
-  --source-mod /path/to/source-mod \
-  --output /path/to/loadable-mod \
-  --version 1.6
-bin/rwcheck mod /path/to/loadable-mod
-bin/rwaccept.py /path/to/loadable-mod \
-  --profile /path/to/ModsConfig.xml \
-  --version 1.6 \
-  --build-manifest /path/to/staging/manifest.json \
-  --ready "READY" \
-  --output /path/to/acceptance.json
-```
-
-A verified startup with the requested readiness marker establishes load
-evidence. A named Pickle scenario also requires normal process exit and the
-matching passing result in the retained summary. Run `rwlog --json` on the
-acceptance snapshot at `log_evidence.log_path`.
-
-Use `rwstage.py --pickle-steps` for fixtures that register custom steps.
-The [RuntimeProbe walkthrough](acceptance/README.md) runs separate game
-state and save/reload scenarios. The probe checks the actual mod order,
-current map, advancing ticks and a Def value. Save/reload evidence binds
-recorded assertions and the retained save file to the same named run.
-
-For static XML diagnostics, run
-`rwcheck --profile ModsConfig.xml --json --history patch FILE --package author.mod`.
-The report shows operations in profile order with concrete selected nodes,
-before/after XML and inter-mod overlaps. Unsupported loader behavior is
-reported as unchecked.
-
-For the full workflow, read [docs/game-modding.md](docs/game-modding.md) and
-[docs/decompilation.md](docs/decompilation.md). The ownership map in
-[docs/architecture.md](docs/architecture.md) explains which RimKit component
-owns each responsibility.
-
-The optional local MCP adapter is documented in [docs/mcp.md](docs/mcp.md).
-It uses stdio and the existing CLI contracts; it does not provide arbitrary
-shell or filesystem access.
-
-Start with [docs/setup.md](docs/setup.md) and
-[docs/graph-and-rag.md](docs/graph-and-rag.md) for index freshness,
-provenance and bounded context workflows.
-
-The mandatory agent workflow is documented in
-[docs/agent-workflow.md](docs/agent-workflow.md).
-
-## Configuration
-
-`oc-home/opencode/opencode.json` is optional. `bin/rimcode` uses it when a
-local llama.cpp-compatible endpoint is available. Set `RIMKIT_ROOT` to this
-checkout when using the OpenCode runner from another working directory.
-
-Generated files, game-derived data, local model state, reports, release
-manifests and build products belong outside Git, preferably below
-`/tmp/opencode/rimkit-a8-a9/` or `$XDG_CACHE_HOME/rimkit/`.
-
-## Environment, OpenCode and local release checks
-
-Set `RIMWORLD_STEAMAPPS`, `RIMWORLD_DECOMP`, `RIMWORLD_MODSCONFIG`,
-`RIMKIT_ROOT`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` as appropriate. The game,
-decompilation, installed mods, saves and Pickle runtime are external
-dependencies. A Pickle reference assembly does not replace
-`RimWorks.Pickle.dll` at runtime.
 
 ```sh
 export RIMKIT_ROOT="$PWD"
 export PATH="$RIMKIT_ROOT/bin:$PATH"
-bin/rimcode mcp list
-bin/rimkit-mcp
+export RIMWORLD_STEAMAPPS="$HOME/.local/share/Steam/steamapps"
+export RIMWORLD_MODSCONFIG="$HOME/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml"
+export RIMWORLD_DECOMP="$HOME/.cache/rimkit/decomp/<snapshot>/Assembly-CSharp"   # see docs/decompilation.md
+
+rwfind --context your.package.id          # MOD arguments are packageIds
+rwfind Building_Door.PawnCanOpen
+rwcheck mod /path/to/your/mod
+rwlog /path/to/Player.log
+python3 -m unittest discover -s tests     # tool tests, no game required
 ```
 
-OpenCode uses `oc-home/opencode/opencode.json`; set `RIMKIT_ROOT` when starting
-it outside the checkout. Exact lookup, graph query, bounded context pack,
-typed plan, allowlist, build/stage, dry-run, explicit apply, rollback and
-receipt are documented in `docs/agent-workflow.md`.
+| Variable | Default | Meaning |
+|---|---|---|
+| `RIMWORLD_STEAMAPPS` | `~/.local/share/Steam/steamapps` | Steam library with `common/RimWorld` and Workshop content |
+| `RIMWORLD_MODSCONFIG` | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml` | selected load order / profile |
+| `RIMWORLD_DECOMP` | `$RIMKIT_ROOT/decomp/Assembly-CSharp` | ILSpy snapshot of `Assembly-CSharp.dll` |
+| `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
+| `XDG_CACHE_HOME` | `~/.cache` | MCP audit, `rwtest` runs, reports |
+| `RIMKIT_MCP_APPROVAL_TOKEN` | unset | host token that allows MCP `apply`/`rollback` |
+
+## Tools
+
+Python tools keep their `.py` suffix on `PATH` (`rimtrace.py`, not `rimtrace`).
+
+| Tool | Purpose |
+|---|---|
+| `rwfind` | API, Def, XML-tag and source lookup; `--context`, `--in MOD -s`, `--signature`, `--dll` |
+| `rwcheck` | `cs`, `csproj`, `def`, `patch`, `mod` checks; `--profile`, `--json`, `--history` |
+| `rwlog` | group Player.log errors with category and next step; `--show`, `--diff`, `--grep` |
+| `rwtest` | isolated game start (own savedata, ModsConfig, log); `--pickle`/`--expect` for scenarios |
+| `rimtrace.py` / `rimcode trace` | read-only task trace: context, scoped hits, unknown owner/caller |
+| `rwtemplates.py` | route a task to a template; C# needs `--references`, XML needs `--mods-config` |
+| `rwbuild.py` | deterministic C# build against a pinned DLL reference lock |
+| `rwstage.py` | package build output into a loadable 1.6 mod directory |
+| `rimallow.py` | allowlist/policy gate for write targets |
+| `rimplan.py` | validate a typed plan (evidence IDs, XPath, ownership, checks) |
+| `rimapply.py` | `plan`, `check`, `dry-run`, `apply`, `rollback` with hash pins and backups |
+| `rwaccept.py` | runtime acceptance evidence (load, Pickle, probe, save/reload) |
+| `rimreceipt.py` | collect reports and hashes into a receipt outside Git |
+| `rimrelease.py` | read-only local release-candidate check and diff |
+| `rimkit-index.py` | exact metadata/IL index, graph query, Def links, local examples, context pack |
+| `rimkit-mcp` | stdio MCP adapter over the tools above |
+| `rimcode` | OpenCode wrapper: `run`, `patch MOD TERM TASK`, `trace`, `mcp list` |
+
+## Workflow
+
+Every change follows the loop in [AGENTS.md](AGENTS.md) and
+[docs/agent-workflow.md](docs/agent-workflow.md): trace → exact lookup →
+template → typed plan → allowlist → staged change → checks/build → dry-run →
+explicit apply → runtime test when needed → `rwlog` → receipt.
 
 ```sh
-bin/rimrelease.py check /path/to/release \
-  --manifest /tmp/opencode/rimkit-a8-a9/release-manifest.json
-bin/rimrelease.py check /path/to/release --previous /path/to/previous
+rimtrace.py trace your.package.id Door
+rwtemplates.py patch-replace --version 1.6 --mods-config "$RIMWORLD_MODSCONFIG"
+rimallow.py --policy policy.json --path FILE --report-dir /path/to/evidence
+rimplan.py validate plan.json --output validated-plan.json --report-dir /path/to/evidence
+rimapply.py dry-run validated-plan.json --report-dir /path/to/evidence
+rimapply.py apply validated-plan.json --report-dir /path/to/evidence
 ```
 
+### Build, stage and acceptance
+
+`rwbuild.py` needs an explicit version-specific reference lock with paths and
+SHA-256 values for every DLL the compiler uses. Build staging holds only the
+mod DLL and `manifest.json`; `rwstage.py` combines it with the source mod into
+a loadable directory.
+
+```sh
+rwbuild.py Source/Example.csproj --version 1.6 \
+  --references references-1.6.json --stage /path/to/staging
+rwstage.py /path/to/staging --source-mod /path/to/source-mod \
+  --output /path/to/loadable-mod --version 1.6
+rwcheck mod /path/to/loadable-mod
+rwaccept.py /path/to/loadable-mod --profile "$RIMWORLD_MODSCONFIG" --version 1.6 \
+  --build-manifest /path/to/staging/manifest.json --ready "READY" \
+  --output /path/to/acceptance.json
+rwlog /path/from/log_evidence.log_path --json
+```
+
+A startup with the readiness marker establishes load evidence only. A named
+Pickle scenario also needs a normal process exit and the matching passing
+result. Use `rwstage.py --pickle-steps` for fixtures with custom steps; see
+[acceptance/README.md](acceptance/README.md).
+
+For static XML diagnostics through a profile:
+`rwcheck --profile ModsConfig.xml --json --history patch FILE --package author.mod`.
+It replays supported operations on raw Defs in load order; unsupported loader
+behavior is reported as `unchecked`.
+
+## OpenCode and the `rimmod` agent
+
+`bin/rimcode` starts OpenCode with `XDG_CONFIG_HOME=$RIMKIT_ROOT/oc-home`, the
+RimKit tools on `PATH`, and two defaults that keep a small model's context
+clean: `OPENCODE_DISABLE_CLAUDE_CODE=1` (no `~/.claude` prompts/skills) and
+`OPENCODE_DISABLE_MODELS_FETCH=1` (no online model catalog).
+
+```sh
+npm install -g opencode-ai     # checked with OpenCode 1.19.6
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 32768 --jinja
+bin/rimcode mcp list           # rimkit: connected
+bin/rimcode agent list         # rimmod (primary)
+bin/rimcode run "task"         # agent rimmod, model llama/qwen38-27b
+bin/rimcode patch your.package.id Door "task"   # prompt pre-filled with context and scoped hits
+```
+
+- `opencode.json` declares the provider `llama` (OpenAI-compatible,
+  `http://127.0.0.1:8080/v1`, model `qwen38-27b`, 32K context), the local MCP
+  server `rimkit`, and loads `$RIMKIT_ROOT/AGENTS.md` as instructions, so the
+  rules reach the model even when OpenCode runs from a mod directory.
+- The OpenAI-compatible provider is built into OpenCode. On first start
+  OpenCode installs `@opencode-ai/plugin` into `oc-home/opencode/node_modules`
+  (Git-ignored), which needs npm registry access once.
+- Tool calls need a model/chat template with tool support (`--jinja`).
+- With the MCP server the model sees 29 `rimkit_*` tools plus OpenCode's
+  built-ins; the CLI remains the fallback.
+
+## MCP server
+
+`bin/rimkit-mcp` is a stdio JSON-RPC adapter (protocol `2025-11-25`, older
+versions accepted). Read-only tools keep the CLI envelope and evidence IDs;
+`apply` and `rollback` require `confirm: true` and the host token
+`RIMKIT_MCP_APPROVAL_TOKEN`, and cannot be confirmed from `run_workflow`.
+See [docs/mcp.md](docs/mcp.md), [docs/mcp-tools.md](docs/mcp-tools.md),
+[docs/code-mode.md](docs/code-mode.md) and
+[docs/security-model.md](docs/security-model.md).
+
+## Generated data
+
+Generated files, game-derived data, local model state, reports, release
+manifests and build products stay outside Git, preferably below
+`/tmp/opencode/rimkit-a8-a9/` (an MCP-allowed scratch root) or
+`$XDG_CACHE_HOME/rimkit/`. `decomp/`, `bench/.runs/`, `metadata/bin|obj` and
+OpenCode's `node_modules` are ignored.
+
+## Documentation
+
+| Document | Topic |
+|---|---|
+| [docs/setup.md](docs/setup.md) | dependencies, OpenCode, paths, smoke checks |
+| [docs/agent-workflow.md](docs/agent-workflow.md) | mandatory change workflow, policy and plan format |
+| [docs/architecture.md](docs/architecture.md) | which component owns which responsibility |
+| [docs/game-modding.md](docs/game-modding.md) | RimWorld/ExtraMod modding guide (Russian) |
+| [docs/decompilation.md](docs/decompilation.md) | decompiled snapshot and API lookup (Russian) |
+| [docs/json-contract.md](docs/json-contract.md) | JSON envelope, statuses and exit codes |
+| [docs/graph-and-rag.md](docs/graph-and-rag.md) | exact graph, context packs, evidence levels |
+| [docs/templates.md](docs/templates.md) | template verification |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | common failures |
+| [docs/doc-audit.md](docs/doc-audit.md) | documentation and prompt audit, open recommendations (Russian) |
+| [acceptance/README.md](acceptance/README.md) | in-game fixtures (Russian) |
+| [bench/README.md](bench/README.md) | local-model benchmarks (Russian) |
+
+## Limits
+
 RimKit does not publish to Workshop, call Workshop APIs, store Workshop IDs,
-run an automatic release pipeline, provide visual proof, or claim a production
-stable release. JSON validity, static IL, XML replay and an MCP handshake do
-not establish gameplay runtime behavior. Pickle runtime evidence is blocked
-until its external runtime DLL is installed.
+run an automatic release pipeline or provide visual proof. JSON validity,
+static IL, XML replay and an MCP handshake do not establish gameplay behavior.
+Exact, inferred, unchecked and ambiguous facts stay separate; there are no
+embeddings, vector databases or semantic ranking. Pickle runtime evidence is
+blocked until `RimWorks.Pickle.dll` is installed.
 
 ## License
 
 No license has been selected yet. Add one before publishing a public release.
-
-## A7 exact graph boundary
-
-PE metadata and verified metadata/IL extraction carry assembly hashes and
-evidence IDs. Def links distinguish `exact`, `inferred`, `unchecked` and
-`ambiguous`; text matches never become exact relations. Static IL is not proof
-of runtime execution. XML history replays supported raw-Def operations and is
-not the complete game loader. Context packs are deterministic and bounded.
-Embeddings, vector databases, semantic ranking and required LLM execution are
-absent. Pickle runtime evidence remains an external dependency.

@@ -4,6 +4,10 @@
 
 You do not remember the RimWorld API. Names you "recall" are usually wrong. Look everything up.
 
+Paths such as `docs/…` and `templates/…` are relative to `$RIMKIT_ROOT` (the
+RimKit checkout), not to the mod you are editing. All tools below are in
+`$RIMKIT_ROOT/bin`; Python tools keep their `.py` suffix.
+
 ## Before editing existing code
 Read [ownership map](docs/architecture.md) and the mod's guide. Capture
 caller, owner, nearest example and invariant with file:line evidence before
@@ -25,14 +29,15 @@ writing. Match the type to the DLL selected by the test profile.
 - `rwlog [LOG]`  group errors in Player.log with category and NEXT step. `--show G1` full stack, `--diff OLD NEW`, `--grep Word`. Clean log is not proof it works.
 - Game source: `decomp/Assembly-CSharp/` or `RIMWORLD_DECOMP`. Match it to the installed DLL. See [decompilation and lookup](docs/decompilation.md). ExtraMod source: `Mods/extra/1.6/Source/` in the game install.
 - Working templates that compile: `templates/`. For ExtraMod use `templates/extra_racegroup.xml`.
-- `rimtrace trace MOD TERM`  read-only task trace; unknown owner/API fields are
+- `rimtrace.py trace MOD TERM` (or `rimcode trace MOD TERM`)  read-only task trace; unknown owner/API fields are
   not permission to guess.
-- `rimplan validate PLAN --allowlist POLICY`  validate a typed XML/Def plan.
-- `rimallow --policy POLICY --path FILE`  check the write scope.
+- `rimplan.py validate PLAN --allowlist POLICY [--ownership OWNERSHIP]`  validate a typed XML/Def plan.
+- `rimallow.py --policy POLICY --path FILE`  check the write scope.
 - `rwbuild.py PROJECT --version VERSION --references LOCK --stage DIR`
   deterministic C# build with pinned DLL hashes.
-- `rwtemplates.py TASK --version VERSION ...`  route a task to a verified
-  template and emit required lookup/check commands.
+- `rwtemplates.py TASK --version 1.6 --references LOCK` (C#) or
+  `--mods-config MODSCONFIG` (XML)  route a task to a verified template and
+  emit required lookup/check commands.
 - `rimapply.py`  apply only an owned, hash-checked plan; use dry-run first and
   retain its backup manifest.
 - `rwaccept.py`  aggregate runtime evidence; it does not replace `rwtest` or
@@ -41,7 +46,7 @@ writing. Match the type to the DLL selected by the test profile.
 
 ## Loop (always)
 1. Read `docs/architecture.md` and the target mod's guide.
-2. Run `rimtrace trace MOD TERM` and inspect its evidence/unknowns.
+2. Run `rimtrace.py trace MOD TERM` and inspect its evidence/unknowns.
 3. Find a similar thing: template, `rwfind -d`, or an existing mod.
 4. Look up every type, method, field and XML tag against the selected profile.
 5. Create a typed plan and pass it through the allowlist before editing.

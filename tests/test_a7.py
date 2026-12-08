@@ -9,6 +9,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "bin/rimkit-index.py"
 
+def setUpModule():
+    # Fixtures write below fixed MCP-allowlisted scratch roots; create them on a fresh machine.
+    os.makedirs("/tmp/opencode/rimkit-a7-complete", exist_ok=True)
+
 
 class A7Tests(unittest.TestCase):
     def run_index(self, command, request):

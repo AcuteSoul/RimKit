@@ -11,7 +11,8 @@ negotiates MCP `2025-11-25` (also accepts `2025-06-18`, `2025-03-26`,
 From any directory set `RIMKIT_ROOT` to this checkout:
 
 ```sh
-RIMKIT_ROOT=/home/acutesoul/Projects/RimKit "$RIMKIT_ROOT/bin/rimkit-mcp"
+export RIMKIT_ROOT=/path/to/RimKit
+"$RIMKIT_ROOT/bin/rimkit-mcp"
 ```
 
 The server reads one JSON-RPC frame per stdin line and writes only responses
@@ -33,6 +34,12 @@ tools require both a literal `confirm: true` and a host-issued
 `confirmation_token` matching `RIMKIT_MCP_APPROVAL_TOKEN` for the current
 server session. The token is never written to audit records. The workflow
 runner cannot provide that confirmation.
+
+Runtime tools (`rimkit.test`, `rimkit.accept`) wait for the game run:
+their subprocess limit is `max` (default 240 s) plus `idle` (default 25 s)
+plus 120 s; `rimkit.build` may run for 600 s, other tools for 120 s.
+A CLI that fails without a JSON envelope is reported as `tool_failure`
+(`invalid_input` for usage errors) with its stdout/stderr in `warnings`.
 
 The stage adapter supports `pickle_steps` and passes it to
 `rwstage.py --pickle-steps` for Pickle/RuntimeProbe packages.

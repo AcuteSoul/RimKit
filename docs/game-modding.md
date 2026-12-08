@@ -11,10 +11,10 @@
 
 | Назначение | Путь |
 |---|---|
-| Игра | `/home/acutesoul/.local/share/Steam/steamapps/common/RimWorld` |
+| Игра | `~/.local/share/Steam/steamapps/common/RimWorld` (`$RIMWORLD_STEAMAPPS/common/RimWorld`) |
 | Локальные моды | `Mods/` относительно игры |
-| Workshop | `/home/acutesoul/.local/share/Steam/steamapps/workshop/content/294100` |
-| Данные игры | `/home/acutesoul/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios` |
+| Workshop | `~/.local/share/Steam/steamapps/workshop/content/294100` |
+| Данные игры | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios` |
 | Активные моды и порядок | `Config/ModsConfig.xml` относительно данных игры |
 | Сохранения | `Saves/` относительно данных игры |
 | Логи | `Player.log`, `Player-prev.log` относительно данных игры |
@@ -23,9 +23,9 @@
 | Определения DLC | `Data/<DLC>/Defs/` |
 | Исходники ExtraMod | `Mods/extra/1.6/Source/` |
 | Сборка ExtraMod | `Mods/extra/1.6/Assemblies/Extra.dll` |
-| Исходники нашего addon | [mods/AnomalyCompat](../mods/AnomalyCompat/) |
-| .NET SDK 8 | `/home/acutesoul/.dotnet/dotnet` |
-| Декомпилятор | `/home/acutesoul/.dotnet/tools/ilspycmd` |
+| Исходники нашего addon | `AnomalyCompat` — отдельный репозиторий/папка мода, в RimKit не входит |
+| .NET SDK 8 | `~/.dotnet/dotnet` (путь зашит в `rwcheck`/`rwfind`) |
+| Декомпилятор | `~/.dotnet/tools/ilspycmd` (путь зашит в `rwfind`) |
 
 `Version.txt` показывает `1.6.4871 rev598`; в тестовом запуске лог показывал
 `1.6.4871 rev600`. При диагностике записывай и содержимое файла, и версию
@@ -209,7 +209,7 @@ DOTNET_ROOT="$HOME/.dotnet" DOTNET_ROLL_FORWARD=Major \
 
 В этой сессии скачанный ExtraMod имел именно несовпадение XML и DLL. Оно исправлено
 пересборкой; оригиналы и хеши сохранены в
-`/home/acutesoul/.local/share/extra-backups/20261113-114705/`.
+`~/.local/share/extra-backups/20261113-114705/` (на машине автора).
 При обновлении ExtraMod upstream может снова заменить локально собранную DLL.
 
 Наличие имени другого мода в стеке Harmony не доказывает его вину.

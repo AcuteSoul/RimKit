@@ -8,6 +8,12 @@ RIMWORLD_DECOMP="${RIMWORLD_DECOMP:-$RIMKIT_ROOT/decomp/Assembly-CSharp}"
 RIMWORLD_DECOMP="$(realpath -m -- "$RIMWORLD_DECOMP")"
 export RIMKIT_ROOT RIMWORLD_STEAMAPPS RIMWORLD_DECOMP
 export XDG_CONFIG_HOME="$RIMKIT_ROOT/oc-home"
+# Keep the small local model's context to RimKit's own rules: do not import
+# ~/.claude prompts and skills. Override with OPENCODE_DISABLE_CLAUDE_CODE=0.
+export OPENCODE_DISABLE_CLAUDE_CODE="${OPENCODE_DISABLE_CLAUDE_CODE:-1}"
+# The local llama.cpp provider is declared in opencode.json; skip the online
+# model catalog so offline starts do not wait on network retries.
+export OPENCODE_DISABLE_MODELS_FETCH="${OPENCODE_DISABLE_MODELS_FETCH:-1}"
 export PATH="$RIMKIT_ROOT/bin:$HOME/.local/bin:$PATH"
 if [ -n "${RIMWORLD_MODSCONFIG:-}" ]; then
     RIMWORLD_MODSCONFIG="$(realpath -m -- "$RIMWORLD_MODSCONFIG")"

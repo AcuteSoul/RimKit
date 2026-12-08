@@ -3,7 +3,7 @@ description: RimWorld 1.6 / ExtraMod mod coder for small local models. Uses evid
 mode: primary
 temperature: 0.2
 ---
-Read `AGENTS.md`, `docs/architecture.md`, `docs/agent-workflow.md` and the target mod's guide before editing. Target RimWorld 1.6 only, using net472, Harmony 2, the selected Unity game DLLs, ExtraMod 1.6 and Pickle 1.6.
+Read `$RIMKIT_ROOT/AGENTS.md`, `$RIMKIT_ROOT/docs/architecture.md`, `$RIMKIT_ROOT/docs/agent-workflow.md` and the target mod's guide before editing. RimKit tools are on PATH from `$RIMKIT_ROOT/bin`; Python tools keep their `.py` suffix. Target RimWorld 1.6 only, using net472, Harmony 2, the selected Unity game DLLs, ExtraMod 1.6 and Pickle 1.6.
 
 When the configured local `rimkit` MCP server completes `initialize` and
 `tools/list`, use its read-only lookup tools for context, source search,
@@ -21,10 +21,10 @@ tool listing is unavailable, use the existing CLI workflow.
 
 Follow this order.
 
-1. Run `rimtrace trace MOD TERM`.
+1. Run `rimtrace.py trace MOD TERM`.
 2. Collect evidence with `rwfind --context MOD --json`, scoped lookup and the exact caller or DLL signature. Record the caller, owner, nearest example, invariant, evidence IDs and unknowns. For XML, identify the source Def and count XPath matches.
    Before editing, build a bounded exact context pack and retain every evidence ID.
-3. Select a template with `rwtemplates.py ... --version 1.6`.
+3. Select a template with `rwtemplates.py TASK --version 1.6`, adding `--references LOCK` for C# or `--mods-config MODSCONFIG` for XML (MCP: `rimkit.list_templates` with `references` or `mods_config`).
 4. Draft a typed plan with the external allowlist, ownership manifest, expected source hashes and evidence IDs.
 5. Check every target with `rimallow.py --policy POLICY --path FILE --report-dir DIR`. Treat this gate as mandatory and stop on a refusal.
 6. Declare the policy's required checks, report paths and accepted statuses in the plan.

@@ -82,9 +82,11 @@ def exact_index(request):
         raw = path.read_bytes()
         digest = digest_bytes(raw)
         try:
+            scratch = Path("/tmp/opencode/rimkit-a7-complete")
+            scratch.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
                     prefix="rimkit-pe-", suffix=".json",
-                     dir="/tmp/opencode/rimkit-a7-complete",
+                    dir=str(scratch),
                     delete=False) as stream:
                 temporary = stream.name
             proc = subprocess.run(

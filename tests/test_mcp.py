@@ -12,6 +12,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "bin/rimkit-mcp"
 
+def setUpModule():
+    # Fixtures write below fixed MCP-allowlisted scratch roots; create them on a fresh machine.
+    os.makedirs("/tmp/opencode/rimkit-a4-a6", exist_ok=True)
+
 
 class McpTests(unittest.TestCase):
     def run_server(self, *requests, env=None):
@@ -55,6 +59,21 @@ class McpTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
         self.assertEqual([item["error"]["code"] for item in replies], [-32601, -32602, -32602])
+
+    def test_list_templates_failure_keeps_cli_diagnostics(self):
+        _, replies = self.run_server(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "rimkit.list_templates",
+                        "arguments": {"task": "thing-comp"}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        )
+        content = replies[0]["result"]["structuredContent"]
+        self.assertTrue(replies[0]["result"]["isError"])
+        self.assertEqual(content["status"], "tool_failure")
+        self.assertIn("--references", "\n".join(content["warnings"]))
+        schema = next(item for item in replies[1]["result"]["tools"]
+                      if item["name"] == "rimkit.list_templates")["inputSchema"]
+        self.assertTrue({"references", "mods_config", "set"} <= set(schema["properties"]))
 
     def test_malformed_json_is_protocol_error_and_stdout_stays_json(self):
         result = subprocess.run([str(SERVER)], input="{\n", text=True,

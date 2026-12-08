@@ -19,9 +19,9 @@ failures. If `RimWorks.Pickle.dll` is unavailable, runtime/Pickle claims
 remain blocked.
 
 ```sh
-RIMKIT_ROOT=/home/acutesoul/Projects/RimKit bin/rimcode mcp list
+RIMKIT_ROOT="$PWD" bin/rimcode mcp list
 bin/rwfind --context MOD --json
-test -f "$RIMWORLD_STEAMAPPS/common/RimWorld/RimWorldWin64_Data/Managed/Assembly-CSharp.dll"
+test -f "$RIMWORLD_STEAMAPPS/common/RimWorld/RimWorldLinux_Data/Managed/Assembly-CSharp.dll"
 bin/rimkit-index.py index_status --request '{"index":"/tmp/opencode/rimkit-a8-a9/index.json"}'
 bin/rimrelease.py check /path/to/release --json
 ```
@@ -34,3 +34,16 @@ confirmation token; a refused rollback means backup/hash pins no longer
 match. A receipt hash mismatch means inspect retained report bytes and rerun
 receipt collection. Missing `ilspycmd`, `Assembly-CSharp.dll`, profile or
 Pickle runtime are external blockers.
+
+* `rimcode` starts slowly or hangs offline: it already sets
+  `OPENCODE_DISABLE_MODELS_FETCH=1`; when calling `opencode` directly, set it
+  yourself. The first `opencode` start also installs `@opencode-ai/plugin`
+  into `oc-home/opencode/node_modules` (npm registry access needed once).
+* `command not found: rimtrace`/`rimplan`/`rimallow`: the Python tools keep
+  their suffix (`rimtrace.py`, `rimplan.py`, `rimallow.py`), or use
+  `rimcode trace MOD TERM`.
+* `rimkit.list_templates` returns `tool_failure`: pass `references` (pinned
+  DLL lock) for C# tasks or `mods_config` for XML tasks; the CLI reason is in
+  `warnings`.
+* `rwcheck cs`/`rwfind --dll` cannot find .NET: both expect
+  `~/.dotnet/dotnet` and `~/.dotnet/tools/ilspycmd`.

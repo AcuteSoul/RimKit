@@ -10,6 +10,7 @@
   },
   "model": "llama/qwen38-27b",
   "default_agent": "rimmod",
+  "instructions": ["{env:RIMKIT_ROOT}/AGENTS.md"],
   "mcp": {
     "rimkit": {
       "type": "local",

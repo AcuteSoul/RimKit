@@ -1,34 +1,72 @@
 # RimKit 1.6 setup
 
-Install Python 3 and the repository's supported .NET/OpenCode tools. RimKit
-uses the Python standard library for local adapters; `ilspycmd`, the .NET
-compiler, RimWorld 1.6 and Pickle are separate dependencies when needed.
-RimWorld 1.7 is outside this profile. Keep game files, local mods, Workshop
-content, decompiled sources, reports and generated indexes outside this
-repository.
+RimKit targets RimWorld 1.6 only; 1.7 is outside this profile. Keep game
+files, local mods, Workshop content, decompiled sources, reports and
+generated indexes outside this repository.
+
+## Dependencies
+
+| Dependency | Needed by | Notes |
+|---|---|---|
+| Python ≥ 3.9 | all `bin/` tools | `graphlib` is used by `rwtest`; tested with 3.13 |
+| `lxml` (Python) | `rwfind`, `rwcheck`, `rwtest`, `rwaccept.py`, `rimplan.py`, `rimapply.py`, index | `pip install lxml`; only `rimkit-mcp` itself is stdlib-only |
+| ripgrep (`rg`) | `rwfind -s`, `rwfind --in`, `rimtrace.py` | must be on `PATH` |
+| .NET SDK 8+ at `~/.dotnet/dotnet` | `rwcheck cs/csproj`, `rwfind --signature/--dll`, `rwbuild.py` | `rwcheck` uses this fixed path; `rwbuild.py` also accepts `dotnet` on `PATH` or `--dotnet` |
+| `ilspycmd` 8.2 at `~/.dotnet/tools/ilspycmd` | `rwfind --dll`, decompiled snapshot | see [decompilation.md](decompilation.md) |
+| RimWorld 1.6 (+ DLC, ExtraMod 1.6) | every game/profile lookup and check | external, never committed |
+| Pickle 1.6 runtime (`RimWorks.Pickle.dll`) | named scenarios in `rwtest`/`rwaccept.py` | optional |
+| OpenCode CLI | `bin/rimcode`, benchmarks | optional, see below |
+| llama.cpp `llama-server` (OpenAI-compatible) | the `rimmod` agent | optional, `http://127.0.0.1:8080/v1` |
+
+### OpenCode (optional)
+
+`bin/rimcode` wraps `opencode` with `XDG_CONFIG_HOME=$RIMKIT_ROOT/oc-home`, so
+OpenCode reads `oc-home/opencode/opencode.json` and the `rimmod` agent from
+`oc-home/opencode/agents/`. Checked with OpenCode 1.19.6.
+
+```sh
+npm install -g opencode-ai        # or: curl -fsSL https://opencode.ai/install | bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 32768 --jinja
+bin/rimcode mcp list              # expect: rimkit connected
+bin/rimcode agent list            # expect: rimmod (primary)
+bin/rimcode run "..."             # default agent rimmod, model llama/qwen38-27b
+```
+
+- The model ID in `opencode.json` is `qwen38-27b`; rename it there if your
+  server reports another name. Tool calling needs a chat template that
+  supports tools (`--jinja` in llama.cpp).
+- On the first start OpenCode installs `@opencode-ai/plugin` into
+  `oc-home/opencode/node_modules` (ignored by Git). This needs npm registry
+  access once. The OpenAI-compatible provider is built into OpenCode.
+- `opencode.json` loads `$RIMKIT_ROOT/AGENTS.md` as instructions, so the
+  rules apply even when OpenCode runs from a mod directory.
+- `rimcode` sets `OPENCODE_DISABLE_CLAUDE_CODE=1` (do not inject
+  `~/.claude` prompts/skills into the small model) and
+  `OPENCODE_DISABLE_MODELS_FETCH=1` (no online model catalog). Export either
+  as `0` to restore OpenCode defaults.
+- `RIMKIT_ROOT` must be set when `opencode` is started without `rimcode`; the
+  MCP command and permissions use `{env:RIMKIT_ROOT}`.
+
+## Paths
 
 ```sh
 export RIMWORLD_STEAMAPPS="$HOME/.local/share/Steam/steamapps"
 export RIMWORLD_DECOMP="$HOME/.local/share/rimkit/decomp/Assembly-CSharp"
-export RIMWORLD_MODSCONFIG="$HOME/.config/rimworld/ModsConfig.xml"
+export RIMWORLD_MODSCONFIG="$HOME/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config/ModsConfig.xml"
 export PATH="$PWD/bin:$PATH"
 export RIMKIT_ROOT="$PWD"
-export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_CACHE_HOME="$HOME/.cache"
 ```
 
-Check the selected profile with `rwfind --context MOD`. Verify the installed
+## Environment
+
+Check the selected profile with `rwfind --context MOD` (MOD is a packageId,
+for example `ludeon.rimworld`). Verify the installed
 `Assembly-CSharp.dll` and, for PE decompilation, `ilspycmd`. A missing profile
 or assembly is a blocker, not a passing empty result. Generated indexes and
 reports belong outside Git.
 
-The local MCP server is stdio-only:
-
-```sh
-bin/rimcode mcp list
-```
-
-The smoke path is:
+The local MCP server is stdio-only. The smoke path is:
 
 ```sh
 bin/rimcode mcp list
@@ -43,8 +81,7 @@ scratch packages and receipts belong under `/tmp/opencode/rimkit-a8-a9/` or
 the cache directory, never in Git. Pickle runtime is installed separately:
 the reference assembly does not provide `RimWorks.Pickle.dll` at runtime.
 
-OpenCode uses `oc-home/opencode/opencode.json`. Pickle runtime is optional
-external runtime evidence; the index and context-pack pipeline does not require
+Pickle runtime is optional external runtime evidence; the index and context-pack pipeline does not require
 it.
 
 For local examples, use the active profile and installed local Mods; add the

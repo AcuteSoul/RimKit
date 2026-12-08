@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "bin/rimrelease.py"
 SERVER = ROOT / "bin/rimkit-mcp"
 
+def setUpModule():
+    # Fixtures write below fixed MCP-allowlisted scratch roots; create them on a fresh machine.
+    os.makedirs("/tmp/opencode/rimkit-a8-a9", exist_ok=True)
+
 
 class ReleaseTests(unittest.TestCase):
     def make_package(self, parent, package_id="author.mod"):
