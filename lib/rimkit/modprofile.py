@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lxml import etree
 
-import rwenv
+from rimkit import env as rwenv
 
 
 # Paths come from rwenv; these names stay for the tools that import them.

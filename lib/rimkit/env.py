@@ -35,7 +35,7 @@ import time
 from typing import Optional
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 GAME_VERSION = "1.6"
 STEAM_APP_ID = "294100"
 CATALOG = ROOT / "templates/catalog.json"

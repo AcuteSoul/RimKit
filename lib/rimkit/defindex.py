@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build and inspect a profile-scoped Def index."""
 
 import argparse
@@ -10,8 +9,8 @@ from pathlib import Path
 
 from lxml import etree
 
-from rwjson import envelope, error
-from rwprofile import Profile, read_xml
+from rimkit.report import envelope, error
+from rimkit.modprofile import Profile, read_xml
 
 
 def digest(path):

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build a trusted SDK-style C# library for RimWorld 1.6 into a separate staging directory."""
 
 import argparse
@@ -13,10 +12,10 @@ import tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-import rwenv
+from rimkit import env as rwenv
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "templates/catalog.json"
 GAME_VERSION = rwenv.GAME_VERSION
 DLL_NAME = re.compile(r"[A-Za-z0-9_.-]+\.dll", re.IGNORECASE)
@@ -421,7 +420,7 @@ HARMONY_PACKAGE = "brrainz.harmony"
 
 def mod_dlls(profile, spec):
     """DLLs of an active mod: PACKAGE (all its Assemblies) or PACKAGE=File.dll."""
-    from rwprofile import package_id
+    from rimkit.modprofile import package_id
 
     package, _, filename = spec.partition("=")
     package = package_id(package)
@@ -440,7 +439,7 @@ def mod_dlls(profile, spec):
 
 def generate_lock(args):
     """Write a reference lock from the installed game and the selected profile."""
-    from rwprofile import Profile, mod_assembly
+    from rimkit.modprofile import Profile, mod_assembly
 
     require_version(args.version)
     profile_constants = rwenv.version_profile(GAME_VERSION)

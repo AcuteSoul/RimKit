@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Small helpers that save a small model steps: a notebook and a file checker.
 
   rimkit note "text"         append a line to MOD/.rimkit/notes.md (a fact with
@@ -21,9 +20,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from rwjson import FAILURE_STATUSES, emit, envelope
+from rimkit.report import FAILURE_STATUSES, emit, envelope
 
-BIN = Path(__file__).resolve().parent
+BIN = Path(__file__).resolve().parents[2] / "bin"
 NOTES = Path(".rimkit") / "notes.md"
 HEADER = "# Notes (rimkit note)\n\n"
 

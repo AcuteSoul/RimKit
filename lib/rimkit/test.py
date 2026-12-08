@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run RimWorld in an isolated profile and check startup or a Pickle scenario.
 
   rwtest MODDIR [--profile MODSCONFIG] [--version 1.6] [--output REPORT]
@@ -26,10 +25,10 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 from lxml import etree
-import rwenv
-from rwprofile import CONFIG, ENV, GAME, Profile, package_ids
-from rwaccept import installed_version, isolated_mod_order, log_game_version, pickle_verdict, verify_log
-from rwjson import (JsonArgumentParser, emit, envelope, error, file_hash,
+from rimkit import env as rwenv
+from rimkit.modprofile import CONFIG, ENV, GAME, Profile, package_ids
+from rimkit.accept import installed_version, isolated_mod_order, log_game_version, pickle_verdict, verify_log
+from rimkit.report import (JsonArgumentParser, emit, envelope, error, file_hash,
                     profile_provenance, provenance, sha256,
                     with_evidence, with_levels)
 

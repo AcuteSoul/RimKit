@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """rwlog: compact RimWorld Player.log triage for small models. Read-only, stdlib only.
 
   rwlog [LOG]                  summary + top groups (default: real Player.log, current session)
@@ -14,8 +13,8 @@ RimDiag (event grouping, normalisation, category -> next check, impact ranking).
 A clean log is NOT proof the mod works. Always test in game.
 """
 import argparse, hashlib, os, re, sys
-import rwenv
-from rwjson import JsonArgumentParser, emit, envelope, error, provenance, sha256, with_evidence, with_levels
+from rimkit import env as rwenv
+from rimkit.report import JsonArgumentParser, emit, envelope, error, provenance, sha256, with_evidence, with_levels
 
 LOGDIR = str(rwenv.environment().log_dir)  # RIMWORLD_DATA or the platform default
 

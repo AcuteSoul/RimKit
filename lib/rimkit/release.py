@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read-only local validator for a RimWorld 1.6 release candidate."""
 
 import argparse

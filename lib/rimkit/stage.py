@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Package a deterministic build as a separate loadable RimWorld 1.6 mod."""
 
 import argparse
@@ -18,7 +17,7 @@ from xml.etree import ElementTree
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
-from rwbuild import DLL_NAME, GAME_VERSION, forbidden_name, read_json, sha256, verify_stage
+from rimkit.build import DLL_NAME, GAME_VERSION, forbidden_name, read_json, sha256, verify_stage
 
 
 BUILD_DIRS = {"assemblies", "bin", "obj", "source", "cache", "build", "staging"}
@@ -61,8 +60,8 @@ def overlaps(first, second):
 
 
 def package_paths(args):
-    import rwenv
-    from rwprofile import CONFIG, DEFAULT_CONFIG, ENV
+    from rimkit import env as rwenv
+    from rimkit.modprofile import CONFIG, DEFAULT_CONFIG, ENV
 
     staging = args.staging.expanduser().absolute()
     source = args.source_mod.expanduser().resolve()
@@ -86,7 +85,7 @@ def package_paths(args):
 
 
 def copy_payload(source, pending, staging):
-    from rwprofile import version_key
+    from rimkit.modprofile import version_key
 
     hashes = {}
 
@@ -118,7 +117,7 @@ def copy_payload(source, pending, staging):
 
 
 def include_assembly_folder(pending, assembly_folder):
-    from rwprofile import version_key
+    from rimkit.modprofile import version_key
 
     configs = [path for path in pending.iterdir() if path.name.casefold() == "loadfolders.xml"]
     if not configs:

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build a read-only, evidence-backed task trace for a mod search."""
 
 import json
@@ -6,10 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from rwjson import emit, envelope, error, validate_envelope
+from rimkit.report import emit, envelope, error, validate_envelope
 
 
-RWFIND = Path(__file__).resolve().with_name("rwfind")
+RWFIND = (Path(__file__).resolve().parents[2] / "bin" / "rwfind")
 
 
 def lookup(operation, *args):

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """rwfind: look up REAL RimWorld 1.6 API and defs (game + source packages). Never guess a name; ask this first.
 
   rwfind Type              declaration, base chain, public/protected members from DLL metadata (capped)
@@ -33,16 +32,16 @@ import glob, json, os, re, subprocess, sys
 from pathlib import Path
 
 from lxml import etree
-from rwprofile import CONFIG, WORKSHOP, Profile, read_xml
-import rwenv
-import rwsources
-import rwtypeindex
-from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence
+from rimkit.modprofile import CONFIG, WORKSHOP, Profile, read_xml
+from rimkit import env as rwenv
+from rimkit import sources as rwsources
+from rimkit import typeindex as rwtypeindex
+from rimkit.report import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence
 
 HOME = os.path.expanduser("~")  # only shortens displayed paths
 ENV = rwenv.environment()
 GAME = str(ENV.game)
-KIT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 DECOMP = os.environ.get("RIMWORLD_DECOMP", f"{KIT}/decomp/Assembly-CSharp")
 # Filled by configure_sources() from rwsources: the decompiled game plus the
 # Source/ and Defs/ folders of the configured source packages (ExtraMod by default).

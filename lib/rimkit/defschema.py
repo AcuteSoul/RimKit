@@ -18,8 +18,8 @@ from copy import deepcopy
 
 from lxml import etree
 
-import rwtypeindex
-from rwtypeindex import plain, short
+from rimkit import typeindex as rwtypeindex
+from rimkit.typeindex import plain, short
 
 DEF_ROOT = "Verse.Def"
 LEAF = {

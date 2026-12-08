@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Deterministic, bounded fact indexes for RimWorld 1.6.
 
 This module intentionally consumes exact files and reports unknown or inferred
@@ -15,8 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from rwjson import envelope, error, file_hash, provenance, with_evidence
-import rwenv
+from rimkit.report import envelope, error, file_hash, provenance, with_evidence
+from rimkit import env as rwenv
 
 SCHEMA = 1
 INDEX_SCHEMA = 1
@@ -90,7 +89,7 @@ def exact_index(request):
                     delete=False) as stream:
                 temporary = stream.name
             proc = subprocess.run(
-                [sys.executable, str(Path(__file__).with_name("rwpeindex.py")),
+                [sys.executable, str((Path(__file__).resolve().parents[2] / "bin" / "rwpeindex.py")),
                  "build", str(path), "--output", temporary],
                 capture_output=True, text=True, timeout=120)
             if proc.returncode == 0:
@@ -359,7 +358,7 @@ def patch_history(request):
     path = Path(request["path"]).expanduser().resolve()
     if not path.is_file():
         return error("rimkit.patch_history", "not_found", str(path))
-    argv = [sys.executable, str(Path(__file__).with_name("rwcheck")),
+    argv = [sys.executable, str((Path(__file__).resolve().parents[2] / "bin" / "rwcheck")),
             "--json", "patch", str(path)]
     if request.get("profile"):
         argv[1:1] = ["--profile", str(Path(request["profile"]).resolve())]

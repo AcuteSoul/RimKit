@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Route a RimWorld 1.6 mod task to a template and return its validation commands."""
 
 import argparse
@@ -11,8 +10,8 @@ from xml.sax.saxutils import escape
 
 from lxml.etree import XMLSyntaxError
 
-from rwbuild import CATALOG, GAME_VERSION, pinned_dlls, read_json, require_version
-from rwprofile import Profile
+from rimkit.build import CATALOG, GAME_VERSION, pinned_dlls, read_json, require_version
+from rimkit.modprofile import Profile
 
 
 CORE = "ludeon.rimworld"

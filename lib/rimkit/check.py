@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """rwcheck: mechanical checks for RimWorld 1.6 mod code. Exit 0 = pass, 1 = fail.
 
   rwcheck cs <file.cs|dir> [--with-source PKG]  compile against Assembly-CSharp, Unity, Harmony
@@ -27,12 +26,12 @@ from copy import deepcopy
 from pathlib import Path
 
 from lxml import etree
-from rwprofile import Mod, Profile, mod_assembly, read_xml
-import rwenv
-import rwsources
-import rwschema
-import rwtypeindex
-from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence, with_levels
+from rimkit.modprofile import Mod, Profile, mod_assembly, read_xml
+from rimkit import env as rwenv
+from rimkit import sources as rwsources
+from rimkit import defschema as rwschema
+from rimkit import typeindex as rwtypeindex
+from rimkit.report import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence, with_levels
 
 ENV = rwenv.environment()
 GAME = str(ENV.game)

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run rwtest and report runtime acceptance evidence for RimWorld 1.6."""
 
 import argparse
@@ -11,14 +10,14 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-import rwenv
+from rimkit import env as rwenv
 from xml.etree import ElementTree
 
 from lxml import etree
 
 
-from rwjson import file_hash, is_sha256, sha256, validate_envelope
-from rwprofile import Mod, package_ids
+from rimkit.report import file_hash, is_sha256, sha256, validate_envelope
+from rimkit.modprofile import Mod, package_ids
 
 
 GAME_VERSION = "1.6"
@@ -220,7 +219,7 @@ def check_inputs(profile, game, report):
 
 
 def check_provenance(mod_path, manifest_path, report):
-    from rwstage import read_build_manifest
+    from rimkit.stage import read_build_manifest
 
     manifest, report["build_manifest_hash"] = read_build_manifest(manifest_path)
     expected = manifest["mod_dll"]
@@ -238,7 +237,7 @@ def check_provenance(mod_path, manifest_path, report):
 
 
 def verify_log(path, expected_hash):
-    parsed = subprocess.run([sys.executable, Path(__file__).with_name("rwlog"), path, "--json"],
+    parsed = subprocess.run([sys.executable, (Path(__file__).resolve().parents[2] / "bin" / "rwlog"), path, "--json"],
                             capture_output=True, text=True, timeout=15)
     payload = validate_envelope(strict_json(parsed.stdout))
     if payload.get("operation") != "rwlog.summary" or not isinstance(payload.get("groups"), list):
@@ -465,7 +464,7 @@ def main():
     ap.add_argument("--require-save-reload", action="store_true",
                     help="require a passing external save/reload report")
     ap.add_argument("--build-manifest", type=Path, help="rwbuild.py staging manifest")
-    ap.add_argument("--rwtest", default=str(Path(__file__).with_name("rwtest")))
+    ap.add_argument("--rwtest", default=str((Path(__file__).resolve().parents[2] / "bin" / "rwtest")))
     ap.add_argument("--max", type=int, default=240)
     ap.add_argument("--idle", type=int, default=25)
     ap.add_argument("--output")

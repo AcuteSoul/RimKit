@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build and inspect a SHA-256 keyed PE metadata index."""
 
 import argparse
@@ -10,8 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from rwjson import envelope, error
-import rwenv
+from rimkit.report import envelope, error
+from rimkit import env as rwenv
 
 
 def record_identity(type_name, method, assembly_hash):
@@ -30,7 +29,7 @@ def record_identity(type_name, method, assembly_hash):
     }
 
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "metadata/Index.csproj"
 BINARY = ROOT / "metadata/bin/Release/net8.0/Index.dll"
 

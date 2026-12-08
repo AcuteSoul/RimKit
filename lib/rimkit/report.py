@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Shared versioned JSON envelope and evidence for RimKit CLI tools."""
 
 import argparse

@@ -21,8 +21,8 @@ from typing import Optional
 
 from lxml import etree
 
-import rwenv
-from rwprofile import CONFIG, Profile, installed_mods, package_id, package_ids
+from rimkit import env as rwenv
+from rimkit.modprofile import CONFIG, Profile, installed_mods, package_id, package_ids
 
 ExtraMod = "author.extra"
 SOURCE_DIRS = ("Source", "src", "Sources")

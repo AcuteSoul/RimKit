@@ -16,9 +16,9 @@ from pathlib import Path
 import re
 import subprocess
 
-import rwenv
+from rimkit import env as rwenv
 
-KIT = Path(__file__).resolve().parent.parent
+KIT = Path(__file__).resolve().parents[2]
 PROJECT = KIT / "metadata/Index.csproj"
 BINARY = KIT / "metadata/bin/Release/net8.0/Index.dll"
 TYPE_SCHEMA = 2
