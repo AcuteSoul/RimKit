@@ -262,7 +262,10 @@ class JsonContractTests(JsonFixture):
         defs = self.write(self.mod / "Defs/Thing.xml",
                           "<Defs><ThingDef><defName>Fixture</defName></ThingDef></Defs>\n")
         report = self.report("rwcheck", "--json", "def", defs, status="checked")
-        self.assert_levels(report, "syntax_valid", "references_valid")
+        # No game DLL metadata in this fixture: tags are checked against the corpus only.
+        self.assert_levels(report, "syntax_valid")
+        self.assertEqual(report["schema_source"], "corpus_tags")
+        self.assertTrue(any("corpus tag heuristic" in item for item in report["unknowns"]))
         patch_file = self.write("patch.xml", "<Patch><Operation Class='PatchOperationTest'>"
                                 "<xpath>/Defs/ThingDef</xpath></Operation></Patch>")
         self.assert_levels(self.report("rwcheck", "--json", "patch", patch_file, status="checked"),

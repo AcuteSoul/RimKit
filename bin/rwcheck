@@ -3,7 +3,8 @@
 
   rwcheck cs <file.cs|dir> [--with-source PKG]  compile against Assembly-CSharp, Unity, Harmony
                                      (+ DLLs of mod PKG; --extra = --with-source author.extra)
-  rwcheck def <file.xml>             Defs file: well-formed, known tags, ParentName/refs exist
+  rwcheck def <file.xml>             Defs file: well-formed, fields exist on the Def class (DLL
+                                     metadata, base chain, nested types), ParentName/refs exist
   rwcheck patch <file.xml>           Check common operations and XPath against raw Def XML
   rwcheck csproj <Source/x.csproj>   build an existing mod project
   rwcheck mod <ModDir>               About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
@@ -12,7 +13,10 @@ Default XML corpus: Core + DLCs + source packages (rwsources.py; ExtraMod by def
 --profile PATH before the subcommand) to check the installed mods in that load
 order. Use --json for structured diagnostics and evidence. For patch history
 across a selected profile, add --history to replay installed patch files before
-the input. This models supported operations on raw Defs before inheritance.
+the input. This models supported operations on raw Defs before inheritance; an
+XPath that only matches after ParentName inheritance is reported with the parent
+to patch instead. Without .NET or the game DLL, `def` falls back to checking tags
+against the corpus and does not claim references_valid.
 """
 import glob, os, re, subprocess, sys, tempfile, shutil
 import contextlib
@@ -26,6 +30,8 @@ from lxml import etree
 from rwprofile import Profile, mod_assembly, read_xml
 import rwenv
 import rwsources
+import rwschema
+import rwtypeindex
 from rwjson import emit, envelope, error, file_hash, profile_provenance, provenance, sha256, with_evidence, with_levels
 
 ENV = rwenv.environment()
@@ -286,25 +292,81 @@ def parse(path):
     try: return read_xml(path)
     except Exception as e: fail(f"xml not well-formed: {str(e)[:100]}")
 
+_schema = []
+def_unknowns = []
+def_schema_source = None
+def def_schema():
+    """rwschema.DefSchema over Assembly-CSharp, source packages and the profile's mod DLLs, or None."""
+    if _schema:
+        return _schema[0]
+    skip = {"0harmony.dll", "assembly-csharp.dll"}
+    dlls = [ENV.managed_dir / "Assembly-CSharp.dll"]
+    if profile is not None:
+        for pid in profile.order:
+            dlls += profile.resolve(pid).files("Assemblies", "*.dll", profile.release, profile.active)
+    dlls += [path for package in rwsources.resolve(config=source_config) for path in package.assemblies]
+    indexes, seen = [], set()
+    for dll in dlls:
+        key = os.path.realpath(dll)
+        if key in seen or (indexes and Path(dll).name.casefold() in skip):
+            continue
+        seen.add(key)
+        try:
+            indexes.append(rwtypeindex.load(dll))
+        except rwtypeindex.IndexUnavailable as exc:
+            if not indexes:  # no game metadata: the schema check is not possible
+                def_unknowns.append(f"Def fields not checked against DLL metadata ({exc}); "
+                                    "corpus tag heuristic used")
+                _schema.append(None)
+                return None
+            def_unknowns.append(f"not indexed, its Def classes and fields are unknown: {exc}")
+    _schema.append(rwschema.DefSchema(rwtypeindex.TypeIndex(indexes)))
+    return _schema[0]
+
 def cmd_def(args):
+    global def_schema_source
     root = parse(args[0])
     if root.tag != "Defs": fail("root element must be <Defs>")
     g = game_data(); errs = []
     if json_output and not g["checked_sources"]:
         fail("no Def XML corpus was available", "source_missing")
     own = {el.get("Name") for el in root if el.get("Name")} | {el.findtext("defName") for el in root}
-    for el in root.iter():
-        if isinstance(el.tag, str) and el.tag not in g["tags"] and el.tag != "Defs":
-            errs.append(f"unknown tag <{el.tag}> (never seen in game or source-package defs)")
+    schema = def_schema()
+    def_schema_source = "pe_metadata" if schema is not None else "corpus_tags"
+    if schema is None:
+        for el in root.iter():
+            if isinstance(el.tag, str) and el.tag not in g["tags"] and el.tag != "Defs":
+                errs.append(f"unknown tag <{el.tag}> (never seen in game or source-package defs)")
+    corpus_fields = {(el.tag, child.tag) for el in g["merged"] if isinstance(el.tag, str)
+                     for child in el if isinstance(child.tag, str)} if schema is not None else set()
+    parents = {el.get("Name"): el for el in g["merged"] if isinstance(el.tag, str) and el.get("Name")}
+    parents.update({el.get("Name"): el for el in root if isinstance(el.tag, str) and el.get("Name")})
     for el in root:
         if not isinstance(el.tag, str): continue
+        if schema is not None:
+            problems, unknown = schema.check(el, corpus_fields)
+            errs += problems
+            def_unknowns.extend(unknown)
         p = el.get("ParentName")
         if p and p not in g["names"] and p not in own: errs.append(f"ParentName '{p}' not found")
+        seen, current = [], el
+        while current is not None and current.get("ParentName"):
+            name = current.get("ParentName")
+            if name in seen:
+                errs.append(f"{rwschema.describe(el)}: ParentName cycle {' -> '.join([*seen, name])}")
+                break
+            seen.append(name)
+            current = parents.get(name)
+            if current is not None and current.tag != el.tag and not (current.get("Class") or el.get("Class")):
+                print(f"warn {rwschema.describe(el)}: parent {name!r} is <{current.tag}>, not <{el.tag}>")
         if el.tag.endswith("Def") and el.get("Abstract") != "True" and el.find("defName") is None:
             errs.append(f"<{el.tag}> without defName")
     for e in dict.fromkeys(errs): print(e)
-    if errs: fail(f"{len(errs)} problem(s). Look up real tags: rg '<tagname>' in Data/Core/Defs")
-    print("OK defs")
+    if errs:
+        fail(f"{len(errs)} problem(s). Look up real fields: rwfind ThingDef.part"
+             if schema is not None else
+             f"{len(errs)} problem(s). Look up real tags: rg '<tagname>' in Data/Core/Defs")
+    print(f"OK defs ({'fields checked against DLL metadata' if schema is not None else 'tags checked against corpus only'})")
 
 class CheckIncomplete(ValueError):
     pass
@@ -560,7 +622,9 @@ def apply_static(operation, data, visit, select, replacements):
         matched = bool(nodes)
         if kind != "Conditional":
             if not matched:
-                raise ValueError(f"XPath matches nothing in raw Defs: {xpath}")
+                hint = rwschema.inherited_hint(tree, xpath)
+                raise ValueError(f"XPath matches nothing in raw Defs: {xpath}"
+                                 + (f"; {hint}" if hint else ""))
             if kind != "Test":
                 mutate_static(kind, operation, nodes, replacements)
             return
@@ -807,14 +871,16 @@ def json_static_check(command, args):
     row = with_evidence({"output": output.getvalue()}, origin)
     refs = command in {"def", "patch"}
     levels = ["syntax_valid"]
-    if refs:
+    if refs and not (command == "def" and def_schema_source != "pe_metadata"):
         levels.append("references_valid")
     history = patch_history.report() if command == "patch" else {}
     ids = [row["evidence_id"], *(item["evidence_id"] for item in history.get("patch_history", []))]
     return emit(with_levels(envelope(
         json_operation, "checked", results=[row], evidence=ids,
         warnings=[line for line in output.getvalue().splitlines() if line.startswith("warn ")],
-        syntax_valid=True, references_valid=True if refs else None, compiled=None,
+        unknowns=list(dict.fromkeys(def_unknowns)),
+        **({"schema_source": def_schema_source} if command == "def" else {}),
+        syntax_valid=True, references_valid=("references_valid" in levels) if refs else None, compiled=None,
         checked_sources=_data.get("checked_sources", []), **history), *levels))
 
 

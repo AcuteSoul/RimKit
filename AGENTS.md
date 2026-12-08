@@ -23,7 +23,7 @@ writing. Match the type to the DLL selected by the test profile.
 - `rwfind -d defName`  real Def XML.   `rwfind -t tag`  real usages of an XML tag.
 - `rwfind -s 'text'`  grep game C# and source-package C#.   `rwfind -f part`  find type names.
 - `rwcheck cs file.cs [--with-source PKG]`  compile against the real game DLLs (+ that mod's DLLs; `--extra` = `--with-source author.extra`).
-- `rwcheck def file.xml`  `rwcheck patch file.xml`  check defs / patches against game data.
+- `rwcheck def file.xml`  `rwcheck patch file.xml`  check defs / patches against game data. `def` checks every field against the Def class in the DLL (base chain, `<li Class=>`, nested types) and suggests the closest field; `patch` tells you when an XPath only matches after ParentName inheritance and which parent to patch.
 - `rwcheck mod ModDir`  About.xml, LoadFolders, duplicate defNames, texPaths. Run before `rwtest`.
 - `rwtest ModDir`  load the mod in an isolated headless game (own savedata, own log), then triage. Needs RimWorld closed. Checks a startup smoke; add `--ready TEXT` for an explicit marker. For named assertions use `--pickle FILTER --expect NAME`.
 - `rwlog [LOG]`  group errors in Player.log with category and NEXT step. `--show G1` full stack, `--diff OLD NEW`, `--grep Word`. Clean log is not proof it works.
