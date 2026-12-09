@@ -7,7 +7,7 @@ isolated startup tests, log triage, templates, a read-only MCP server and an
 optional OpenCode agent (`rimmod`) for a local llama.cpp model.
 
 This branch supports **RimWorld 1.6 only**: `net472`, Harmony 2, the Unity
-game assemblies, ExtraMod 1.6 and Pickle 1.6. It runs on **Linux and Windows**.
+game assemblies and Pickle 1.6. It runs on **Linux and Windows**.
 
 RimKit does not include RimWorld, game assemblies, Workshop mods, saves or
 decompiled game source. It reads them from your installation.
@@ -108,7 +108,7 @@ that the commands above do not need. It is offered only through the agent
 | ripgrep (`rg`) | `rimkit find -s`, `rimkit find --in`, `rimkit trace` |
 | .NET SDK 8+ | `rimkit check cs`, `rimkit find --signature`, `rimkit build` |
 | `ilspycmd` 8.2 | `rimkit decomp`, `rimkit find --dll` |
-| RimWorld 1.6 (+ DLC, ExtraMod 1.6 as needed) | every profile lookup and game check |
+| RimWorld 1.6 (+ DLC and mods as needed) | every profile lookup and game check |
 | Pickle 1.6 runtime | optional, named in-game scenarios |
 | OpenCode CLI + llama.cpp server | optional, the `rimmod` agent |
 
@@ -127,7 +127,7 @@ RimKit. All are optional when the defaults find your installation.
 | `RIMWORLD_DATA` | Linux `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios`, Windows `%USERPROFILE%/AppData/LocalLow/…` | user data: `Config`, `Saves`, `Player.log` |
 | `RIMWORLD_MODSCONFIG` | `$RIMWORLD_DATA/Config/ModsConfig.xml` | selected load order / profile |
 | `RIMKIT_DECOMP` | `$RIMKIT_ROOT/decomp/Assembly-CSharp` | decompiled game C# (`rimkit decomp`); old name `RIMWORLD_DECOMP` still read |
-| `RIMKIT_SOURCE_PACKAGES` | `author.extra` | mods whose `Source/` and Defs `rimkit find` searches |
+| `RIMKIT_SOURCE_PACKAGES` | `source_packages` in `templates/catalog.json` | mods whose `Source/` and Defs `rimkit find` searches |
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
 | `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`/tmp/opencode/rimkit` under `rimcode`, OpenCode's sandbox) | generated indexes and reports |
 | `RIMKIT_MCP_TOOLSET` | `lookup` | MCP tools offered: `lookup`, `work` (+ build/stage/test), `full` |
@@ -235,7 +235,7 @@ people are in Russian.
 | [docs/setup.md](docs/setup.md) | dependencies, OpenCode, paths, smoke checks | en |
 | [docs/templates.md](docs/templates.md) | templates and their checks | en |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | common failures | en |
-| [docs/game-modding.md](docs/game-modding.md) | RimWorld/ExtraMod modding guide | ru |
+| [docs/game-modding.md](docs/game-modding.md) | RimWorld modding guide | ru |
 | [docs/decompilation.md](docs/decompilation.md) | decompiled snapshot and API lookup | ru |
 | [acceptance/README.md](acceptance/README.md) | in-game fixtures | ru |
 | [docs/architecture.md](docs/architecture.md) | which component owns which responsibility | en |
