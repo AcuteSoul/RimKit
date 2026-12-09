@@ -22,8 +22,8 @@ DLLs (bin/rwtypeindex.py, cached by SHA-256). Without .NET or the DLL they fall
 back to the decompiled text and say so ("lookup": "source_text").
 
 Source packages (bin/rwsources.py): mods whose Source/, Defs/ and DLLs are read
-like the game's. Default ExtraMod (author.extra) when active; RIMKIT_SOURCE_PACKAGES
-replaces the list; --with-source PKG adds one; --extra = --with-source author.extra.
+like the game's. None by default; RIMKIT_SOURCE_PACKAGES sets the list
+(comma separated); --with-source PKG adds one for a single call.
 
 Decompiled game source: `rimkit decomp` writes it to decomp/Assembly-CSharp (or RIMKIT_DECOMP).
 """
@@ -44,7 +44,7 @@ GAME = str(ENV.game)
 KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 DECOMP = str(rwenv.decomp_dir())
 # Filled by configure_sources() from rwsources: the decompiled game plus the
-# Source/ and Defs/ folders of the configured source packages (ExtraMod by default).
+# Source/ and Defs/ folders of the configured source packages (none by default).
 PACKAGES = []
 CS_ROOTS = [DECOMP]
 DEF_ROOTS = glob.glob(GAME + "/Data/*/Defs")

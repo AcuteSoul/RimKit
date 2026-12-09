@@ -76,24 +76,6 @@ def xml_route(template, version, config, mods):
         for name in template.get("core_defs", [])
     ]
     dependencies = {"mods": mods, "mods_config": str(config), "game_build": profile.build}
-    if "author.extra" in mods:
-        selected = {}
-        for package, filename in (("author.extra", "Extra.dll"), ("brrainz.harmony", "0Harmony.dll")):
-            mod = profile.resolve(package)
-            matches = [
-                str(path) for path in mod.files("Assemblies", filename, profile.release, profile.active)
-                if path.name == filename
-            ]
-            if len(matches) != 1:
-                raise ValueError(f"{package}: expected one selected {filename}, found {len(matches)}")
-            selected[filename] = matches[0]
-        dependencies["selected_dlls"] = selected
-        commands.extend([
-            {"argv": ["rimkit", "find", "--in", "author.extra", "-s", "class RaceGroupDef"],
-             "env": {"RIMWORLD_MODSCONFIG": str(config)}},
-            {"argv": ["rimkit", "find", "--in", "ludeon.rimworld.anomaly", "-d", "Gorehulk"],
-             "env": {"RIMWORLD_MODSCONFIG": str(config)}},
-        ])
     commands.append({"argv": ["rimkit", "check", "--profile", str(config), template["xml"], "{source}"]})
     return dependencies, commands
 

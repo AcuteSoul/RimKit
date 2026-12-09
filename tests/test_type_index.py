@@ -60,7 +60,7 @@ GAME_TYPES = [
      "fields": [], "properties": [], "methods": [], "events": []},
 ]
 
-ExtraMod_TYPES = [
+EXTRA_TYPES = [
     {"name": "extra.Hediff_PartBase", "namespace": "extra", "short_name": "Hediff_PartBase",
      "kind": "class", "access": "public", "base_type": "Verse.Thing", "metadata_token": 0x02000002,
      "fields": [{"name": "size", "field_type": "System.Single", "access": "public",
@@ -138,12 +138,13 @@ class TypeIndexToolTests(unittest.TestCase):
                          ["public abstract string Label { get; }"])
 
     def test_type_from_source_package_assembly(self):
-        extra = self.add_mod("author.extra", "Mods/ExtraMod")
+        extra = self.add_mod("author.extra", "Mods/Extra")
         (extra / "1.6/Assemblies").mkdir(parents=True)
         dll = extra / "1.6/Assemblies/Extra.dll"
-        dll.write_bytes(b"fixture ExtraMod")
-        self.write_index(dll, ExtraMod_TYPES)
+        dll.write_bytes(b"fixture Extra")
+        self.write_index(dll, EXTRA_TYPES)
         self.activate("author.extra")
+        self.env["RIMKIT_SOURCE_PACKAGES"] = "author.extra"
         report = self.report("Hediff_PartBase.size")
         self.assertEqual(report["status"], "found", report)
         row = report["results"][0]
@@ -152,7 +153,7 @@ class TypeIndexToolTests(unittest.TestCase):
         self.assertEqual(row["signature"], "public float size")
         chain = self.report("Hediff_PartBase")["results"][0]["chain"]
         self.assertEqual(chain, ["extra.Hediff_PartBase", "Verse.Thing", "Verse.Entity", "System.Object"])
-        # Inactive default package: its DLL is not indexed.
+        # Inactive configured package: its DLL is not indexed.
         self.activate()
         self.assertEqual(self.report("Hediff_PartBase")["status"], "not_found")
 

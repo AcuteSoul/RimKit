@@ -256,7 +256,7 @@ def compiler_inputs(items, pins):
 def forbidden_name(name, pins):
     lower = name.casefold()
     return lower in {p.casefold() for p in pins} or lower in INCOMPATIBLE_DLLS or lower in {
-        "assembly-csharp.dll", "extra.dll", "unityengine.dll", "0harmony.dll", "harmonylib.dll",
+        "assembly-csharp.dll", "unityengine.dll", "0harmony.dll", "harmonylib.dll",
         "harmonymod.dll", "harmonymod.runtimeil.dll", "rimworld.dll"
     } or lower.startswith(("unityengine.", "assembly-csharp-", "0harmony.", "harmonymod."))
 
@@ -511,7 +511,7 @@ def lock_main(argv):
     parser.add_argument("--output", required=True, type=Path, help="lock file to write")
     parser.add_argument("--version", default=GAME_VERSION, help=f"RimWorld version (only {GAME_VERSION})")
     parser.add_argument("--mod", action="append", default=[], metavar="PACKAGE[=File.dll]",
-                        help="also pin DLLs of an active mod, e.g. author.extra=Extra.dll")
+                        help="also pin DLLs of an active mod, e.g. author.othermod=Other.dll")
     parser.add_argument("--relative", action="store_true",
                         help="store DLL paths relative to the lock file")
     args = parser.parse_args(argv)

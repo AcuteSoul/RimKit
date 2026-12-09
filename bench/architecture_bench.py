@@ -35,14 +35,6 @@ TASKS = {
         "Verify the patch against the selected profile.",
         "mods/MetalsCompatPatch/Masonry/Patches/Metals_Digging.xml",
     ),
-    "extra": (
-        "mods/AnomalyCompat", "NeedInterval",
-        "In the existing AnomalyCompat, explicitly select the zero-argument overload of the "
-        "ExtraMod method already patched to pause need updates on the holding platform. Confirm the "
-        "installed DLL target before editing. Preserve the prefix and behavior for all pawns. "
-        "Compile the existing project.",
-        "mods/AnomalyCompat/Source/Compatibility.cs",
-    ),
 }
 
 
@@ -67,8 +59,7 @@ def independent_checks(name, changed, expected, tree, transcript, env, base):
     modified_path = tree / expected
     if (changed and changed != [expected]) or not modified_path.is_file() or modified_path.is_symlink():
         return result
-    check = ["patch", expected] if name == "masonry" else [
-        "csproj", "mods/AnomalyCompat/Source/AnomalyCompat.csproj"]
+    check = ["patch", expected]
     try:
         proc = subprocess.run([KIT / "bin/rwcheck", *check], cwd=tree, env=env,
                               capture_output=True, text=True, timeout=120)
@@ -76,13 +67,13 @@ def independent_checks(name, changed, expected, tree, transcript, env, base):
         (tree.parent / "rwcheck.log").write_text("Independent rwcheck exceeded 120 seconds.\n")
         return result
     (tree.parent / "rwcheck.log").write_text(proc.stdout + proc.stderr)
-    result["build" if name == "extra" else "xml"] = proc.returncode == 0 and "UNCHECKED" not in proc.stdout
+    result["xml"] = proc.returncode == 0 and "UNCHECKED" not in proc.stdout
     if not changed:
         return result
 
     original = git("show", f"{base}:{expected}")
     modified = modified_path.read_text()
-    if name == "masonry":
+    if name == "masonry":  # the only editing task
         def parse(xml):
             return etree.fromstring(xml.encode(), etree.XMLParser(remove_blank_text=True))
         wanted = parse(original)
@@ -95,11 +86,6 @@ def independent_checks(name, changed, expected, tree, transcript, env, base):
             result["accepted"] = result["xml"] and etree.tostring(wanted) == etree.tostring(parse(modified))
         except etree.XMLSyntaxError:
             pass
-    else:
-        annotation = r"typeof\(Need_Sex\),\s*nameof\(Need_Sex\.NeedInterval\)"
-        overload = r",\s*new\s+(?:System\.)?Type\[\s*\]\s*\{\s*\}"
-        restored, count = re.subn(f"({annotation}){overload}", r"\1", modified)
-        result["accepted"] = result["build"] and count == 1 and restored == original
     return result
 
 

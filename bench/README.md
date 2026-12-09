@@ -22,8 +22,7 @@ python3 -I bench/agent_bench.py iq3s-mtp-agent 2 480
 `architecture_bench.py` сравнивает обычный запуск `rimmod` с режимом
 `rimcode patch`. Обе попытки получают одинаковое задание, модель, профиль,
 ревизию кода и лимит времени. Для каждой попытки создаётся отдельный Git
-worktree. Задания проверяют перегрузку резерваций, XPath добычи Masonry и
-существующий Harmony-патч ExtraMod.
+worktree. Задания проверяют перегрузку резерваций и XPath добычи Masonry.
 
 ```sh
 python3 -I bench/architecture_bench.py --model llama/qwen38-27b \

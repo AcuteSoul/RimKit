@@ -13,7 +13,7 @@ generated indexes outside this repository.
 | ripgrep (`rg`) | `rimkit find -s`, `rimkit find --in`, `rimkit trace` | must be on `PATH` |
 | .NET SDK 8+ | `rimkit check cs/csproj`, `rimkit find --signature`, `rwpeindex.py`, `rimkit build` | found via `RIMKIT_DOTNET`, then `~/.dotnet/dotnet`, then `dotnet` on `PATH`; `rimkit build --dotnet` overrides |
 | `ilspycmd` 8.2 | `rimkit find --dll`, decompiled snapshot | `RIMKIT_ILSPYCMD`, then `~/.dotnet/tools/ilspycmd`, then `PATH`; see [decompilation.md](decompilation.md) |
-| RimWorld 1.6 (+ DLC, ExtraMod 1.6) | every game/profile lookup and check | external, never committed |
+| RimWorld 1.6 (+ DLC and mods as needed) | every game/profile lookup and check | external, never committed |
 | Pickle 1.6 runtime (`RimWorks.Pickle.dll`) | named scenarios in `rimkit test`/`rimkit accept` | optional |
 | OpenCode CLI | `bin/rimcode`, benchmarks | optional, see below |
 | llama.cpp `llama-server` (OpenAI-compatible) | the `rimmod` agent | optional, `http://127.0.0.1:8080/v1` |
@@ -128,7 +128,7 @@ the lock yourself; `--profile` is only needed for another ModsConfig.xml:
 
 ```sh
 rimkit lock --output references.json [--profile ModsConfig.xml] \
-    [--mod author.extra=Extra.dll] [--relative]
+    [--mod author.othermod=Other.dll] [--relative]
 rimkit build Source/MyMod.csproj --references references.json --stage STAGEDIR
 ```
 
@@ -167,5 +167,5 @@ Pickle runtime is optional external runtime evidence; the index and context-pack
 it.
 
 For local examples, use the active profile and installed local Mods; add the
-Workshop root and source-package `Source/` folders (`rimkit find --context author.extra`) explicitly when needed. Generated
+Workshop root and source-package `Source/` folders (`rimkit find --context PACKAGE`) explicitly when needed. Generated
 Indexes and reports belong under `$RIMKIT_SCRATCH`.

@@ -3,9 +3,8 @@
 ``rwfind`` searches their ``Source/`` folders and Defs next to the decompiled
 game, and ``rimkit check cs`` compiles against their assemblies.  No mod is special
 in code: the default list is ``source_packages`` in ``templates/catalog.json``
-(ExtraMod, ``author.extra``), ``RIMKIT_SOURCE_PACKAGES`` replaces it (comma
-separated, empty for none), and ``--with-source PKG`` adds one for a single
-call.  ``--extra`` is an alias for ``--with-source author.extra``.
+(empty), ``RIMKIT_SOURCE_PACKAGES`` replaces it (comma separated), and
+``--with-source PKG`` adds one for a single call.
 
 A package is found by ``packageId`` in the installed mods (``Data``, ``Mods``
 and Workshop), and its load folders are evaluated for the selected profile.
@@ -24,7 +23,6 @@ from lxml import etree
 from rimkit import env as rwenv
 from rimkit.modprofile import CONFIG, Profile, installed_mods, package_id, package_ids
 
-ExtraMod = "author.extra"
 SOURCE_DIRS = ("Source", "src", "Sources")
 
 
@@ -56,13 +54,11 @@ def defaults():
 
 
 def split_args(args):
-    """Remove --with-source PKG / --extra from ARGS; return (rest, explicit ids)."""
+    """Remove --with-source PKG from ARGS; return (rest, explicit ids)."""
     rest, explicit = [], []
     items = iter(args)
     for arg in items:
-        if arg == "--extra":
-            explicit.append(ExtraMod)
-        elif arg == "--with-source":
+        if arg == "--with-source":
             value = next(items, None)
             if not value or value.startswith("-"):
                 raise ValueError("--with-source requires a packageId")

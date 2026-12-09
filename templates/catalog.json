@@ -14,7 +14,7 @@
       ]
     }
   },
-  "source_packages": ["author.extra"],
+  "source_packages": [],
   "templates": {
     "thing-comp": {
       "file": "comp.cs",
@@ -66,14 +66,6 @@
       "core_defs": ["Steel", "ResourceBase"],
       "adapt": {"market_value": "3.0", "stack_limit": "150"},
       "checks": ["Check each XPath against raw Def XML. Match an abstract parent by @Name when replacing an inherited value."]
-    },
-    "extra-racegroup": {
-      "file": "extra_racegroup.xml",
-      "versions": ["1.6"],
-      "xml": "def",
-      "mods": ["brrainz.harmony", "ludeon.rimworld.anomaly", "author.extra"],
-      "adapt": {"prefix": "LocalAnomalyCompat"},
-      "checks": ["Verify the RaceGroupDef fields and part Def identifiers against the selected ExtraMod source and Defs. The sample raceNames belong to Anomaly. Look up replacement races in the selected profile."]
     },
     "patch-add-if-missing": {
       "file": "patch_add_if_missing.xml",

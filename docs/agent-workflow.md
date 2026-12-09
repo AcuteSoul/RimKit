@@ -240,7 +240,7 @@ apply or rollback. The CLI workflow remains the fallback.
 ## Supported profile
 
 This branch supports RimWorld 1.6 only: `net472`, Harmony 2, Unity game
-assemblies, ExtraMod 1.6 and Pickle 1.6. Future engine migrations are outside this
+assemblies and Pickle 1.6. Future engine migrations are outside this
 workflow.
 
 ## End-to-end local walkthrough

@@ -42,7 +42,7 @@ Report: files changed, commands and their results, and what was NOT tested in ga
 - Do not tick-loop over all pawns/defs. Use `CompTickRare`, cached lists, or events.
 - Target `net472`; avoid modern runtime APIs.
 - Do not edit Core, Workshop mods, other mods or the game. Never delete files you did not create.
-- ExtraMod: read its real 1.6 source and Defs with `rimkit find` before changing behavior; `rimkit check cs FILE --extra`. Anatomy, availability and job choice are separate layers.
+- Another mod's types: read its real 1.6 source and Defs with `rimkit find --in MOD` before changing behavior; `rimkit check cs DIR --with-source PKG`.
 
 ## Optional strict layer
 Typed plans, allowlist, apply with backup and receipts (`rimplan.py`, `rimallow.py`, `rimapply.py`, `rimreceipt.py`) are a separate layer for whoever needs them: agent `rimmod-strict`, MCP toolset `full`, [docs/agent-workflow.md](docs/agent-workflow.md). Not part of the usual way. This branch supports RimWorld 1.6 only.

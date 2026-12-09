@@ -1,14 +1,14 @@
 """rimkit check: mechanical checks for RimWorld 1.6 mod code. Exit 0 = pass, 1 = fail.
 
   rimkit check cs <file.cs|dir> [--with-source PKG]  compile against Assembly-CSharp, Unity, Harmony
-                                      (+ DLLs of mod PKG; --extra = --with-source author.extra)
+                                      (+ DLLs of the installed mod PKG)
   rimkit check def <file.xml>         Defs file: well-formed, fields exist on the Def class (DLL
                                       metadata, base chain, nested types), ParentName/refs exist
   rimkit check patch <file.xml>       Check common operations and XPath against raw Def XML
   rimkit check csproj <x.csproj>      build an existing mod project
   rimkit check mod <ModDir>           About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
 
-Default XML corpus: Core + DLCs + source packages (lib/rimkit/sources.py; ExtraMod by default). Set RIMWORLD_MODSCONFIG (or use
+Default XML corpus: Core + DLCs + source packages (lib/rimkit/sources.py; none by default). Set RIMWORLD_MODSCONFIG (or use
 --profile PATH before the subcommand) to check the installed mods in that load
 order. Use --json for structured diagnostics and evidence. For patch history
 across a selected profile, add --history to replay installed patch files before

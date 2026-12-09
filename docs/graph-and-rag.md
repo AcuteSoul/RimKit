@@ -22,7 +22,7 @@ exact Def/field, graph edge, XML history, local source example, then bounded
 decompiled text.
 
 Local-example roots are the selected active profile, installed local Mods,
-explicit Workshop content and ExtraMod 1.6 source when available. Manifests carry
+explicit Workshop content and configured source packages when available. Manifests carry
 absolute paths and SHA-256 values. Duplicate `defName` values are ambiguous;
 missing class information is unchecked; unresolved IL targets remain
 unresolved. Pickle remains external runtime evidence.

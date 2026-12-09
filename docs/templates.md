@@ -28,7 +28,6 @@ ModsConfig.xml unless you pass `--mods-config`.
 | `patch-replace` | `patch_replace.xml` | `PatchOperationReplace` |
 | `patch-add-if-missing` | `patch_add_if_missing.xml` | `PatchOperationConditional` |
 | `patch-optional-mod` | `patch_optional_mod.xml` | `PatchOperationFindMod` |
-| `extra-racegroup` | `extra_racegroup.xml` | ExtraMod `RaceGroupDef` |
 | `translation-keyed` | `lang_keyed.xml` | `Languages/*/Keyed` strings for C# |
 | `translation-definjected` | `lang_definjected.xml` | `Languages/*/DefInjected` for Def text |
 

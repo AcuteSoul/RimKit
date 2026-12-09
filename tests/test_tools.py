@@ -429,8 +429,9 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         return mod
 
     def test_rwfind_json_labels_source_package_provenance(self):
-        # ExtraMod is only the default entry of the source package list: found by
-        # packageId in the active profile, here installed from the Workshop.
+        # A configured source package is found by packageId in the active
+        # profile, here installed from the Workshop.
+        self.env["RIMKIT_SOURCE_PACKAGES"] = "author.extra"
         workshop = self.root / "steam/workshop/content/294100"
         workshop.mkdir(parents=True)
         self.game, game = workshop, self.game
@@ -454,8 +455,8 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.activate()
         result = self.tool("rwfind", "--json", "ExtraOnly", RIMWORLD_DECOMP=self.root / "absent")
         self.assertEqual(json.loads(result.stdout)["status"], "source_missing")
-        # --extra is an alias for --with-source author.extra and warns when inactive.
-        result = self.tool("rwfind", "--json", "--extra", "ExtraOnly",
+        # --with-source uses an inactive package too, with a warning.
+        result = self.tool("rwfind", "--json", "--with-source", "author.extra", "ExtraOnly",
                            RIMWORLD_DECOMP=self.root / "absent")
         report = json.loads(result.stdout)
         self.assertEqual(report["status"], "found")
@@ -486,13 +487,13 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         report = json.loads(missing.stdout)
         self.assertEqual(report["status"], "source_missing")
         self.assertIn("not.installed is not installed", report["warnings"][0])
-        mod = self.add_source_package("author.extra", "Mods/ExtraMod-Fork", "ExtraOnly")
+        mod = self.add_source_package("author.extra", "Mods/Extra-Fork", "ExtraOnly")
         self.activate("author.extra")
-        empty = json.loads(self.tool("rwcheck", "--json", "cs", source, "--extra").stdout)
+        empty = json.loads(self.tool("rwcheck", "--json", "cs", source, "--with-source", "author.extra").stdout)
         self.assertIn("author.extra has no assemblies", empty["warnings"][0])
         (mod / "1.6/Assemblies").mkdir()
         (mod / "1.6/Assemblies/Extra.dll").write_bytes(b"fixture")
-        found = json.loads(self.tool("rwcheck", "--json", "cs", source, "--extra").stdout)
+        found = json.loads(self.tool("rwcheck", "--json", "cs", source, "--with-source", "author.extra").stdout)
         # Fixture game has no Managed DLLs; the package DLL is resolved, the game ones are missing.
         self.assertEqual(found["status"], "source_missing")
         self.assertNotIn("Extra.dll", found["warnings"][0])

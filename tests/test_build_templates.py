@@ -332,7 +332,7 @@ class SupportedVersionTests(unittest.TestCase):
 
     def test_templates_reject_unsupported_version_before_routing(self):
         folder = temporary(self)
-        for task in ("harmony-postfix", "extra-racegroup"):
+        for task in ("harmony-postfix", "patch-replace"):
             with self.subTest(task=task):
                 result = invoke([sys.executable, BIN / "rwtemplates.py", task, "--version", "1.7"], folder)
                 self.assertEqual(result.returncode, 1)
@@ -399,7 +399,7 @@ class RoutingTests(unittest.TestCase):
                     self.assertEqual(report["required_checks"][-1]["argv"][:2], ["rimkit", "build"])
                     self.assertEqual(set(report["dependencies"]["dlls"]), set(CATALOG["profiles"]["1.6"]["dlls"]))
 
-    def test_adapts_comp_patch_and_extra(self):
+    def test_adapts_comp_and_patch(self):
         result = self.route("comp.cs", "--references", self.lock, "--set", "prefix=Fixture", "--set", "component=Beacon")
         self.assertEqual(result.returncode, 0, result.stderr)
         content = json.loads(result.stdout)["content"]
@@ -413,14 +413,6 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(root.findtext("./Operation/value/MarketValue"), "4.25")
         self.assertEqual(root.findall("./Operation")[1].findtext("./value/stackLimit"), "150")
 
-        result = self.route("extra_racegroup.xml", "--mods-config", self.config, "--set", "prefix=Fixture")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertIn("author.extra", report["dependencies"]["mods"])
-        self.assertEqual(report["dependencies"]["selected_dlls"]["Extra.dll"], str(self.extra / "1.6/Assemblies/Extra.dll"))
-        root = ElementTree.fromstring(report["content"])
-        self.assertEqual(root.find("./extra.RaceGroupDef").get("Name"), "Fixture_Base")
-        self.assertEqual(root.findall("./extra.RaceGroupDef")[1].get("ParentName"), "Fixture_Base")
 
     def test_rejects_missing_or_mismatched_dependencies(self):
         with self.subTest(case="no C# lock"):
@@ -430,15 +422,11 @@ class RoutingTests(unittest.TestCase):
             (self.folder / "Assembly-CSharp.dll").write_bytes(b"other")
             result = self.route("thing-comp", "--references", self.lock)
             self.assertIn("SHA-256 mismatch", result.stderr)
-        with self.subTest(case="inactive ExtraMod"):
-            self.write_config(package for package in self.packages if package != "author.extra")
-            result = self.route("extra-racegroup", "--mods-config", self.config)
-            self.assertIn("inactive required mods: author.extra", result.stderr)
-        with self.subTest(case="missing selected ExtraMod assembly"):
-            self.write_config(self.packages)
-            (self.extra / "1.6/Assemblies/Extra.dll").unlink()
-            result = self.route("extra-racegroup", "--mods-config", self.config)
-            self.assertIn("expected one selected Extra.dll, found 0", result.stderr)
+        with self.subTest(case="inactive Harmony"):
+            (self.folder / "Assembly-CSharp.dll").write_bytes(b"Assembly-CSharp.dll")
+            self.write_config(package for package in self.packages if package != "brrainz.harmony")
+            result = self.route("harmony-postfix", "--references", self.lock, "--mods-config", self.config)
+            self.assertIn("inactive required mods: brrainz.harmony", result.stderr)
         with self.subTest(case="wrong game version"):
             self.write_config(self.packages, version="1.5")
             result = self.route("patch-replace", "--mods-config", self.config)

@@ -35,14 +35,11 @@ TASKS = [
    "Write C# (namespace BenchMod): StatPart_GoldBonus, a StatPart that multiplies the stat value by 1.1 if the Thing was made from Gold, with an explanation string."),
   ("cs_settings", "Settings.cs", "cs",
    "Write C# (namespace BenchMod): a ModSettings class with a float multiplier (default 1) and a Mod subclass drawing a slider for it in DoSettingsWindowContents, with a settings category name."),
-  ("cs_extra", "ExtraPatch.cs", "cs-extra",
-   "Write C# (namespace BenchMod) with a Harmony Postfix on an ExtraMod method of your choice that you find in the ExtraMod source: pick a real method that returns bool "
-   "(for example one in PawnExtensions or xxx helper) and log its result with Log.Message. Must compile with --extra."),
 ]
 
 def verdict(kind, path, d):
     if not os.path.isfile(path): return False, "no file written"
-    args = {"def": ["def"], "patch": ["patch"], "cs": ["cs"], "cs-extra": ["cs"]}[kind] + [path] + (["--extra"] if kind == "cs-extra" else [])
+    args = {"def": ["def"], "patch": ["patch"], "cs": ["cs"]}[kind] + [path]
     p = subprocess.run([f"{KIT}/bin/rwcheck", *args], capture_output=True, text=True, timeout=300)
     out = (p.stdout + p.stderr).strip().splitlines()
     return p.returncode == 0, (out[0] if out else "")[:140]

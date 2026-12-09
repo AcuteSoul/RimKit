@@ -169,24 +169,5 @@
     "timeout": false
    }
   ]
- },
- {
-  "task": "cs_extra",
-  "pass": 1,
-  "n": 2,
-  "samples": [
-   {
-    "ok": false,
-    "why": "no file written",
-    "wall_s": 480,
-    "timeout": true
-   },
-   {
-    "ok": true,
-    "why": "OK compiled",
-    "wall_s": 288,
-    "timeout": false
-   }
-  ]
  }
 ]

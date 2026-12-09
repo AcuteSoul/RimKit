@@ -1,7 +1,7 @@
 # Игровая приёмка RimKit 1.6
 
 Эти fixtures и команды рассчитаны на RimWorld 1.6 с `net472`, Harmony 2,
-сборками Unity из игры, ExtraMod 1.6 и Pickle для 1.6.
+сборками Unity из игры и Pickle для 1.6.
 
 `RuntimeProbe` использует два отдельных сценария. Один считывает активные
 моды, карту, тики и `Door.stackLimit` непосредственно в процессе игры.
@@ -16,13 +16,6 @@
 `Prisoners: no access`. После перезагрузки `rimkit-door-locked.rws`
 заключённый по-прежнему получает отказ, а колонист проходит.
 
-`AnomalyContainment` проверяет отдельный профиль с Anomaly и ExtraMod.
-Шаг создаёт человеческого `ShamblerSwarmer`, подтверждает наличие ExtraMod
-`JobGiver_SexDecision`, затем вызывает `Need_Sex.NeedInterval()` до удержания,
-на платформе и после освобождения. Тестовый Harmony-постфикс наблюдает
-фактический запуск оригинала. Он должен выполниться в двух свободных
-состояниях и быть пропущен на платформе.
-
 ## Запуск в тестовой установке
 
 Проверь состав изолированной установки до запуска. В её `Mods/` или
@@ -32,8 +25,7 @@ Workshop должны быть Harmony, Prisoner Work Manager, PrisonerDoorsAlwa
 Достаточно одного экземпляра каждого `packageId`. В тестовой установке
 Steam-дерево должно иметь структуру `steamapps/common/RimWorld`.
 Тестовый мод подключает `rimkit test` на время прогона.
-Для сценария ExtraMod установи в ту же тестовую библиотеку ExtraMod и
-AnomalyCompat. При сбое графической инициализации на основном дисплее
+При сбое графической инициализации на основном дисплее
 можно использовать оконный запуск на Xvfb с `LIBGL_ALWAYS_SOFTWARE=1`.
 
 Из корня репозитория, с `RIMWORLD_STEAMAPPS`, указывающим на тестовую
@@ -51,11 +43,6 @@ rimkit test acceptance/DoorStartup --pickle door-startup.feature \
 fixture_dlcs=ludeon.rimworld.royalty,ludeon.rimworld.ideology,ludeon.rimworld.biotech,ludeon.rimworld.anomaly,ludeon.rimworld.odyssey
 rimkit test acceptance/DoorStartup --with "$fixture_dlcs" \
   --pickle door-access.feature --expect 'Prisoner door access survives save and reload' --max 160 --keep
-
-"$HOME/.dotnet/dotnet" build acceptance/AnomalyContainment/Source/AnomalyContainment.csproj \
-  -c Release -p:PickleAssembly="$test_game/Mods/Pickle/1.6/Assemblies/RimWorks.Pickle.dll"
-rimkit test acceptance/AnomalyContainment --with "$fixture_dlcs" --window \
-  --pickle anomaly-extra-containment.feature --expect 'ExtraMod need update is paused only during containment' --max 140 --keep
 ```
 
 Если Pickle установлен в другом каталоге, передай фактический путь к
