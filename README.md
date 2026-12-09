@@ -7,7 +7,7 @@ isolated startup tests, log triage, templates, a read-only MCP server and an
 optional OpenCode agent (`rimmod`) for a local llama.cpp model.
 
 This branch supports **RimWorld 1.6 only**: `net472`, Harmony 2, the Unity
-game assemblies, ExtraMod 1.6 and Pickle 1.6.
+game assemblies, ExtraMod 1.6 and Pickle 1.6. It runs on **Linux and Windows**.
 
 RimKit does not include RimWorld, game assemblies, Workshop mods, saves or
 decompiled game source. It reads them from your installation.
@@ -28,9 +28,40 @@ rimkit check                                   # check every changed file
 rimkit test .                                  # load it in an isolated game, then: rimkit log
 ```
 
+On Windows use `bin\rimkit.cmd` (it finds `py -3` or `python`), or add
+`bin` to `PATH`; `rimkit doctor` prints the exact command for your system.
 If the game is not found (non-Steam install, unusual library), set
 `RIMWORLD_GAME=/path/to/RimWorld`; `rimkit doctor` names every other
 variable it needs.
+
+### What `rimkit new` creates
+
+```text
+MyMod/
+  About/About.xml            name, packageId, supportedVersions 1.6 (+ Harmony dependency with --csharp)
+  LoadFolders.xml            loads / and 1.6/
+  1.6/Defs/  1.6/Patches/    your XML
+  1.6/Assemblies/            the built DLL (written by rimkit build)
+  Source/MyMod/MyMod.csproj  net472 project; every .cs in this folder is compiled
+  Source/MyMod/Startup.cs    Harmony start-up
+  AGENTS.md                  short rules for an agent working on this mod
+  .rimkit/notes.md           notes kept between sessions (rimkit note)
+```
+
+`.rimkit/` also holds the reference lock and the last build; it is not part
+of the released mod.
+
+### A typical session
+
+1. Look up what you will use: `rimkit find Type.Member`, `rimkit find -d DefName`,
+   `rimkit find -t xmlTag`. Save useful findings: `rimkit note "file:line what"`.
+2. Start from `rimkit template TASK` or a real example, edit files in the mod.
+3. `rimkit check` after each change (`rimkit check .` checks the whole mod,
+   XML and C#). Fix what it reports.
+4. C#: `rimkit build .` (DLL into `1.6/Assemblies`).
+5. `rimkit test .`, then `rimkit log`: the mod loads in an isolated game
+   without your saves or mod list. A clean log proves loading, not behaviour.
+6. Release: `rimkit stage . --output DIR`, `rimkit release check DIR`.
 
 ## Commands
 
@@ -44,17 +75,17 @@ list. The old names on the right still work and run the same code.
 | `rimkit decomp [--force]` | decompile `Assembly-CSharp.dll` into `decomp/` with its SHA-256 | manual script |
 | `rimkit env [KEY]` | print the resolved game, Workshop, data and scratch paths | `rwenv.py` |
 | `rimkit find …` | API, Def, XML-tag and source lookup; `--context`, `--in MOD -s`, `--signature`, `--dll` | `rwfind` |
-| `rimkit check [FILE…]` | check changed files; or `rimkit check cs\|csproj\|def\|patch\|mod FILE` | `rwcheck` |
+| `rimkit check [PATH…]` | check changed files or a mod folder (XML + C#); or `rimkit check cs\|csproj\|def\|patch\|mod PATH` | `rwcheck` |
 | `rimkit template TASK` | a template, its lookups and its checks ([list](docs/templates.md)) | `rwtemplates.py` |
 | `rimkit trace MOD TERM` | read-only task trace: context, scoped hits, unknown owner/caller | `rimtrace.py` |
 | `rimkit note "…"`, `rimkit notes` | notes kept in the mod for the next session | — |
-| `rimkit lock` | reference lock (paths + SHA-256 of the DLLs) from the active profile | `rwbuild.py lock` |
+| `rimkit lock --output LOCK` | reference lock (paths + SHA-256 of the DLLs); `rimkit build MODFOLDER` makes it itself | `rwbuild.py lock` |
 | `rimkit build MODFOLDER` | deterministic C# build; DLL into `1.6/Assemblies` | `rwbuild.py` |
-| `rimkit stage` | package a build into a loadable 1.6 mod folder | `rwstage.py` |
+| `rimkit stage MODFOLDER --output DIR` | clean loadable copy of the mod (no Source, notes, locks) | `rwstage.py` |
 | `rimkit test MODDIR` | isolated game start; `--pickle`/`--expect` for scenarios | `rwtest` |
 | `rimkit log [LOG]` | group Player.log errors with a category and next step | `rwlog` |
 | `rimkit accept` | runtime acceptance evidence (load, Pickle, probe, save/reload) | `rwaccept.py` |
-| `rimkit release DIR` | read-only release-candidate check and diff | `rimrelease.py check` |
+| `rimkit release check DIR` | read-only release-candidate check and diff | `rimrelease.py check` |
 | `rimkit index …` | exact metadata/IL index, graph query, Def links, context pack | `rimkit-index.py` |
 
 Two programs stay separate: `rimcode` starts OpenCode with the `rimmod`
@@ -98,7 +129,8 @@ RimKit. All are optional when the defaults find your installation.
 | `RIMKIT_DECOMP` | `$RIMKIT_ROOT/decomp/Assembly-CSharp` | decompiled game C# (`rimkit decomp`); old name `RIMWORLD_DECOMP` still read |
 | `RIMKIT_SOURCE_PACKAGES` | `author.extra` | mods whose `Source/` and Defs `rimkit find` searches |
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
-| `RIMKIT_SCRATCH` | `<system temp>/rimkit` | generated indexes, reports and staging |
+| `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`/tmp/opencode/rimkit` under `rimcode`, OpenCode's sandbox) | generated indexes and reports |
+| `RIMKIT_MCP_TOOLSET` | `lookup` | MCP tools offered: `lookup`, `work` (+ build/stage/test), `full` |
 | `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` | `~/.dotnet/...`, then `PATH` | .NET host and ILSpy CLI |
 | `XDG_CACHE_HOME` | `~/.cache` | MCP audit, `rimkit test` runs, reports |
 
@@ -125,6 +157,17 @@ Explicit paths still work: `rimkit build PROJECT.csproj --references LOCK --stag
 
 A startup that reaches the readiness marker proves loading only. Named
 Pickle scenarios and acceptance evidence: [acceptance/README.md](acceptance/README.md).
+
+### When something fails
+
+- `rimkit: command not found`: `bin` is not on `PATH`; run `bin/rimkit doctor`.
+- `rimkit check cs FILE` reports CS0246 for your own type: check the folder
+  (`rimkit check cs Source/MyMod`), one file does not see its neighbours.
+- `rimkit test` says the game closed by itself: read the log lines it prints
+  and `rimkit log`; Workshop mods (Harmony) load only while Steam runs.
+- `rimkit log` shows `harmony_missing`: Harmony did not load before the mod;
+  fix the load order or the install, do not replace Harmony with reflection.
+- More: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## OpenCode and the `rimmod` agent
 
