@@ -2,9 +2,11 @@
 
 Templates are minimal fragments, not standalone loadable mods. Start a mod
 with `rimkit new DIR --package author.mod [--csharp]`, then copy the closest
-fragment into it. `rimkit template TASK --version 1.6` prints the fragment
-with the lookups and checks it needs; `--set KEY=VALUE` renames its slots
-(for example `--set prefix=GlowLamps`).
+fragment into it. `rimkit template TASK` prints the fragment with the
+lookups and checks it needs; `--set KEY=VALUE` renames its slots (for
+example `--set prefix=GlowLamps`). Inside a mod, C# templates use the lock
+that `rimkit build MODFOLDER` wrote; XML templates use the game's own
+ModsConfig.xml unless you pass `--mods-config`.
 
 | Task | File | What it shows |
 |---|---|---|
@@ -17,6 +19,8 @@ with the lookups and checks it needs; `--set KEY=VALUE` renames its slots
 | `hediff` | `def_hediff.xml` | `HediffDef` with stages and a vanilla comp |
 | `job-driver` | `job_driver.cs` | `JobDriver` + `WorkGiver_Scanner` |
 | `job-defs` | `def_job_workgiver.xml` | `JobDef` + `WorkGiverDef` for the driver |
+| `incident` | `incident_worker.cs` | `IncidentWorker`: when it may fire, what it does, a letter |
+| `incident-def` | `def_incident.xml` | `IncidentDef` for the worker |
 | `mod-extension` | `def_mod_extension.cs` | `DefModExtension` and reading it |
 | `mod-extension-patch` | `patch_mod_extension.xml` | `PatchOperationAddModExtension` |
 | `melee-weapon` | `def_melee_weapon.xml` | craftable `ThingDef` with a parent |
@@ -44,6 +48,17 @@ XML is checked. Static checks do not prove in-game loading or behavior.
 Status: the original templates were checked against a local 1.6
 installation. `hediff_comp.cs`, `def_hediff.xml`, `job_driver.cs`,
 `def_job_workgiver.xml`, `def_mod_extension.cs`, `patch_mod_extension.xml`,
-`def_may_require.xml` and the translation templates have not been compiled
-or loaded in the game yet: check them with `rimkit check` on an installation
+`def_may_require.xml`, the translation templates, `incident_worker.cs`,
+`def_incident.xml` and `logic-test/` have not been compiled or loaded in the
+game yet: check them with `rimkit check` on an installation
 before relying on them.
+
+## Checks for pure C# logic
+
+RimWorld types load only inside the game, but a class that does not use
+them (a formula, a classifier) can be checked with a tiny console project.
+Copy `templates/logic-test/` to `MODFOLDER/Tests/MyMod.Tests/`, point its
+`<Compile Include="…" Link="…" />` at your pure `.cs` files, write one
+`Check(...)` line per case in `Program.cs` and run `dotnet run` in that
+folder (exit code 0 = passed). No test framework or NuGet package is needed.
+`rimkit build` and `rimkit stage` ignore `Tests/`.

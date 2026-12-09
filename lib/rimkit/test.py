@@ -42,6 +42,45 @@ def emit_run(payload, code=0):
     return emit(payload, code)
 
 
+TOLERATED_LOG_ISSUES = {"log snapshot ends without a line terminator"}
+ATTRIBUTION_NOTE = "runtime attribution requires a verified source or scenario"
+
+
+def log_tail(log, count=5):
+    """The last non-empty lines of the log, to show why a run stopped."""
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [line.strip()[:200] for line in lines if line.strip()][-count:]
+
+
+def steam_running():
+    """True/False when it can be established, None otherwise."""
+    try:
+        if os.name == "nt":
+            result = subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq steam.exe"],
+                                    capture_output=True, text=True, timeout=30)
+            return '"steam.exe"' in result.stdout.casefold() if result.returncode == 0 else None
+        result = subprocess.run(["pgrep", "-x", "steam"], capture_output=True, timeout=30)
+        return {0: True, 1: False}.get(result.returncode)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def workshop_note(profile, order):
+    """The game lists Workshop mods only through a running Steam client."""
+    workshop = getattr(ENV, "workshop", None)
+    if not workshop:
+        return None
+    from_workshop = [pid for pid in order for copy in profile.installed.get(pid, ())[:1]
+                     if copy.path.resolve().is_relative_to(Path(workshop).resolve())]
+    if from_workshop and steam_running() is False:
+        return (f"{', '.join(from_workshop)} come(s) from Steam Workshop and Steam is not running; "
+                "the game may not load them (start Steam, or copy the mod into the game's Mods folder)")
+    return None
+
+
 LINK_PREFIX = "_rwtest_"
 HARMONY = "brrainz.harmony"
 CORE = "ludeon.rimworld"
@@ -214,7 +253,9 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
                  else {"start_new_session": True})
         proc = subprocess.Popen(cmd, cwd=GAME, env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, **group)
+        started = time.monotonic()
         why, code = observe(proc, log, args)
+        elapsed = time.monotonic() - started
     finally:
         try:
             if proc is not None:
@@ -233,13 +274,20 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
     log_hash = None
     readiness = False if args.ready else None
     log_unknowns = []
+    notes = []
+    triage_error = None
     log_snapshot = None
     snapshot_path = None
     observed_version = None
     if why == "timeout" or (why == "exit" and code != 0):
         failures.append("game exited unsuccessfully or exceeded the time limit")
     if args.pickle is None and why != "idle":
-        failures.append("game did not reach the startup observation window")
+        size = log.stat().st_size if log.is_file() else 0
+        if why == "exit":
+            failures.append(f"game closed by itself after {elapsed:.0f} s (exit code {code}) before "
+                            f"startup finished; Player.log {size // 1024} KB")
+        else:
+            failures.append("game did not reach the startup observation window")
     if args.pickle is not None:
         problem, pickle_evidence = pickle_verdict(reports / "summary.json", args.expect)
         scenario_passed = problem is None and why == "exit" and code == 0
@@ -271,12 +319,21 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
             elif parser["changed_during_read"] or parser["input_sha256"] != log_hash:
                 log_unknowns.append("Player.log snapshot changed while collecting run evidence")
             elif parser["incomplete"]:
-                log_unknowns.extend(parser["unknowns"])
-                log_unknowns.append("Player.log snapshot was incomplete")
-        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
-            pass
+                untolerated = set(parser["unknowns"]) - TOLERATED_LOG_ISSUES - {ATTRIBUTION_NOTE}
+                if not untolerated:
+                    # We stop the game ourselves, often mid-write: a cut last line is expected.
+                    groups, log_snapshot = parsed_groups, parser
+                    notes.append("Player.log ends mid-line (the game was stopped while writing); "
+                                 "the cut last line was not checked")
+                else:
+                    log_unknowns.extend(parser["unknowns"])
+                    log_unknowns.append("Player.log snapshot was incomplete")
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+            triage_error = f"{type(exc).__name__}: {exc}"
         if groups is None:
-            failures.append("Player.log triage failed")
+            reason = triage_error or "; ".join(u for u in log_unknowns if u) or "rimkit log gave no verified result"
+            failures.append(f"Player.log could not be read reliably ({reason}); "
+                            f"next: rimkit log {snapshot_path}")
             tool_failure = not log_unknowns
         else:
             if not json_output:
@@ -289,10 +346,18 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
             missing = [text for text in args.ready if text not in game_log]
             readiness = not missing
             failures.extend(f"missing readiness marker {text!r}" for text in missing)
+    if not json_output:
+        for note in notes:
+            print(f"note: {note}")
     if failures:
         if not json_output:
             for problem in failures:
                 print(f"FAIL {problem}")
+            tail = log_tail(log)
+            if tail and not groups:
+                print("Player.log ends with:")
+                for line in tail:
+                    print(f"  {line}")
     elif args.pickle is not None:
         if not json_output:
             print(f"OK Pickle scenario {args.expect!r}")
@@ -342,7 +407,7 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
         }, origin)
         passed = [name for name in ("load_tested", "runtime_tested") if result[name]]
         unknowns = ["map presence and save/reload were not checked",
-                    "game version in profile provenance is the configured version", *log_unknowns]
+                    "game version in profile provenance is the configured version", *log_unknowns, *notes]
         if not args.ready:
             unknowns.append("no readiness marker was requested")
         emit_run(with_levels(envelope(
@@ -411,6 +476,8 @@ def main():
         order = test_order(profile, mod, extras)
         if not json_output:
             print(f"mod {mod.id} | load order: {', '.join(order)}")
+            if (note := workshop_note(profile, order)):
+                print(f"note: {note}")
         if args.dry:
             if json_output:
                 about = mod.path / "About/About.xml"

@@ -211,13 +211,17 @@ def check(root, previous=None):
         if path.name.casefold() == "loadfolders.xml" and path.parent == root:
             continue
         top = path.relative_to(root).parts[0].casefold()
-        allowed_top = {"about", "defs", "patches", "textures", "assemblies", "1.6"}
+        allowed_top = {"about", "defs", "patches", "textures", "assemblies", "languages", "sounds",
+                       "common", "1.6"}
         if top not in allowed_top:
             unexpected.append(relative)
     unexpected = sorted(set(unexpected))
     if unexpected:
         warnings.append("release contains files outside the expected package layout")
         errors.append("release contains unexpected or forbidden files")
+        if (root / "Source").is_dir() or (root / ".rimkit").is_dir():
+            errors.append(f"this is a source mod folder; next: rimkit stage {root} --output DIR, "
+                          "then rimkit release check DIR")
     if package_id is None:
         unknowns.append("package identity could not be established")
     if previous and package_id:

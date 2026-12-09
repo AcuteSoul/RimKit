@@ -1,4 +1,12 @@
-"""Package a deterministic build as a separate loadable RimWorld 1.6 mod."""
+"""Package a deterministic build as a separate loadable RimWorld 1.6 mod.
+
+  rimkit stage MODFOLDER --output DIR      after `rimkit build MODFOLDER`
+  rimkit stage STAGE --source-mod MODFOLDER --output DIR
+
+DIR gets only what the game loads (About, LoadFolders, Defs, Patches, Textures,
+Languages, Sounds, the DLL). Source, .rimkit, AGENTS.md/README.md and lock
+files stay out. The packaging record goes next to it: DIR.stage.json.
+"""
 
 import argparse
 import ctypes
@@ -20,7 +28,7 @@ if __name__ == "__main__":
 from rimkit.build import DLL_NAME, GAME_VERSION, forbidden_name, read_json, sha256, verify_stage
 
 
-BUILD_DIRS = {"assemblies", "bin", "obj", "source", "cache", "build", "staging"}
+BUILD_DIRS = {"assemblies", "bin", "obj", "source", "cache", "build", "staging", "tests"}
 BUILD_SUFFIXES = {".cache", ".cs", ".csproj", ".dll", ".pdb", ".sln", ".user"}
 
 
@@ -96,6 +104,9 @@ def copy_payload(source, pending, staging):
             if (path == staging or name.startswith(".") or name in BUILD_DIRS
                     or name == "manifest.json" or path.suffix.casefold() in BUILD_SUFFIXES):
                 continue
+            if folder == source and path.is_file() and (
+                    name.endswith(".md") or (name.startswith("references") and name.endswith(".json"))):
+                continue  # agent guides, notes and reference locks are not part of the mod
             if folder == source and version_key(name) and name != GAME_VERSION:
                 continue
             target = destination / path.name
@@ -204,17 +215,24 @@ def rename_no_replace(pending, output):
     os.rename(pending, output)
 
 
+def record_path(output):
+    """The packaging record lives next to the package, so the package stays clean."""
+    return output.with_name(output.name + ".stage.json")
+
+
 def publish(pending, output, manifest):
+    saved_path = record_path(output)
+    text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     try:
         rename_no_replace(pending, output)
+        saved_path.write_text(text, encoding="utf-8")
         return
     except FileExistsError:
         pass
     except OSError as exc:
         raise OSError(exc.errno, "could not publish loadable mod", str(output)) from exc
-    saved_path = output / "manifest.json"
     if output.is_symlink() or saved_path.is_symlink() or not saved_path.is_file():
-        raise ValueError(f"conflicting output has no owned packaging manifest: {output}")
+        raise ValueError(f"conflicting output has no owned packaging record {saved_path.name}: {output}")
     saved = read_json(saved_path)
     if (not saved.get("created_at")
             or {**saved, "created_at": manifest["created_at"]} != manifest
@@ -272,31 +290,41 @@ def package(args, argv):
             "command": ["rwstage.py", *argv],
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        (pending / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                                               encoding="utf-8")
         publish(pending, output, manifest)
-    return output / "manifest.json"
+    return record_path(output)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("staging", type=Path)
-    parser.add_argument("--source-mod", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--version", required=True)
+    parser = argparse.ArgumentParser(prog="rimkit stage", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("staging", type=Path, help="mod folder (uses MOD/.rimkit/build) or a build stage")
+    parser.add_argument("--source-mod", type=Path, help="mod folder, when STAGING is a build stage")
+    parser.add_argument("--output", required=True, type=Path, help="new folder for the loadable mod")
+    parser.add_argument("--version", default=GAME_VERSION)
     parser.add_argument("--pickle-steps", action="store_true",
                         help="stage the fixture DLL in its Pickle/Assemblies load folder")
     args = parser.parse_args()
     if args.version != GAME_VERSION:
         print(f"FAIL unsupported RimWorld version: {args.version}", file=sys.stderr)
         return 1
+    if args.source_mod is None:
+        if not (args.staging / "About/About.xml").is_file():
+            print("FAIL pass a mod folder, or a build stage with --source-mod MODFOLDER", file=sys.stderr)
+            return 1
+        args.source_mod = args.staging
+        args.staging = args.staging / ".rimkit/build"
+        if not (args.staging / "manifest.json").is_file():
+            print(f"FAIL no build in {args.staging}; next: rimkit build {args.source_mod}", file=sys.stderr)
+            return 1
     try:
-        print(package(args, sys.argv[1:]))
+        record = package(args, sys.argv[1:])
     except (OSError, ValueError, ElementTree.ParseError) as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1
+    print(f"staged {args.output}")
+    print(f"record: {record}")
+    print(f"next: rimkit release check {args.output}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

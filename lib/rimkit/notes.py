@@ -4,7 +4,8 @@
                              file:line, or an open question)
   rimkit notes [--clear]     print the notes (or delete them)
   rimkit check [PATH ...]    run the matching rimkit check for each path: Patch XML ->
-                             patch, Defs XML -> def, .cs -> cs, mod folder or
+                             patch, Defs XML -> def, .cs -> cs of its whole project
+                             folder, mod folder -> mod plus its C# projects,
                              About.xml/LoadFolders.xml -> mod. Without PATH: the
                              files Git reports as changed under the current folder.
 
@@ -67,7 +68,8 @@ def check_argv(path):
         return ["mod", str(path)] if (path / "About" / "About.xml").is_file() else "not a mod folder"
     name = path.name.casefold()
     if name.endswith(".cs"):
-        return ["cs", str(path)]
+        # One file alone misses the types of its neighbours: compile its project folder.
+        return ["cs", str(project_folder(path))]
     if name.endswith(".csproj"):
         return ["csproj", str(path)]
     if not name.endswith(".xml"):
@@ -83,6 +85,22 @@ def check_argv(path):
         root.tag, "not a Patch or Defs file")
 
 
+def project_folder(path):
+    """The folder of the nearest .csproj above PATH (inside the mod), else the file's folder."""
+    for folder in path.parents:
+        if any(folder.glob("*.csproj")):
+            return folder
+        if (folder / "About" / "About.xml").is_file():
+            break
+    return path.parent
+
+
+def mod_projects(mod):
+    """The C# project folders of a mod (Source/NAME/NAME.csproj)."""
+    return sorted({csproj.parent for csproj in (mod / "Source").glob("**/*.csproj")
+                   if not {"obj", "bin"} & set(csproj.relative_to(mod).parts)})
+
+
 def changed_files():
     proc = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", "."],
                           capture_output=True, text=True)
@@ -95,8 +113,8 @@ def changed_files():
     return [(root / p).resolve() for p in paths]
 
 
-def run_one(path, extra):
-    argv = check_argv(path)
+def run_one(path, extra, argv=None):
+    argv = argv or check_argv(path)
     if isinstance(argv, str):
         return {"path": str(path), "ok": True, "status": "skipped", "problems": [argv]}
     if argv[0] == "xml-error":
@@ -133,6 +151,11 @@ def cmd_check(args):
             continue
         seen.add(key)
         rows.append(run_one(path, extra))
+        if path.is_dir() and isinstance(argv, list) and argv[0] == "mod":
+            for project in mod_projects(path):
+                if ("cs", str(project)) not in seen:
+                    seen.add(("cs", str(project)))
+                    rows.append(run_one(project, extra, ["cs", str(project)]))
     failed = [r for r in rows if not r["ok"]]
     if args.json:
         return emit(envelope("rimkit.check", "invalid_input" if failed else "checked", results=rows),

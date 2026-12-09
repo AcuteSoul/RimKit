@@ -188,6 +188,20 @@ class NotesTests(unittest.TestCase):
         self.assertIn("not well-formed", rows["Broken.xml"]["problems"][0])
         self.assertEqual(rows["readme.txt"]["status"], "skipped")
 
+    def test_check_compiles_a_cs_file_with_its_project_folder(self):
+        from rimkit import notes
+        project = self.mod / "Source/Fixture"
+        (project / "obj").mkdir(parents=True)
+        (project / "Fixture.csproj").write_text("<Project />")
+        (project / "obj/Generated.csproj").write_text("<Project />")
+        (project / "Logic").mkdir()
+        (project / "Logic/Calc.cs").write_text("class Calc {}")
+        self.assertEqual(notes.check_argv(project / "Logic/Calc.cs"), ["cs", str(project)])
+        self.assertEqual(notes.mod_projects(self.mod), [project])
+        loose = self.mod / "Loose.cs"
+        loose.write_text("class Loose {}")
+        self.assertEqual(notes.check_argv(loose), ["cs", str(self.mod)])
+
     def test_check_without_paths_outside_git_says_what_to_pass(self):
         result = self.rimkit("check", cwd=self.mod)
         if result.returncode == 2 and "not a Git folder" in result.stderr:

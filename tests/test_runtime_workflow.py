@@ -93,6 +93,7 @@ class StageTests(WorkflowFixture):
             "Common/Assemblies/Extra.dll", "1.6/UnityEngine.CoreModule.dll",
             "Source/build/nested/assets.json", "obj/cache.json", "bin/fixture",
             "1.6/.cache/asset", "1.5/Defs/Old.xml", "Common/license.csproj",
+            "AGENTS.md", "README.md", "references-1.6.json", ".rimkit/notes.md", ".gitignore",
         ]
         for relative, content in assets.items():
             write(self.source / relative, content)
@@ -102,7 +103,8 @@ class StageTests(WorkflowFixture):
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
         output_dll = self.output / "1.6/Assemblies/Fixture.dll"
-        receipt = self.output / "manifest.json"
+        receipt = self.root / "loadable.stage.json"
+        self.assertFalse((self.output / "manifest.json").exists())
         report = json.loads(receipt.read_text())
         self.assertEqual(set(report["output_files"]), set(assets) | {"1.6/Assemblies/Fixture.dll"})
         self.assertEqual(report["packageId"], PACKAGE_ID)
@@ -129,6 +131,25 @@ class StageTests(WorkflowFixture):
         self.assertEqual(repeat.returncode, 0, repeat.stderr)
         self.assertEqual(receipt.read_bytes(), before)
 
+    def test_mod_folder_uses_its_own_build(self):
+        build = self.source / ".rimkit/build"
+        build.parent.mkdir(parents=True)
+        self.staging.rename(build)
+        write(self.source / "1.6/Defs/Thing.xml", b"<Defs />")
+        result = self.tool("rwstage.py", self.source, "--output", self.output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"next: rimkit release check {self.output}", result.stdout)
+        self.assertEqual(sorted(p.relative_to(self.output).as_posix() for p in self.output.rglob("*")
+                                if p.is_file()),
+                         ["1.6/Assemblies/Fixture.dll", "1.6/Defs/Thing.xml", "About/About.xml"])
+        released = self.tool("rimrelease.py", "check", self.output)
+        self.assertEqual(released.returncode, 0, released.stdout)
+
+    def test_mod_folder_without_build_names_the_next_step(self):
+        result = self.tool("rwstage.py", self.source, "--output", self.output)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"next: rimkit build {self.source}", result.stderr)
+
     def test_preserves_custom_load_folders_and_enables_staged_assembly(self):
         existing = "<loadFolders><v1.6><li>Pickle</li></v1.6></loadFolders>"
         config = write(self.source / "LoadFolders.xml", existing)
@@ -148,7 +169,7 @@ class StageTests(WorkflowFixture):
         self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
         self.assertEqual(list(self.output.rglob("*.dll")), [self.output / "Pickle/Assemblies/Fixture.dll"])
         self.assertEqual((self.output / config.name).read_bytes(), config.read_bytes())
-        manifest = json.loads((self.output / "manifest.json").read_text())
+        manifest = json.loads((self.root / "loadable.stage.json").read_text())
         self.assertEqual(manifest["loadable_dll"]["sha256"], sha256(self.dll))
         self.assertEqual(manifest["loadable_dll"]["path"], "Pickle/Assemblies/Fixture.dll")
 
@@ -252,6 +273,12 @@ def append(line):
 
 if mode in {"error", "probe-error"}:
     append("Error: fixture failure")
+if mode == "cut-log":
+    with log.open("a") as stream:
+        stream.write("Fixture: cut in the midd")
+if mode == "self-exit":
+    append("Fixture: closing by itself")
+    sys.exit(0)
 if mode == "incomplete-log":
     append("Error: incomplete fixture")
     for i in range(90):
@@ -505,6 +532,23 @@ time.sleep(10)
                     self.assertEqual(report["probe"]["errors"][0]["head"], "Error: fixture failure")
                 if mode == "no-map":
                     self.assertIs(report["map_loaded"], False)
+
+    def rwtest(self, mode):
+        return self.tool("rwtest", self.output, "--profile", self.profile, "--idle", "1", "--max", "5",
+                         MODE=mode)
+
+    def test_log_cut_by_our_stop_is_a_note_not_a_failure(self):
+        result = self.rwtest("cut-log")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("note: Player.log ends mid-line", result.stdout)
+        self.assertIn("OK startup smoke", result.stdout)
+
+    def test_game_closing_by_itself_is_explained(self):
+        result = self.rwtest("self-exit")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL game closed by itself after", result.stdout)
+        self.assertIn("(exit code 0)", result.stdout)
+        self.assertIn("  Fixture: closing by itself", result.stdout)
 
     def test_observed_runtime_version_and_incomplete_log_do_not_pass(self):
         mismatch = self.accept("FAIL", mode="wrong-version")

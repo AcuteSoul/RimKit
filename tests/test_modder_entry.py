@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -43,12 +44,44 @@ class NewModTests(unittest.TestCase):
         self.assertEqual(about.findtext("modDependencies/li/packageId"), "brrainz.harmony")
         project = (target / "Source/GlowLamps/GlowLamps.csproj").read_text()
         self.assertIn("<TargetFramework>net472</TargetFramework>", project)
+        # MSBuild rejects "--" inside an XML comment (MSB4025); the SDK globs .cs files itself.
+        ElementTree.fromstring(project)
+        for comment in re.findall(r"<!--(.*?)-->", project, re.S):
+            self.assertNotIn("--", comment)
+        self.assertNotIn("<Compile", project)
+        self.assertIn(".rimkit/build/", (target / ".gitignore").read_text())
         self.assertIn('new Harmony("me.glowlamps")', (target / "Source/GlowLamps/Startup.cs").read_text())
         for folder in ("1.6/Defs", "1.6/Patches", "1.6/Assemblies", ".rimkit"):
             self.assertTrue((target / folder).is_dir(), folder)
         check = run(BIN / "rwcheck", "mod", target)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn("0 warning(s)", check.stdout)
+
+    def test_vanilla_texpath_from_bundles_is_not_a_warning(self):
+        game = self.root / "game"
+        (game / "Data/Core/Defs").mkdir(parents=True)
+        (game / "Data/Core/Defs/Items.xml").write_text(
+            "<Defs><ThingDef><graphicData><texPath>Things/Item/Resource/Medicine/MedicineIndustrial"
+            "</texPath></graphicData></ThingDef></Defs>")
+        target = self.root / "med"
+        self.assertEqual(run(BIN / "rimkit", "new", target, "--package", "me.med").returncode, 0)
+        (target / "1.6/Defs/Kit.xml").write_text(
+            "<Defs><ThingDef><defName>Me_Kit</defName><graphicData>"
+            "<texPath>Things/Item/Resource/Medicine/MedicineIndustrial</texPath></graphicData></ThingDef>"
+            "<ThingDef><defName>Me_Odd</defName><graphicData><texPath>Things/Nowhere</texPath>"
+            "</graphicData></ThingDef></Defs>")
+        check = run(BIN / "rwcheck", "mod", target, env={"RIMWORLD_GAME": str(game)})
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertNotIn("MedicineIndustrial", check.stdout)
+        self.assertIn("texPath 'Things/Nowhere'", check.stdout)
+
+    def test_log_names_missing_harmony_and_rejects_reflection(self):
+        log = self.root / "Player.log"
+        log.write_text("RimWorld 1.6.4871 rev598\nCould not resolve type with token 01000012 (from typeref, "
+                       "class/assembly HarmonyLib.HarmonyPatch, 0Harmony, Version=2.3.6.0)\n")
+        result = run(BIN / "rimkit", "log", log)
+        self.assertIn("harmony_missing", result.stdout)
+        self.assertIn("Do not replace Harmony calls with reflection", result.stdout)
 
     def test_xml_only_mod_has_no_csharp(self):
         target = self.root / "xml"

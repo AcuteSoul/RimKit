@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IncidentDef for incident_worker.cs. Compare with a real one: rimkit find -d ResourcePodCrash
+     category: a real IncidentCategoryDef (Misc, ThreatSmall, ...); targetTags: where it may fire. -->
+<Defs>
+  <IncidentDef>
+    <defName>MyMod_Report</defName>
+    <label>report</label>
+    <category>Misc</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>MyMod.IncidentWorker_Report</workerClass>
+    <letterLabel>Report</letterLabel>
+    <letterText>Something happened in the colony.</letterText>
+    <letterDef>NeutralEvent</letterDef>
+    <baseChance>1</baseChance>
+    <minRefireDays>5</minRefireDays>
+  </IncidentDef>
+</Defs>

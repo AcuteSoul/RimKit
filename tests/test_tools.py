@@ -92,6 +92,19 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertIn(str(Path("Base/Defs/Thing.xml")), found.stdout)
         missing = self.tool("rwfind", "--in", "local.target", "-d", "Inactive")
         self.assertEqual(missing.returncode, 1, missing.stdout)
+        # The flag order agents write first, and a mod folder outside the install.
+        local = self.root / "work/LocalMod"
+        (local / "About").mkdir(parents=True)
+        (local / "About/About.xml").write_text("<ModMetaData><packageId>me.local</packageId></ModMetaData>")
+        (local / "1.6/Defs").mkdir(parents=True)
+        (local / "1.6/Defs/X.xml").write_text("<Defs><ThingDef><defName>Me_Local</defName></ThingDef></Defs>")
+        swapped = self.tool("rwfind", "-d", "Me_Local", "--in", local)
+        self.assertEqual(swapped.returncode, 0, swapped.stdout + swapped.stderr)
+        self.assertIn("Me_Local", swapped.stdout)
+        not_mod = self.tool("rwfind", "--context", self.root / "work")
+        self.assertIn("is not a mod folder", not_mod.stderr)
+        absent = self.tool("rwfind", "--context", "me.absent")
+        self.assertIn("pass its folder", absent.stderr)
 
     def test_sequence_checks_nested_xpath_and_earlier_add(self):
         defs = self.target / "Defs"

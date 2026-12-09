@@ -34,7 +34,10 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Local release validation | `lib/rimkit/release.py` | deterministic manifest and local diff |
 
 Build staging contains the compiled mod DLL and build manifest. `rimkit stage`
-combines it with source metadata and assets in a loadable directory. An
+combines it with source metadata and assets in a loadable directory that
+holds only what the game loads; its packaging record is written next to it
+(`DIR.stage.json`). `rimkit build MODFOLDER` keeps the lock and staging in
+`MODFOLDER/.rimkit/` and copies the DLL into `MODFOLDER/1.6/Assemblies`. An
 installed mod lives in the game's local Mods or Workshop directories.
 `rimkit test` can temporarily link a loadable directory into the test runtime
 and uses isolated savedata. RimWorld 1.6 and Pickle for 1.6 are separate

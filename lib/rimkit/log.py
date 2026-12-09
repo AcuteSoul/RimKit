@@ -30,6 +30,7 @@ WRAP = re.compile(r"\(wrapper dynamic-method\)[^:]*:(?P<m>[A-Za-z0-9_.`+]+?)_Pat
 RULES = [
     (r"jobs in one tick", "job_loop", "A job fails instantly and is reissued every tick. Compare the JobDriver fail conditions with what the giver puts in targetA/B/Queue."),
     (r"MissingMethodException|MissingFieldException", "api_signature", "Member missing in this game version. `rwfind` the exact member."),
+    (r"Could not (?:resolve|load) type[^\n]*HarmonyLib|Could not load file or assembly '?0Harmony", "harmony_missing", "Harmony was not loaded before this mod. Check brrainz.harmony is active and above the mod, and that the game sees it (a Workshop copy needs Steam running). Do not replace Harmony calls with reflection."),
     (r"TypeLoadException|Could not find (?:a )?(?:type|class)|Could not load type", "type_missing", "Class not found. Check namespace in `rwfind`; for a mod type check it is loaded and ordered before this mod."),
     (r"Could not resolve cross-reference|Failed to find a named object", "cross_ref", "A defName reference does not exist. `rwfind` the def; check loadAfter / patch order."),
     (r"Failed to find a node with the given xpath|Patch operation .*failed|XML patch", "xpath", "xpath matched nothing. Run `rimkit check patch`; mind <success> and mod load order."),
@@ -56,7 +57,7 @@ NOISE = [
     (r"breakpad exception handler|steamnetworkingsockets|minidump|assert_\d+_\d+\.dmp", "Steam breakpad at exit, harmless"),
 ]
 PHASE = {"xpath": "patching", "xml_field": "def_parse", "def_config": "def_parse", "def_load": "def_parse", "cross_ref": "def_resolve",
-          "type_missing": "def_parse", "harmony": "mod_init", "init": "mod_init", "api_signature": "mod_init",
+          "type_missing": "def_parse", "harmony": "mod_init", "harmony_missing": "mod_init", "init": "mod_init", "api_signature": "mod_init",
           "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
 PARSER_VERSION = "3"
 MONO_FALLBACK = re.compile(r"^Fallback handler could not load library ")

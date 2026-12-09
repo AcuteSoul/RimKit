@@ -68,6 +68,14 @@ class DoctorTests(unittest.TestCase):
         self.assertIsNone(report["environment"]["workshop"])
         self.assertEqual(rows["decomp"]["status"], "warn")
 
+    def test_rimkit_on_path_or_how_to_put_it_there(self):
+        _, _, rows = self.doctor()
+        self.assertEqual(rows["rimkit"]["status"], "warn")
+        self.assertIn(str(ROOT / "bin"), rows["rimkit"]["fix"])
+        self.env["PATH"] = f"{ROOT / 'bin'}{os.pathsep}{self.env['PATH']}"
+        _, _, rows = self.doctor()
+        self.assertEqual(rows["rimkit"]["status"], "ok")
+
     def test_decomp_freshness_and_missing_game(self):
         source = self.root / "decomp/Assembly-CSharp"
         source.mkdir(parents=True)

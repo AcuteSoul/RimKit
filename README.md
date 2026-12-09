@@ -49,7 +49,7 @@ list. The old names on the right still work and run the same code.
 | `rimkit trace MOD TERM` | read-only task trace: context, scoped hits, unknown owner/caller | `rimtrace.py` |
 | `rimkit note "…"`, `rimkit notes` | notes kept in the mod for the next session | — |
 | `rimkit lock` | reference lock (paths + SHA-256 of the DLLs) from the active profile | `rwbuild.py lock` |
-| `rimkit build PROJECT.csproj` | deterministic C# build against the lock | `rwbuild.py` |
+| `rimkit build MODFOLDER` | deterministic C# build; DLL into `1.6/Assemblies` | `rwbuild.py` |
 | `rimkit stage` | package a build into a loadable 1.6 mod folder | `rwstage.py` |
 | `rimkit test MODDIR` | isolated game start; `--pickle`/`--expect` for scenarios | `rwtest` |
 | `rimkit log [LOG]` | group Player.log errors with a category and next step | `rwlog` |
@@ -113,14 +113,15 @@ when its context is compacted.
 ### Build, stage and test a C# mod
 
 ```sh
-rimkit lock --profile "$RIMWORLD_MODSCONFIG" --output references-1.6.json
-rimkit build Source/MyMod/MyMod.csproj --version 1.6 \
-  --references references-1.6.json --stage /path/to/staging
-rimkit stage /path/to/staging --source-mod . --output /path/to/loadable-mod --version 1.6
-rimkit check mod /path/to/loadable-mod
-rimkit test /path/to/loadable-mod
+rimkit build mods/MyMod     # pins game/Harmony DLLs, builds, DLL -> mods/MyMod/1.6/Assemblies
+rimkit test mods/MyMod      # loads it in an isolated game
 rimkit log
+rimkit stage mods/MyMod --output /path/to/upload/MyMod   # clean copy for release
+rimkit release check /path/to/upload/MyMod
 ```
+
+The lock and the build record stay in `mods/MyMod/.rimkit/` (git-ignored).
+Explicit paths still work: `rimkit build PROJECT.csproj --references LOCK --stage DIR`.
 
 A startup that reaches the readiness marker proves loading only. Named
 Pickle scenarios and acceptance evidence: [acceptance/README.md](acceptance/README.md).

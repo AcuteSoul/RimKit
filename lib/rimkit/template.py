@@ -64,7 +64,10 @@ def xml_route(template, version, config, mods):
         # LanguageData has no Def schema; the file only has to be well-formed.
         return {"mods": mods}, []
     if config is None:
-        raise ValueError("XML routing requires --mods-config")
+        from rimkit import env as rwenv
+        config = rwenv.environment().mods_config
+        if not config.is_file():
+            raise ValueError("XML routing requires --mods-config (no ModsConfig.xml found; see rimkit doctor)")
     config = config.resolve(strict=True)
     profile = select_profile(config, version, mods)
     commands = [
@@ -95,9 +98,21 @@ def xml_route(template, version, config, mods):
     return dependencies, commands
 
 
+def nearest_lock(folder):
+    """MOD/.rimkit/references-1.6.json of the mod that contains FOLDER, if made already."""
+    for candidate in (folder, *folder.parents):
+        if (candidate / "About" / "About.xml").is_file():
+            lock = candidate / ".rimkit" / f"references-{GAME_VERSION}.json"
+            return lock if lock.is_file() else None
+    return None
+
+
 def csharp_route(template, version, build_profile, references, config, mods):
     if references is None:
-        raise ValueError("C# routing requires --references with pinned profile DLLs")
+        references = nearest_lock(Path.cwd())
+    if references is None:
+        raise ValueError("C# routing requires --references LOCK: `rimkit build MODFOLDER` writes "
+                         f"MODFOLDER/.rimkit/references-{version}.json, or run rimkit lock --output LOCK")
     lock = references.resolve(strict=True)
     pins = pinned_dlls(lock, build_profile)
     game = pins["Assembly-CSharp.dll"]["path"]
@@ -116,8 +131,7 @@ def csharp_route(template, version, build_profile, references, config, mods):
             {"argv": ["rimkit", "find", "--dll", game, "Verse.Pawn", "Kill"]},
             {"argv": ["rimkit", "find", "--dll", pins["0Harmony.dll"]["path"], "HarmonyLib.Harmony"]},
         ])
-    commands.append({"argv": ["rimkit", "build", "{project}", "--version", version,
-                               "--references", str(lock), "--stage", "{stage}"]})
+    commands.append({"argv": ["rimkit", "build", "{mod}"]})
     return dependencies, commands
 
 
@@ -152,9 +166,10 @@ def main():
     catalog = read_json(CATALOG)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", help="task or exact template filename. Tasks: " + ", ".join(catalog["templates"]))
-    parser.add_argument("--version", required=True, help=f"RimWorld version (only {GAME_VERSION})")
-    parser.add_argument("--references", type=Path, help="pinned DLL lock from rimkit lock")
-    parser.add_argument("--mods-config", type=Path, help="selected ModsConfig.xml (required for XML)")
+    parser.add_argument("--version", default=GAME_VERSION, help=f"RimWorld version (only {GAME_VERSION})")
+    parser.add_argument("--references", type=Path,
+                        help="pinned DLL lock (default: .rimkit/references-1.6.json of the mod you are in)")
+    parser.add_argument("--mods-config", type=Path, help="ModsConfig.xml for XML (default: the game's own)")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="adapt a listed template slot")
     args = parser.parse_args()
     try:

@@ -120,13 +120,16 @@ Install Python dependencies with `python3 -m pip install -r requirements.txt`.
 
 ## Reference lock for C# builds
 
-`rimkit build` builds only against pinned DLLs. Generate the lock from the
-installed game and a profile instead of writing JSON by hand:
+`rimkit build` builds only against pinned DLLs. `rimkit build MODFOLDER`
+writes the lock itself (`MODFOLDER/.rimkit/references-1.6.json`, from the
+profile `rimkit doctor` shows), builds in `MODFOLDER/.rimkit/build` and copies
+the DLL to `MODFOLDER/1.6/Assemblies`. For a project outside a mod folder make
+the lock yourself; `--profile` is only needed for another ModsConfig.xml:
 
 ```sh
-rimkit lock --profile "$RIMWORLD_MODSCONFIG" --output references.json \
+rimkit lock --output references.json [--profile ModsConfig.xml] \
     [--mod author.extra=Extra.dll] [--relative]
-rimkit build Source/MyMod.csproj --version 1.6 --references references.json --stage /tmp/mymod-stage
+rimkit build Source/MyMod.csproj --references references.json --stage STAGEDIR
 ```
 
 The lock pins `Assembly-CSharp.dll` and the Unity modules from the game's

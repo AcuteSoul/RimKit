@@ -42,6 +42,21 @@ def run(argv):
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
+def path_check():
+    """Agents type `rimkit`, not KIT/bin/rimkit: say how to put it on PATH."""
+    found = shutil.which("rimkit")
+    bin_dir = KIT / "bin"
+    if found and Path(found).resolve().parent == bin_dir.resolve():
+        return row("rimkit", OK, found)
+    if os.name == "nt":
+        fix = f'setx PATH "%PATH%;{bin_dir}" (new terminals), or call {bin_dir / "rimkit.cmd"}'
+    else:
+        fix = (f'echo \'export PATH="{bin_dir}:$PATH"\' >> ~/.bashrc (or ~/.zshrc), '
+               f"or call {bin_dir / 'rimkit'}")
+    detail = f"another rimkit first on PATH: {found}" if found else "not on PATH"
+    return row("rimkit", WARN, detail, fix)
+
+
 def tool_checks():
     rows = []
     version = ".".join(map(str, sys.version_info[:3]))
@@ -55,6 +70,8 @@ def tool_checks():
     rg = shutil.which("rg")
     rows.append(row("ripgrep", OK if rg else FAIL, rg or "rg not on PATH",
                     None if rg else "install ripgrep (rimkit find and rimkit check search with rg)"))
+
+    rows.append(path_check())
 
     dotnet = rwenv.dotnet()
     code, output = run([dotnet, "--list-sdks"]) if Path(dotnet).is_file() else (None, "")

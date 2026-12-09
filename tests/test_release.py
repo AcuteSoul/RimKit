@@ -126,6 +126,20 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue(any("symlink" in error for error in report["errors"]))
 
+    def test_languages_pass_and_source_folder_names_stage(self):
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
+            package = self.make_package(Path(name))
+            keyed = package / "Languages/English/Keyed/Texts.xml"
+            keyed.parent.mkdir(parents=True)
+            keyed.write_text("<LanguageData />", encoding="utf-8")
+            result, report = self.report(package)
+            self.assertEqual(result.returncode, 0, report)
+            (package / "Source/Fixture").mkdir(parents=True)
+            (package / "Source/Fixture/Mod.cs").write_text("class A {}", encoding="utf-8")
+            result, report = self.report(package)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(any("next: rimkit stage" in error for error in report["errors"]))
+
     def test_diff_added_removed_and_changed(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as name:
             root = Path(name)

@@ -121,6 +121,21 @@
       "adapt": {"prefix": "MyMod", "job": "Inspect"},
       "checks": ["driverClass and giverClass must name the classes from job_driver.cs; workType must be a real WorkTypeDef."]
     },
+    "incident": {
+      "file": "incident_worker.cs",
+      "versions": ["1.6"],
+      "lookup": ["RimWorld.IncidentWorker", "RimWorld.IncidentParms", "RimWorld.LetterDefOf"],
+      "adapt": {"prefix": "MyMod", "incident": "Report"},
+      "checks": ["TryExecuteWorker returns true only when the incident happened; the IncidentDef workerClass must name this class (incident-def)."]
+    },
+    "incident-def": {
+      "file": "def_incident.xml",
+      "versions": ["1.6"],
+      "xml": "def",
+      "core_defs": ["ResourcePodCrash"],
+      "adapt": {"prefix": "MyMod", "incident": "Report"},
+      "checks": ["workerClass must name the class from incident_worker.cs; category and targetTags must be real Defs."]
+    },
     "translation-keyed": {
       "file": "lang_keyed.xml",
       "versions": ["1.6"],

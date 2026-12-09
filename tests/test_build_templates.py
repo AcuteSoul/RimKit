@@ -227,6 +227,35 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(Path(manifest["input_dlls"]["0Harmony.dll"]["path"]),
                          (steamapps / "workshop/content/294100/123/1.6/Assemblies/0Harmony.dll").resolve())
 
+    def test_build_mod_folder_pins_builds_and_installs(self):
+        steamapps, config, _ = fixture_install(self.folder / "install", self.dlls,
+                                               [n for n in self.profile["dlls"] if n != "0Harmony.dll"])
+        env = {**environment(self.folder), "RIMWORLD_STEAMAPPS": str(steamapps),
+               "RIMWORLD_MODSCONFIG": str(config)}
+        mod = self.folder / "MyMod"
+        (mod / "About").mkdir(parents=True)
+        (mod / "About/About.xml").write_text(
+            "<ModMetaData><packageId>me.mymod</packageId></ModMetaData>", encoding="utf-8")
+        source = mod / "Source/MyMod"
+        source.mkdir(parents=True)
+        (source / "MyMod.csproj").write_text(project_text("net472"), encoding="utf-8")
+        (source / "Mod.cs").write_text("using Verse; public class A : GameComponent { }\n", encoding="utf-8")
+        command = [sys.executable, BIN / "rimkit", "build", mod, "--dotnet", self.dotnet]
+        first = invoke(command, self.folder, env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        dll = mod / "1.6/Assemblies/MyMod.dll"
+        self.assertEqual(dll.read_bytes()[:2], b"MZ")
+        self.assertIn(f"next: rimkit test {mod}", first.stdout)
+        self.assertTrue((mod / ".rimkit/references-1.6.json").is_file())
+        before = digest(dll)
+        # A changed source rebuilds over the previous build instead of refusing it.
+        (source / "Mod.cs").write_text("using Verse; public class B : GameComponent { }\n", encoding="utf-8")
+        second = invoke(command, self.folder, env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertNotEqual(digest(dll), before)
+        self.assertEqual(json.loads((mod / ".rimkit/build/manifest.json").read_text())["mod_dll"]["sha256"],
+                         digest(dll))
+
     def test_wrong_framework(self):
         self.project.write_text(project_text("net48"), encoding="utf-8")
         self.rejected("expected target framework net472, got net48")
@@ -276,6 +305,20 @@ class SupportedVersionTests(unittest.TestCase):
         for task, entry in CATALOG["templates"].items():
             with self.subTest(task=task):
                 self.assertEqual(entry["versions"], ["1.6"])
+
+    def test_build_explains_the_two_ways(self):
+        folder = temporary(self)
+        (folder / "X.csproj").write_text(project_text("net472"), encoding="utf-8")
+        result = invoke([sys.executable, BIN / "rimkit", "build", folder / "X.csproj"], folder)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("simpler: rimkit build MODFOLDER", result.stderr)
+        (folder / "Mod/About").mkdir(parents=True)
+        (folder / "Mod/About/About.xml").write_text("<ModMetaData/>", encoding="utf-8")
+        result = invoke([sys.executable, BIN / "rimkit", "build", folder / "Mod"], folder)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("expected one Source/NAME/NAME.csproj", result.stderr)
+        result = invoke([sys.executable, BIN / "rimkit", "build", folder], folder)
+        self.assertIn("not a mod folder", result.stderr)
 
     def test_build_rejects_unsupported_version_before_accessing_inputs(self):
         folder = temporary(self)

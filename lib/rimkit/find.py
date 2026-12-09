@@ -575,7 +575,17 @@ def scoped(args):
                                         profile=selected_profile))
     else:
         profile = Profile()
-        mod = profile.resolve(args[1])
+        target = Path(args[1]).expanduser()
+        if target.is_dir() and not (target / "About" / "About.xml").is_file():
+            raise ValueError(f"{target} is not a mod folder (no About/About.xml); "
+                             "pass a mod folder such as mods/NAME, or a packageId")
+        try:
+            mod = profile.resolve(args[1])
+        except ValueError as exc:
+            if "package not found" in str(exc):
+                raise ValueError(f"{exc}; a mod that is not installed: pass its folder, "
+                                 f"e.g. rimkit find {args[0]} mods/NAME") from exc
+            raise
     folders = mod.folders(profile.release, profile.active | {mod.id})
     active = profile.active | {mod.id}
     defs = mod.files("Defs", "*.xml", profile.release, active)
@@ -888,6 +898,11 @@ def main():
     global show_all
     show_all = "--all" in a
     a = [arg for arg in a if arg != "--all"]
+    if "--in" in a[1:] and a[0] in ("-d", "-s"):
+        # `-d NAME --in MOD` means the same as `--in MOD -d NAME`.
+        at = a.index("--in")
+        if at + 1 < len(a):
+            a = ["--in", a[at + 1], a[0], *a[1:at], *a[at + 2:]]
     if not json_output:
         for warning in warnings:
             print(f"warning: {warning}", file=sys.stderr)

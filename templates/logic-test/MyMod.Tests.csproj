@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks for pure C# logic (no Verse, RimWorld or Unity types): copy this folder to
+       MODFOLDER/Tests/MyMod.Tests and run: dotnet run (in that folder)
+       Only link files that do not use game types; the game DLL cannot load outside the game. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Source/MyMod/Calculator.cs" Link="Calculator.cs" />
+  </ItemGroup>
+</Project>

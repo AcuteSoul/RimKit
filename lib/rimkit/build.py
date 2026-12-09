@@ -403,6 +403,11 @@ def build(args, argv):
         (pending / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                                               encoding="utf-8")
         verify_stage(pending, manifest)
+        if getattr(args, "replace_stage", False) and stage.is_dir() and not stage.is_symlink():
+            # Mod mode owns MOD/.rimkit/build: replace the previous build, but only a stage.
+            if {p.name for p in stage.iterdir()} - {"manifest.json", "Assemblies"}:
+                raise ValueError(f"unexpected files in {stage}; remove them and build again")
+            shutil.rmtree(stage)
         if not stage.exists() and not stage.is_symlink():
             try:
                 pending.rename(stage)
@@ -518,30 +523,94 @@ def lock_main(argv):
         return 1
 
 
+def mod_project(mod):
+    """The one SDK project under MOD/Source."""
+    projects = sorted((mod / "Source").glob("*/*.csproj")) + sorted((mod / "Source").glob("*.csproj"))
+    if len(projects) != 1:
+        found = ", ".join(str(p.relative_to(mod)) for p in projects) or "none"
+        raise ValueError(f"expected one Source/NAME/NAME.csproj in {mod} (found: {found}); "
+                         "pass the .csproj with --references and --stage")
+    return projects[0]
+
+
+def install_dll(stage, mod):
+    """Copy the built DLL into MOD/1.6/Assemblies, where the game loads it."""
+    manifest = read_json(stage / "manifest.json")
+    name = manifest["mod_dll"]["name"]
+    target = mod / GAME_VERSION / "Assemblies" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".rwbuild-", suffix=".dll",
+                                     delete=False) as stream:
+        stream.write((stage / "Assemblies" / name).read_bytes())
+        pending = Path(stream.name)
+    try:
+        if sha256(pending) != manifest["mod_dll"]["sha256"]:
+            raise ValueError(f"staged DLL changed while installing: {name}")
+        os.replace(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
+    return target
+
+
+def build_mod(args, argv):
+    """rimkit build MOD: lock and stage under MOD/.rimkit, DLL into MOD/1.6/Assemblies."""
+    mod = args.project.resolve()
+    work = mod / ".rimkit"
+    work.mkdir(exist_ok=True)
+    args.project = mod_project(mod)
+    if args.references is None:
+        args.references = generate_lock(argparse.Namespace(
+            version=args.version, profile=args.profile, output=work / f"references-{GAME_VERSION}.json",
+            mod=args.mod, relative=False))
+    if args.stage is None:
+        args.stage = work / "build"
+        args.replace_stage = True
+    stage = build(args, argv).parent
+    return install_dll(stage, mod)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["lock"]:
         return lock_main(argv[1:])
     parser = argparse.ArgumentParser(
+        prog="rimkit build",
         description=__doc__,
-        epilog='Reference lock JSON: {"game_version":"1.6","dlls":{"Assembly-CSharp.dll":'
-               '{"path":"relative/or/absolute/path/Assembly-CSharp.dll","sha256":"..."}, ...}}. '
-               'Generate it with: rimkit lock --profile ModsConfig.xml --output references.json. The project must have a Git HEAD. '
-               'The stage parent must exist. Reusing the same stage requires an identical manifest and DLL.',
+        epilog="Usual way: rimkit build MODFOLDER. It finds Source/NAME/NAME.csproj, pins the game and "
+               "Harmony DLLs in MODFOLDER/.rimkit/references-1.6.json, builds in MODFOLDER/.rimkit/build "
+               "and copies the DLL to MODFOLDER/1.6/Assemblies. "
+               "Explicit way: rimkit build PROJECT.csproj --references LOCK --stage DIR "
+               '(LOCK from rimkit lock --output LOCK; JSON {"game_version":"1.6","dlls":{"Assembly-CSharp.dll":'
+               '{"path":"...","sha256":"..."}, ...}}). The project must have a Git HEAD. '
+               "The stage parent must exist. Reusing the same stage requires an identical manifest and DLL.",
     )
-    parser.add_argument("project", type=Path)
-    parser.add_argument("--version", required=True, help=f"RimWorld version (only {GAME_VERSION})")
-    parser.add_argument("--references", required=True, type=Path, help="path to the pinned DLL lock")
-    parser.add_argument("--stage", required=True, type=Path, help="separate staging root")
+    parser.add_argument("project", type=Path, help="mod folder (with About/About.xml) or a .csproj")
+    parser.add_argument("--version", default=GAME_VERSION, help=f"RimWorld version (only {GAME_VERSION})")
+    parser.add_argument("--references", type=Path, help="pinned DLL lock (mod folder: made for you)")
+    parser.add_argument("--stage", type=Path, help="separate staging root (mod folder: MOD/.rimkit/build)")
+    parser.add_argument("--profile", type=Path, help="mod folder only: ModsConfig.xml for the lock")
+    parser.add_argument("--mod", action="append", default=[], metavar="PACKAGE[=File.dll]",
+                        help="mod folder only: also pin DLLs of an active mod")
     parser.add_argument("--dotnet", help="path to a .NET SDK host")
     args = parser.parse_args(argv)
     try:
+        if (args.project / "About" / "About.xml").is_file():
+            mod = args.project
+            dll = build_mod(args, argv)
+            print(f"built {dll}")
+            print(f"next: rimkit test {mod}")
+            return 0
+        if args.project.is_dir():
+            raise ValueError(f"{args.project} is not a mod folder (no About/About.xml); "
+                             "pass the mod folder or a .csproj")
+        if args.references is None or args.stage is None:
+            raise ValueError("a .csproj needs --references LOCK and --stage DIR; "
+                             "simpler: rimkit build MODFOLDER")
         print(build(args, argv))
         return 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

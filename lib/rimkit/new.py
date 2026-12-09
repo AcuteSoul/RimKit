@@ -53,9 +53,8 @@ LOAD_FOLDERS = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
-  <!-- Game, Unity and Harmony references come from the lock:
-       rimkit lock --profile MODSCONFIG --output references.json
-       rimkit build Source/{ident}/{ident}.csproj --version {version} --references references.json --stage STAGE -->
+  <!-- Build from the mod folder: rimkit build MODFOLDER (game and Harmony references are pinned for you).
+       The SDK compiles every .cs file in this folder; do not add Compile Include items. -->
   <PropertyGroup>
     <TargetFramework>{framework}</TargetFramework>
     <OutputType>Library</OutputType>
@@ -90,16 +89,17 @@ AGENTS = """# {name} ({package})
 RimWorld {version} mod. Shared rules: `$RIMKIT_ROOT/AGENTS.md`.
 
 - XML Defs: `{version}/Defs/`, patches: `{version}/Patches/`.{csharp}
-- Check after every edit: `rimkit check` (changed files) or `rimkit check mod .`.
+- Check after every edit: `rimkit check` (changed files) or `rimkit check .` (whole mod, C# included).
 - Notes for the next session: `rimkit note "file:line what it shows"`.
 """
 
 CSHARP_LINE = """
-- C#: `Source/{ident}/`. The built DLL goes to `{version}/Assemblies/` (`rimkit build`, `rimkit stage`)."""
+- C#: `Source/{ident}/`. `rimkit build .` compiles it and puts the DLL into `{version}/Assemblies/`;
+  then `rimkit test .`. For a clean upload folder: `rimkit stage . --output DIR`."""
 
 NOTES = "# Notes for {package}\n\n"
 
-GITIGNORE = "bin/\nobj/\n*.user\n"
+GITIGNORE = "bin/\nobj/\n*.user\n.rimkit/build/\n.rimkit/references-*.json\n"
 
 
 def identifier(text):

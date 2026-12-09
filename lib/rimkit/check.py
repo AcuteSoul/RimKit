@@ -81,7 +81,7 @@ DIAGNOSTIC = re.compile(r"^(.*?)\s*:\s*(warning|error)\s+(\w+):\s*(.*?)\s*$")
 POSITION = re.compile(r"^(.*?)\((\d+)(?:,(\d+)(?:,\d+,\d+)?)?\)$")
 
 
-def report_build(proc, success, inputs, source_paths=None, dll_hashes=None):
+def report_build(proc, success, inputs, source_paths=None, dll_hashes=None, hint=None):
     diagnostics = []
     seen = set()
     output = proc.stdout + proc.stderr
@@ -144,6 +144,8 @@ def report_build(proc, success, inputs, source_paths=None, dll_hashes=None):
         if not diagnostics:
             print(output[-1000:])
         print("FAIL build failed")
+        if hint and any(d["code"] in ("CS0246", "CS0103") for d in diagnostics):
+            print(hint)
     if proc.returncode:
         sys.exit(1)
 
@@ -168,6 +170,11 @@ def package_references(explicit):
     """DLLs of the explicitly requested source packages, minus ones RimKit pins itself."""
     pinned = {"assembly-csharp.dll", "0harmony.dll"}
     refs = []
+    for name in explicit:
+        if "/" in name or "\\" in name:
+            fail(f"--with-source takes the packageId of an installed mod, not a path ({name}); "
+                 "for your own mod's types check its whole project folder: rimkit check cs Source/NAME",
+                 "invalid_input")
     for package in rwsources.resolve(explicit, config=source_config, include_defaults=False):
         if not package.found:
             fail(f"source package {package.id} is not installed", "source_missing")
@@ -178,6 +185,38 @@ def package_references(explicit):
             fail(f"source package {package.id} has no assemblies for this profile", "source_missing")
         refs.extend(dlls)
     return refs
+
+
+_VANILLA_TEXTURES = None
+
+
+def vanilla_texture(path):
+    """True when a Core/DLC Def uses this texPath: 1.6 packs vanilla textures in asset
+    bundles, so there are no loose files to look for."""
+    global _VANILLA_TEXTURES
+    if _VANILLA_TEXTURES is None:
+        _VANILLA_TEXTURES = set()
+        pattern = re.compile(rb"<texPath>\s*([^<]+?)\s*</texPath>")
+        for f in glob.glob(GAME + "/Data/*/Defs/**/*.xml", recursive=True):
+            try:
+                raw = open(f, "rb").read()
+            except OSError:
+                continue
+            _VANILLA_TEXTURES.update(m.decode("utf-8", "replace").replace("\\", "/")
+                                     for m in pattern.findall(raw))
+    path = path.replace("\\", "/")
+    return path in _VANILLA_TEXTURES or any(t.startswith(path + "/") for t in _VANILLA_TEXTURES)
+
+
+def project_folder(path):
+    """The folder of the nearest .csproj above PATH, else the file's own folder."""
+    path = Path(path).resolve()
+    for folder in path.parents:
+        if any(folder.glob("*.csproj")):
+            return folder
+        if (folder / "About" / "About.xml").is_file():
+            break
+    return path.parent
 
 
 def cmd_cs(args):
@@ -191,7 +230,11 @@ def cmd_cs(args):
         fail("unknown cs option")
     files = []
     for s in src:
-        files += sorted(glob.glob(s + "/**/*.cs", recursive=True)) if os.path.isdir(s) else [s]
+        if os.path.isdir(s):
+            files += sorted(f for f in glob.glob(s + "/**/*.cs", recursive=True)
+                            if not {"obj", "bin"} & set(Path(f).relative_to(s).parts[:-1]))
+        else:
+            files.append(s)
     for f in files:
         if not os.path.isfile(f): fail(f"file not found: {f} (create it first)")
     if not files: fail("no .cs files found")
@@ -227,7 +270,11 @@ def cmd_cs(args):
                            env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"})
         if any(file_hash(path) != digest for path, digest in dll_hashes.items()):
             fail("a compiler reference changed during build", "stale_index")
-        return report_build(p, "OK compiled", inputs, source_paths, dll_hashes)
+        hint = None
+        if len(files) == 1:
+            hint = (f"next: if the type is in another file of the mod, check the whole folder: "
+                    f"rimkit check cs {project_folder(files[0])}")
+        return report_build(p, "OK compiled", inputs, source_paths, dll_hashes, hint)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -855,8 +902,9 @@ def cmd_mod(args):
                 par = os.path.dirname(base)
                 ok = any(os.path.isfile(base + e) for e in (".png", ".dds", ".jpg", ".tga")) or (
                     os.path.isdir(par) and any(x.lower().startswith(os.path.basename(base).lower() + "_") for x in os.listdir(par)))
-                if not ok and not os.path.isdir(base) and not glob.glob(GAME + "/Data/*/Textures/" + t + "*"):
-                    warns.append(f"texPath '{t}': no local texture (and not vanilla)")
+                if (not ok and not os.path.isdir(base) and not glob.glob(GAME + "/Data/*/Textures/" + t + "*")
+                        and not vanilla_texture(t)):
+                    warns.append(f"texPath '{t}': no local texture and no Core/DLC Def uses it")
         for f in sorted(glob.glob(fo + "/Patches/**/*.xml", recursive=True)):
             try:
                 if etree.parse(f).getroot().tag != "Patch": warns.append(f"{os.path.relpath(f, d)}: root should be <Patch>")
