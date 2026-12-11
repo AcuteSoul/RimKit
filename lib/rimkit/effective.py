@@ -40,7 +40,7 @@ def _configure(profile_path=None, mod_path=None):
     rwcheck.def_partial = False
 
     input_path = str(mod.path / "About" / "About.xml") if mod else None
-    data = rwcheck.game_data(input_path)
+    data = rwcheck.game_data(input_path, replay_only=True)
     history = rwcheck.PatchHistory(data["merged"], 10000)
     sources = []
     if profile:
@@ -98,18 +98,32 @@ def _descendants(tree, names):
     return affected
 
 
-def _ancestor_names(tree, matches):
-    parents = {el.get("Name"): el for el in tree if isinstance(el.tag, str) and el.get("Name")}
-    names = set()
-    for element in matches:
-        parent = element.get("ParentName")
-        visited = set()
-        while parent and parent not in visited:
-            visited.add(parent)
-            names.add(parent)
-            ancestor = parents.get(parent)
-            parent = ancestor.get("ParentName") if ancestor is not None else None
+def _ancestor_names(tree, raw):
+    """Only claim effective values if this particular chain resolves uniquely."""
+    parents = defaultdict(list)
+    for el in tree:
+        if isinstance(el.tag, str) and el.get("Name"):
+            parents[el.get("Name")].append(el)
+    names = []
+    node = raw
+    while node.get("ParentName"):
+        name = node.get("ParentName")
+        if name in names:
+            raise ValueError(f"ParentName cycle: {' -> '.join([*names, name])}")
+        if not parents[name]:
+            raise ValueError(f"ParentName {name!r} missing for {_label(node)!r}")
+        if len(parents[name]) != 1:
+            raise ValueError(f"Ambiguous ParentName {name!r}: {len(parents[name])} definitions")
+        names.append(name)
+        node = parents[name][0]
     return names
+
+
+def _scope(profile, mod):
+    if not profile:
+        print("No selected profile: game corpus and local input only. Active load order unknown.")
+    elif mod and mod.id not in profile.active:
+        print(f"Candidate: {mod.id} is inactive. Simulating it after the selected profile.")
 
 
 def _reverse_links(tree, targets):
@@ -160,11 +174,13 @@ def _field_origins(resolved, origin, top):
 def _matching_history(history, names):
     report = history.report()
     rows = []
+    if report["truncated"]:
+        print("Partial patch history: some selections, operations or XML values were clipped.")
     for entry in report["patch_history"]:
         selected = entry.get("selected_nodes", [])
         if any(node.get("def_name_or_abstract") in names for node in selected):
             rows.append(entry)
-    return report, rows
+    return rows
 
 
 def _print_history(rows):
@@ -180,6 +196,7 @@ def _print_history(rows):
 
 def _effective(name, profile_path=None, mod_path=None, impact=False):
     profile, mod, data, history = _configure(profile_path, mod_path)
+    _scope(profile, mod)
     tree = data["merged"]
     matches = _lookup(tree, name)
     if not matches:
@@ -195,7 +212,7 @@ def _effective(name, profile_path=None, mod_path=None, impact=False):
         print(f"  Direct reverse links ({len(links)}):")
         for tag, label, hits in links:
             print(f"    <{tag}> {label}: {', '.join(hits)}")
-        report, rows = _matching_history(history, {name, *roots})
+        rows = _matching_history(history, {name, *roots})
         _print_history(rows)
         if history.uncertain:
             print("UNCERTAIN: patch replay was partial; impact may omit later effects.")
@@ -206,6 +223,7 @@ def _effective(name, profile_path=None, mod_path=None, impact=False):
         tags = ", ".join(sorted({el.tag for el in matches}))
         raise ValueError(f"Ambiguous Def {name!r}: {len(matches)} matches ({tags}) in the selected corpus")
     raw = matches[0]
+    ancestors = _ancestor_names(tree, raw)
     inheritance = Inheritance(tree)
     result = inheritance.get(raw)
     origin_map = {node: inheritance.origin[node] for node in result.iter()
@@ -215,8 +233,7 @@ def _effective(name, profile_path=None, mod_path=None, impact=False):
     print("Field provenance:")
     for field, owner in _field_origins(result, origin_map, raw):
         print(f"  {field}: {owner}")
-    report, rows = _matching_history(history, {name, *(_ancestor_names(tree, matches)),
-                                                *(el.get("Name") for el in matches if el.get("Name"))})
+    rows = _matching_history(history, {name, *ancestors, raw.get("Name") or name})
     _print_history(rows)
     if history.uncertain:
         print("UNCERTAIN: patch replay was partial; effective values after an unsupported or failed operation may be incomplete.")
@@ -226,7 +243,10 @@ def _effective(name, profile_path=None, mod_path=None, impact=False):
 
 def _conflicts(profile_path=None, mod_path=None):
     profile, mod, data, history = _configure(profile_path, mod_path)
+    _scope(profile, mod)
     report = history.report()
+    if report["truncated"]:
+        print("Partial patch history: some selections, operations or XML values were clipped.")
     rows = report["hotspots"]
     categories = defaultdict(list)
     for row in rows:
@@ -245,7 +265,7 @@ def _conflicts(profile_path=None, mod_path=None):
         if len(mutations) > 1:
             repeated.append((node_id, mutations))
     print("Patch conflict review:")
-    if not rows and not repeated:
+    if not rows and not repeated and not history.uncertain and not report["truncated"]:
         print("  No repeated changes or cross-mod hotspots were detected.")
     for category, entries in sorted(categories.items()):
         print(f"  {category} ({len(entries)}):")

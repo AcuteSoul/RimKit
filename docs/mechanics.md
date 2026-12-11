@@ -13,7 +13,8 @@ meaning and depend on the target signature. Use `rimkit find Type.Method` and
 
 `rimkit check saves DIR [OLD_DIR]` scans for literal `Scribe_*.Look` keys in
 C# source. Supplying the prior source directory compares added and removed
-keys, which helps find accidental save migrations after a field rename. Keep
+keys, which helps find accidental save migrations after a field rename.
+If either tree has no C# files, RimKit skips the comparison and reports why. Keep
 the serialized key stable when renaming a C# field, or add an explicit
 migration. Review duplicate keys and base `ExposeData` calls manually.
 

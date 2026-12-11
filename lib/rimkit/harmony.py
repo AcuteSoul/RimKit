@@ -3,6 +3,7 @@ from collections import defaultdict
 import re
 
 from rimkit import check, typeindex
+from rimkit.mechanics import strip_comments
 
 TARGET = re.compile(r'\[\s*(?:HarmonyLib\.)?HarmonyPatch(?:Attribute)?\s*\((.*?)\)\s*\]', re.S)
 TYPE = re.compile(r'typeof\s*\(\s*([\w.]+)\s*\)')
@@ -65,7 +66,7 @@ def inspect_patches(root, paths):
         body = path.read_text(encoding="utf-8-sig", errors="replace")
         if "Harmony" not in body:
             continue
-        body = re.sub(r'//[^\n]*|/\*.*?\*/', lambda m: '\n' * m[0].count('\n'), body, flags=re.S)
+        body = strip_comments(body)
         attrs = list(TARGET.finditer(body))
         if not attrs:
             unknowns.append(f"{path}: no explicit HarmonyPatch target resolved")

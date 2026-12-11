@@ -3,7 +3,6 @@
 These are static diagnostics. They deliberately report UNKNOWN when source
 syntax, metadata, or the prior save implementation is not available.
 """
-import json
 import re
 import sys
 from pathlib import Path
@@ -29,12 +28,20 @@ TYPE_DECL = re.compile(r"\bclass\s+(\w+)\s*(?:<[^>{}]+>)?\s*:\s*([^\n{]+)")
 
 def files(root, suffixes):
     return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in suffixes
-                  and not ({"obj", "bin", ".git"} & set(p.parts)))
+                  and not ({"obj", "bin", ".git"} & set(p.relative_to(root).parts)))
+
+
+# Keep quoted values (including URLs and Scribe keys) and line numbers.
+_TOKENS = re.compile(r"""@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|/\*.*?\*/""", re.S)
+
+
+def strip_comments(body):
+    return _TOKENS.sub(lambda m: " " + "\n" * m[0].count("\n") if m[0].startswith("/") else m[0], body)
 
 
 def text(path):
     try:
-        return path.read_text(encoding="utf-8-sig", errors="replace")
+        return strip_comments(path.read_text(encoding="utf-8-sig", errors="replace"))
     except OSError:
         return ""
 
@@ -80,14 +87,14 @@ def save_keys(root):
             line = body.count("\n", 0, match.start()) + 1
             keys.setdefault(key, []).append({"file": str(path), "line": line,
                                               "field": match.group(1).strip()})
-        for match in re.finditer(r"\b(?:ExposeData|PostExposeData)\s*\(", body):
+        for match in re.finditer(r"\boverride\s+void\s+(ExposeData|PostExposeData)\s*\(\s*\)\s*\{", body):
             start = match.end()
             # Only inspect a small source window. This is a conservative textual
             # signal, not a C# parser or proof of the complete method body.
             window = body[start:start + 5000]
             if "Scribe_" not in window:
                 continue
-            if "base.ExposeData" not in window and "base.PostExposeData" not in window:
+            if not re.search(r"\bbase\s*\.\s*" + match[1] + r"\s*\(", window):
                 risks.append({"severity": "warning", "code": "base_expose_data_missing", "file": str(path),
                               "line": body.count("\n", 0, match.start()) + 1,
                               "message": "Scribe calls found near ExposeData/PostExposeData without a nearby base call; verify inherited state is saved."})
@@ -96,14 +103,12 @@ def save_keys(root):
     return keys, risks, unknowns
 
 
-def prior_keys(old_root):
-    return save_keys(old_root)[0]
-
-
 def saves(root, old_root=None):
     keys, rows, unknowns = save_keys(root)
     if old_root:
-        old = prior_keys(old_root)
+        old, _, prior_unknowns = save_keys(old_root)
+        unknowns.extend("prior source: " + issue for issue in prior_unknowns)
+    if old_root and not unknowns:
         for key in sorted(set(old) & set(keys)):
             old_fields = {Path(item["field"].replace(".", "/")).name for item in old[key]}
             new_fields = {Path(item["field"].replace(".", "/")).name for item in keys[key]}
@@ -117,6 +122,8 @@ def saves(root, old_root=None):
         for key in sorted(set(keys) - set(old)):
             rows.append({"severity": "info", "code": "added_save_key", "key": key,
                          "locations": keys[key], "message": f"New save key {key!r}; confirm its default and migration behavior."})
+    elif old_root:
+        unknowns.append("save key comparison skipped because a source tree is unavailable")
     else:
         unknowns.append("prior source was not supplied; changed/renamed save keys cannot be compared")
     for key, locations in keys.items():
@@ -131,7 +138,7 @@ def saves(root, old_root=None):
 def run(args):
     json_mode = "--json" in args
     args = [arg for arg in args if arg != "--json"]
-    if len(args) < 2 or args[0] not in ("harmony", "saves"):
+    if len(args) < 2 or args[0] not in ("harmony", "saves") or len(args) > (3 if args[0] == "saves" else 2):
         message = "usage: rimkit check harmony DIR | rimkit check saves DIR [OLD_DIR]"
         if json_mode:
             return emit(error("rimkit.check.mechanics", "invalid_input", message), 2)

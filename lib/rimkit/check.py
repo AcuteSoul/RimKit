@@ -23,7 +23,7 @@ against the corpus and does not claim references_valid.
 """
 import glob, os, re, subprocess, sys, tempfile, shutil
 import contextlib
-from collections import defaultdict
+from collections import ChainMap, defaultdict
 from dataclasses import dataclass
 import io
 from copy import deepcopy
@@ -301,10 +301,10 @@ def cmd_csproj(args):
 
 _data = {}
 profile = None
-def game_data(input_path=None):
+def game_data(input_path=None, *, replay_only=False):
     # One check process handles one input (or one mod batch). Include the
     # checked mod's local Defs even when it is not installed or active.
-    if _data: return _data
+    if _data and not replay_only: return _data
     merged = etree.Element("Defs")
     own = input_mod(input_path) if input_path else None
     if profile is not None:
@@ -316,18 +316,14 @@ def game_data(input_path=None):
         roots = glob.glob(GAME + "/Data/*/Defs") + [
             str(path) for package in rwsources.resolve(config=source_config) for path in package.defs]
         files = [f for root in roots for f in sorted(glob.glob(root + "/**/*.xml", recursive=True))]
+    own_files = []
     if own is not None:
-        own_active = (profile.active if profile is not None else set()) | {own.id}
+        active = (profile.active if profile is not None else set()) | {own.id}
         release = profile.release if profile is not None else rwenv.GAME_VERSION
-        files += [f for f in own.files("Defs", "*.xml", release, own_active)]
-    # Repeated Data roots and an installed copy of the input mod should not
-    # cause each XML file to be parsed twice.
-    files = list(dict.fromkeys(str(Path(f).resolve()) for f in files))
-    own_files = set()
-    if own is not None:
-        own_active = (profile.active if profile is not None else set()) | {own.id}
-        release = profile.release if profile is not None else rwenv.GAME_VERSION
-        own_files = {str(Path(f).resolve()) for f in own.files("Defs", "*.xml", release, own_active)}
+        own_files = [str(f.resolve()) for f in own.files("Defs", "*.xml", release, active)]
+    # Retain profile order, including for a local copy replacing an installed mod.
+    files = list(dict.fromkeys([str(Path(f).resolve()) for f in files] + own_files))
+    own_files = set(own_files)
     trusted_tags, corpus_fields = set(), set()
     read_files = []
     for f in files:
@@ -335,14 +331,16 @@ def game_data(input_path=None):
             tree = read_xml(f)
             read_files.append(str(Path(f).resolve()))
         except (OSError, etree.XMLSyntaxError):
-            if profile is not None:
+            if profile is not None or replay_only or f in own_files:
                 raise
             continue
+        if replay_only and tree.tag != "Defs":
+            raise ValueError(f"{f}: expected a Defs root")
         for el in list(tree):
             if not isinstance(el.tag, str):
                 continue
             merged.append(el)
-            if f not in own_files:
+            if not replay_only and f not in own_files:
                 for node in el.iter():
                     if isinstance(node.tag, str):
                         trusted_tags.add(node.tag)
@@ -352,6 +350,8 @@ def game_data(input_path=None):
     mod_names = {m.about.findtext("name", "").strip().casefold() for m in mods}
     if own is not None:
         mod_names.add(own.about.findtext("name", "").strip().casefold())
+    if replay_only:
+        return dict(merged=merged, mod_names=mod_names)
     all_tags = {el.tag for el in merged.iter() if isinstance(el.tag, str)}
     abstract_names = {el.get("Name") for el in merged if el.get("Name")}
     def_names = {el.findtext("defName").strip() for el in merged
@@ -422,32 +422,41 @@ def cmd_def(args):
     g = game_data(args[0]); errs = []
     if json_output and not g["checked_sources"]:
         fail("no Def XML corpus was available", "source_missing")
-    own = {el.get("Name") for el in root if el.get("Name")}
     schema = def_schema(args[0])
     def_schema_source = "pe_metadata" if schema is not None else "corpus_tags"
     if schema is None:
+        local_only = set()
         for el in root.iter():
-            if isinstance(el.tag, str) and el.tag not in g["all_tags"] and el.tag != "Defs":
-                errs.append(f"unknown tag <{el.tag}> (never seen in game or source-package defs)")
-    corpus_fields = g["corpus_fields"] if schema is not None else set()
-    references = defaultdict(set)
-    if schema is not None:
-        for ref_def in g["merged"]:
-            if not isinstance(ref_def.tag, str):
+            if not isinstance(el.tag, str) or el.tag == "Defs":
                 continue
+            if el.tag not in g["all_tags"]:
+                errs.append(f"unknown tag <{el.tag}> (never seen in game or source-package defs)")
+            elif el.tag not in g["tags"]:
+                local_only.add(el.tag)
+        if local_only:
+            note = f"{len(local_only)} tag(s) seen only in the input mod, unverified: " + ", ".join(sorted(local_only)[:6])
+            def_unknowns.append(note)
+            print("warn " + note)
+    corpus_fields = g["corpus_fields"] if schema is not None else set()
+    # Deep checks validate many files before replaying any patches. Index
+    # their shared raw Def corpus once, with the current file taking priority.
+    if "parents" not in g:
+        g["parents"] = {el.get("Name"): el for el in g["merged"] if el.get("Name")}
+    parents = ChainMap({el.get("Name"): el for el in root if el.get("Name")}, g["parents"])
+    if schema is not None and "references" not in g:
+        refs = defaultdict(set)
+        for ref_def in g["merged"]:
             def_name = (ref_def.findtext("defName") or "").strip()
             if def_name:
-                references[ref_def.get("Class") or ref_def.tag].add(def_name)
-    parents = {el.get("Name"): el for el in g["merged"] if isinstance(el.tag, str) and el.get("Name")}
-    parents.update({el.get("Name"): el for el in root if isinstance(el.tag, str) and el.get("Name")})
+                refs[ref_def.get("Class") or ref_def.tag].add(def_name)
+        g["references"] = refs
+    references = g.get("references")
     for el in root:
         if not isinstance(el.tag, str): continue
         if schema is not None:
             problems, unknown = schema.check(el, corpus_fields, g["tags"], def_partial, references)
             errs += problems
             def_unknowns.extend(unknown)
-        p = el.get("ParentName")
-        if p and p not in g["names"] and p not in own: errs.append(f"ParentName '{p}' not found")
         seen, current = [], el
         while current is not None and current.get("ParentName"):
             name = current.get("ParentName")
@@ -456,7 +465,10 @@ def cmd_def(args):
                 break
             seen.append(name)
             current = parents.get(name)
-            if current is not None and current.tag != el.tag and not (current.get("Class") or el.get("Class")):
+            if current is None:
+                errs.append(f"{rwschema.describe(el)}: ParentName '{name}' not found")
+                break
+            if current.tag != el.tag and not (current.get("Class") or el.get("Class")):
                 print(f"warn {rwschema.describe(el)}: parent {name!r} is <{current.tag}>, not <{el.tag}>")
         if el.tag.endswith("Def") and el.get("Abstract") != "True" and el.find("defName") is None:
             errs.append(f"<{el.tag}> without defName")

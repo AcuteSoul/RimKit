@@ -6,7 +6,7 @@ RimKit can replay the supported XML patch operations against the selected raw De
 rimkit find -d DefName --effective [--profile PATH] [--mod DIR]
 ```
 
-This prints the effective Def XML, identifies fields inherited from abstract parents or declared on the Def itself, and lists recorded patch operations that selected the Def. The selected profile supplies the active mods and load order. `--mod DIR` selects a checked out or installed mod as the Def corpus context. When that mod is not active in the profile, RimKit loads its local Defs and replays its patches after the selected profile as a candidate. Without a profile, RimKit uses the game corpus and selected mod files.
+This prints the effective Def XML, identifies fields inherited from abstract parents or declared on the Def itself, and lists recorded patch operations that selected the Def. The selected profile supplies the active mods and load order. `--mod DIR` selects a checked out or installed mod as the Def corpus context. When that mod is not active in the profile, RimKit loads its local Defs and replays its patches after the selected profile as a candidate. Without a profile, RimKit uses the game corpus and selected mod files. The output flags an inactive candidate or an unknown load order. An effective lookup stops if the selected parent chain is missing, ambiguous or cyclic.
 
 To inspect descendants, reverse references and related patch operations:
 
