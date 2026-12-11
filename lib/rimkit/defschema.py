@@ -13,6 +13,7 @@ inherited node.
 """
 
 import difflib
+import math
 import re
 from copy import deepcopy
 
@@ -32,6 +33,13 @@ LISTS = {"System.Collections.Generic.List", "System.Collections.Generic.HashSet"
 DICTIONARIES = {"System.Collections.Generic.Dictionary", "System.Collections.Generic.SortedDictionary"}
 CUSTOM_LOADER = "LoadDataFromXmlCustom"
 NAMESPACES = ("Verse.", "RimWorld.")
+INTEGER_RANGES = {
+    "System.Byte": (0, 255), "System.SByte": (-128, 127),
+    "System.Int16": (-32768, 32767), "System.UInt16": (0, 65535),
+    "System.Int32": (-(2**31), 2**31 - 1), "System.UInt32": (0, 2**32 - 1),
+    "System.Int64": (-(2**63), 2**63 - 1), "System.UInt64": (0, 2**64 - 1),
+}
+FLOAT_TYPES = {"System.Single", "System.Double", "System.Decimal"}
 
 
 def generic_args(name):
@@ -114,7 +122,8 @@ class DefSchema:
         return self._fields[key]
 
     # -- checking --------------------------------------------------------
-    def check(self, def_el, corpus_fields=frozenset(), corpus_tags=frozenset(), partial=False):
+    def check(self, def_el, corpus_fields=frozenset(), corpus_tags=frozenset(), partial=False,
+              references=None):
         """(errors, unknown subtree notes) for one top-level Def element.
 
         CORPUS_FIELDS holds (Def tag, child tag) pairs that loaded game data
@@ -124,6 +133,7 @@ class DefSchema:
         unresolved Def class into an unknown instead of an error.
         """
         self._corpus = corpus_fields
+        self._references = references or {}
         errors, unknowns = [], []
         name = def_el.get("Class") or def_el.tag
         found = self.resolve(name)
@@ -145,7 +155,10 @@ class DefSchema:
         return errors, unknowns
 
     def _object(self, el, found, path, errors, unknowns):
-        if self.custom_loaded(found) or found[1].get("kind") == "enum":
+        if self.custom_loaded(found):
+            unknowns.append(f"{path}: {short(found[1]['name'])} uses {CUSTOM_LOADER}; its XML values are not schema-checked")
+            return
+        if found[1].get("kind") == "enum":
             return
         table = self.fields(found)
         folded = {key.casefold(): key for key in table}
@@ -176,13 +189,21 @@ class DefSchema:
 
     def _value(self, el, type_name, path, errors, unknowns):
         children = [c for c in el if isinstance(c.tag, str)]
-        if not children:
-            return  # text value: parsed by the game, not by the schema
+        if not children and not el.get("Class"):
+            self._scalar(el, type_name, path, errors, unknowns)
+            return
         if el.get("Class"):
             found = self.resolve(el.get("Class"))
             if found is None:
                 unknowns.append(f"{path}: Class {el.get('Class')!r} is not in the indexed assemblies")
                 return
+            expected = self.resolve(type_name)
+            compatible = self._compatible(found, expected) if expected is not None else None
+            if compatible is False:
+                errors.append(f"line {el.sourceline}: {path}: Class {el.get('Class')!r} is not compatible "
+                              f"with {rwtypeindex.pretty(type_name)}")
+            elif compatible is None:
+                unknowns.append(f"{path}: Class compatibility with {rwtypeindex.pretty(type_name)} is unknown")
             return self._object(el, found, path, errors, unknowns)
         type_name = type_name or ""
         base = plain(type_name)
@@ -212,8 +233,69 @@ class DefSchema:
             unknowns.append(f"{path}: type {rwtypeindex.pretty(type_name)} is not in the indexed assemblies")
             return
         if self.is_def(found):
+            self._scalar(el, type_name, path, errors, unknowns)
             return  # Def reference or inline Def: resolved by the game's cross-reference loader
         self._object(el, found, path, errors, unknowns)
+
+    def _compatible(self, actual, expected):
+        expected_name = plain(expected[1]["name"])
+        chain = self.chain_names(actual)
+        if expected_name in chain:
+            return True
+        return None if self.incomplete(actual) else False
+
+    def _scalar(self, el, type_name, path, errors, unknowns):
+        """Check scalar encodings when metadata gives us a closed, known type."""
+        text = (el.text or "").strip()
+        if not text:
+            return
+        base = plain(type_name)
+        line = f"line {el.sourceline}: {path}: "
+        if base == "System.Boolean":
+            if text.casefold() not in {"true", "false", "1", "0"}:
+                errors.append(line + f"invalid Boolean value {text!r}; expected true, false, 1 or 0")
+            return
+        if base in INTEGER_RANGES:
+            low, high = INTEGER_RANGES[base]
+            if not re.fullmatch(r"[+-]?\d+", text):
+                errors.append(line + f"invalid integer value {text!r}")
+            else:
+                value = int(text)
+                if not low <= value <= high:
+                    errors.append(line + f"integer value {value} is outside {base} range [{low}, {high}]")
+            return
+        if base in FLOAT_TYPES:
+            try:
+                value = float(text)
+                if not math.isfinite(value):
+                    raise ValueError
+                if base == "System.Single" and abs(value) > 3.4028235e38:
+                    raise ValueError
+            except ValueError:
+                errors.append(line + f"invalid {short(base)} value {text!r}")
+            return
+        found = self.resolve(type_name)
+        if found is not None and found[1].get("kind") == "enum":
+            choices = {field.get("name") for field in found[1].get("fields", [])
+                       if field.get("is_const") and field.get("static_member")}
+            if choices and ("," in text or text.lstrip("-").isdigit()):
+                unknowns.append(f"{path}: numeric or composite enum requires loader verification")
+            elif choices and text not in choices:
+                errors.append(line + f"unknown {short(base)} value {text!r}; expected one of "
+                              + ", ".join(sorted(choices)))
+            elif not choices:
+                unknowns.append(f"{path}: enum values for {rwtypeindex.pretty(type_name)} are unavailable")
+            return
+        if found is not None and self.is_def(found):
+            # Def references are checked only when the caller supplied a complete active corpus.
+            keys = (plain(found[1]["name"]), short(found[1]["name"]))
+            names = next((self._references[k] for k in keys if k in self._references), None)
+            if any(n.get("MayRequire") or n.get("MayRequireAnyOf") for n in (el, *el.iterancestors())):
+                unknowns.append(f"{path}: conditional Def reference not checked ({text!r})")
+            elif names is None:
+                unknowns.append(f"{path}: Def reference {text!r} not checked; no active Def corpus supplied")
+            elif text not in names:
+                errors.append(line + f"{short(base)} reference {text!r} was not found in the active Defs")
 
 
 def describe(def_el, line=True):

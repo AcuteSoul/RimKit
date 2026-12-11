@@ -124,8 +124,10 @@ class TypeIndex:
                     self.records.append((order, record))
         self.by_full = {}
         self.by_short = {}
+        self.by_dotted = {}
         for order, record in self.records:
             self.by_full.setdefault(plain(record["name"]), []).append((order, record))
+            self.by_dotted.setdefault(plain(record["name"]).replace("+", "."), []).append((order, record))
             self.by_short.setdefault(short(record["name"]), []).append((order, record))
 
     def assembly(self, order):
@@ -135,8 +137,7 @@ class TypeIndex:
     def find(self, name):
         """Types named NAME: full name (Verse.Thing), nested (Outer.Inner) or short name."""
         name = plain(name.replace("+", "."))
-        exact = [item for key, items in self.by_full.items()
-                 if key.replace("+", ".") == name for item in items]
+        exact = self.by_dotted.get(name)
         if exact:
             return exact
         if "." in name:
