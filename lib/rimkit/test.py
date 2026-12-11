@@ -307,6 +307,10 @@ def run(directory, mod, needs_link, args, selected_profile, order, run_id, insta
         raw = log.read_bytes()
         snapshot_path = directory / "Player.snapshot.log"
         snapshot_path.write_bytes(raw)
+        # Keep just the latest isolated snapshot across normal run cleanup.
+        latest = directory / "last-test.log"
+        latest.write_bytes(raw)
+        latest.replace(directory.parent / "last-test.log")
         log_hash = sha256(raw)
         game_log = raw.decode("utf-8", errors="replace")
         observed_version = log_game_version(game_log)
@@ -512,6 +516,8 @@ def main():
             write_config(directory, profile, order)
             if not json_output:
                 print(f"running: {directory}", flush=True)
+            # A failed launch must never point the user at an earlier run.
+            (cache / "last-test.log").unlink(missing_ok=True)
             return run(directory, mod, not copies, args, selected_profile, order, run_id, installed)
     except (OSError, ValueError, CycleError, etree.XMLSyntaxError, subprocess.TimeoutExpired) as exc:
         if json_output:

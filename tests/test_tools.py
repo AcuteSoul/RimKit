@@ -287,6 +287,9 @@ elif mode in ("pickle-passed", "pickle-wrong-scenario"):
         self.assertTrue(run["load_tested"])
         self.assertFalse(run["runtime_tested"])
         self.assertIsNone(run["save_reload_passed"])
+        snapshot = self.tool("rwlog", "--last-test", "--json")
+        self.assertEqual(snapshot.returncode, 0, snapshot.stderr)
+        self.assertIn(run["log_hash"], snapshot.stdout)
 
     def test_rwtest_json_missing_profile_is_classified(self):
         result = self.tool("rwtest", self.target, "--json", "--dry",

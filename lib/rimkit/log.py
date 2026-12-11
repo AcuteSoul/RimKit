@@ -1,6 +1,7 @@
 """rimkit log: compact RimWorld Player.log triage for small models. Read-only, stdlib only.
 
   rimkit log [LOG]                summary + top groups (default: real Player.log, current session)
+  rimkit log --last-test         latest isolated test snapshot, even without --keep
   rimkit log --prev               previous session log (Player-prev.log)
   rimkit log LOG --show G3        full evidence of group G3 (first occurrence)
   rimkit log LOG --grep Prisoner  only groups whose text mentions this (case-insensitive)
@@ -274,11 +275,16 @@ def log_report(args, path):
 def main():
     ap = JsonArgumentParser("rwlog", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("log", nargs="?"); ap.add_argument("--prev", action="store_true")
+    ap.add_argument("--last-test", action="store_true")
     ap.add_argument("--show"); ap.add_argument("--grep"); ap.add_argument("--all", action="store_true")
     ap.add_argument("--json", action="store_true"); ap.add_argument("--top", type=int, default=12)
     ap.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"))
     a = ap.parse_args()
     path = a.log or f"{LOGDIR}/{'Player-prev.log' if a.prev else 'Player.log'}"
+    if a.last_test:
+        if a.log or a.prev or a.diff:
+            ap.error("--last-test cannot be combined with LOG, --prev or --diff")
+        path = str(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rwtest/last-test.log")
     if a.json:
         if a.top < 0 or a.diff and a.show:
             ap.error("--top must be non-negative and --diff cannot be used with --show")

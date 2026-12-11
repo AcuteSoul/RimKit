@@ -12,7 +12,7 @@ Your context is small and gets compacted. After each useful lookup run `rimkit n
 1. Read the mod's own guide if it has one. Run `rimkit trace MOD TERM`, then look up every type, member, Def and XML tag you will use. Note the owner, the caller and the nearest example.
 2. Edit only files inside the mod. Start from a template or the nearest real example. A new mod: `rimkit new DIR --package author.mod [--csharp]`.
 3. `rimkit check` checks every changed file the right way (or pass files / the mod folder). Fix what it reports.
-4. C#: `rimkit build MODDIR`. To see it load: `rimkit test MODDIR`, then `rimkit log`.
+4. C#: `rimkit build MODDIR`. To see it load: `rimkit test MODDIR`, then `rimkit log --last-test`.
 
 Report: files changed, commands and their results, and what was NOT tested in game.
 

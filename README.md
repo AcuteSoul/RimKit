@@ -25,7 +25,7 @@ cd MyMod
 rimkit find Building_Door.PawnCanOpen          # real API, never guessed
 rimkit template hediff --version 1.6           # a starting fragment and its checks
 rimkit check                                   # check every changed file
-rimkit test .                                  # load it in an isolated game, then: rimkit log
+rimkit test .                                  # load it in an isolated game, then: rimkit log --last-test
 ```
 
 On Windows use `bin\rimkit.cmd` (it finds `py -3` or `python`), or add
@@ -59,7 +59,7 @@ of the released mod.
 3. `rimkit check` after each change (`rimkit check .` checks the whole mod,
    XML and C#). Fix what it reports.
 4. C#: `rimkit build .` (DLL into `1.6/Assemblies`).
-5. `rimkit test .`, then `rimkit log`: the mod loads in an isolated game
+5. `rimkit test .`, then `rimkit log --last-test`: the mod loads in an isolated game
    without your saves or mod list. A clean log proves loading, not behaviour.
 6. Release: `rimkit stage . --output DIR`, `rimkit release check DIR`.
 
@@ -147,7 +147,7 @@ when its context is compacted.
 ```sh
 rimkit build mods/MyMod     # pins game/Harmony DLLs, builds, DLL -> mods/MyMod/1.6/Assemblies
 rimkit test mods/MyMod      # loads it in an isolated game
-rimkit log
+rimkit log --last-test
 rimkit stage mods/MyMod --output /path/to/upload/MyMod   # clean copy for release
 rimkit release check /path/to/upload/MyMod
 ```
@@ -164,7 +164,7 @@ Pickle scenarios and acceptance evidence: [acceptance/README.md](acceptance/READ
 - `rimkit check cs FILE` reports CS0246 for your own type: check the folder
   (`rimkit check cs Source/MyMod`), one file does not see its neighbours.
 - `rimkit test` says the game closed by itself: read the log lines it prints
-  and `rimkit log`; Workshop mods (Harmony) load only while Steam runs.
+  and `rimkit log --last-test`; Workshop mods (Harmony) load only while Steam runs.
 - `rimkit log` shows `harmony_missing`: Harmony did not load before the mod;
   fix the load order or the install, do not replace Harmony with reflection.
 - More: [docs/troubleshooting.md](docs/troubleshooting.md).
