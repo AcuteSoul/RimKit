@@ -78,10 +78,13 @@ class ToolsetTests(unittest.TestCase):
 
     def test_text_content_does_not_repeat_the_report(self):
         reply = mcp("lookup", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                               "params": {"name": "rimkit.find_type", "arguments": {"name": "-x"}}})[0]
+                               "params": {"name": "rimkit.find_type", "arguments": {"name": "NeverExistingType"}}})[0]
         text = json.loads(reply["result"]["content"][0]["text"])
         self.assertNotIn("source_report", text)
         self.assertIn("result", text)
+        content = reply["result"]["structuredContent"]
+        report_path = Path(content["report_path"])
+        self.assertEqual(__import__("hashlib").sha256(report_path.read_bytes()).hexdigest(), content["report_id"])
 
 
 class ClientExampleTests(unittest.TestCase):

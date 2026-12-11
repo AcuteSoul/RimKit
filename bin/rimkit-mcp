@@ -334,9 +334,12 @@ class Server:
         self.approval_token = os.environ.get("RIMKIT_MCP_APPROVAL_TOKEN")
 
     def persist_report(self, tool, raw):
-        path = self.report_dir / (tool.replace(".", "_") + ".json")
-        path.write_text(raw + ("" if raw.endswith("\n") else "\n"), encoding="utf-8")
-        return str(path), digest(path.read_bytes())
+        data = raw.encode("utf-8")
+        report_id = digest(data)
+        path = self.report_dir / (report_id + ".json")
+        if not path.exists():
+            path.write_bytes(data)
+        return str(path), report_id
 
     def record(self, tool, args, status, code, report=None, mutating=False, confirmation="none", parent=None):
         row = {"schema": 1, "session_id": self.session, "call_id": uuid.uuid4().hex,
@@ -358,11 +361,79 @@ class Server:
         payload = {"schema": 1, "operation": tool, "status": status, "ok": ok,
                    "command_exit_code": code, "evidence": result.get("evidence", []),
                    "unknowns": result.get("unknowns", []), "warnings": result.get("warnings", []),
-                   "truncated": False, "returned": 1, "available": 1,
-                   "continuation_unavailable": True, "mutating": tool in MUTATING,
+                   "truncated": result.get("truncated", False),
+                   "returned": result.get("returned", result.get("result_count", 1)),
+                   "available": result.get("available", result.get("result_count", 1)),
+                   "continuation_unavailable": False, "mutating": tool in MUTATING,
                    "source_report": result, "result": result}
         payload.update(extra)
         return payload
+
+    def compact(self, tool, payload):
+        """Bound model text independently of the compatibility report for clients."""
+        report = payload.get("result") or {}
+        if tool not in LOOKUP and len(safe_json(payload).encode()) <= MAX_BYTES:
+            return payload
+        if not payload.get("report_id"):
+            path, key = self.persist_report(tool, safe_json(report))
+            payload.update(report_id=key, report_path=path)
+        out = {k: payload[k] for k in ("ok", "operation", "status", "command_exit_code", "report_id")}
+        out["truncated"] = bool(report.get("truncated") or payload.get("truncated"))
+        budget = 3900 if tool == "rimkit.trace" else 4800
+
+        def shorten(value):
+            if isinstance(value, dict):
+                return {k: shorten(v) for k, v in value.items() if k not in
+                        {"provenance", "evidence", "evidence_id", "evidence_ids", "checked_sources",
+                         "assembly_sha256", "input_sha256", "source_report", "file_sha256"}}
+            if isinstance(value, list):
+                if len(value) > 8:
+                    out["truncated"] = True
+                return [shorten(row) for row in value[:8]]
+            if isinstance(value, str) and len(value) > 800:
+                out["truncated"] = True
+                return value[:797] + "..."
+            return value
+
+        for key in ("warnings", "unknowns"):
+            if payload.get(key):
+                out[key] = [str(v)[:190] for v in payload[key][:4]]
+                if out[key] != payload[key]:
+                    out["truncated"] = True
+        rows = report.get("results", [])
+        brief = out["result"] = {"results": []}
+        out["available"] = report.get("available", len(rows))
+        if tool == "rimkit.trace" and rows:
+            trace = rows[0]
+            snippets = trace.get("nearest_example", [])
+            out["available"] = sum(trace.get("example_sources", {}).values()) or len(snippets)
+            for k, v in trace.items():
+                if k in {"nearest_example", "source_def_xml", "unknowns", "task", "evidence", "checked_sources",
+                         "evidence_ids", "required_checks", "example_sources"} or not v:
+                    continue
+                if isinstance(v, dict) and v.get("status") == "UNKNOWN":
+                    continue
+                brief[k] = shorten(v)
+            rows = [dict(file=Path(r["file"]).name, line=r["line"], text=r["text"][:180])
+                    for r in snippets[:3]]
+            if len(rows) < out["available"]:
+                out["truncated"] = True
+        else:
+            for k in ("diagnostics", "schema_source", "levels", "error", "output", "hotspots",
+                      "patch_history", "unchecked_operations"):
+                if report.get(k):
+                    brief[k] = shorten(report[k])
+        for row in rows:
+            brief["results"].append(shorten(row))
+            if len(safe_json(out).encode()) > budget:
+                brief["results"].pop()
+                out["truncated"] = True
+                break
+        if len(safe_json(out).encode()) > budget:
+            out["result"] = {"results": [], "note": "Use rimkit evidence REPORT_ID --full"}
+            out["truncated"] = True
+        out["returned"] = len(out["result"]["results"])
+        return out
 
     def validate_args(self, tool, args):
         if not isinstance(args, dict):
@@ -549,6 +620,7 @@ class Server:
                 else:
                     report = {"output": raw}
             status = report.get("status")
+            missing_envelope = status is None
             if status is None and proc.returncode != 0:
                 # A CLI without a JSON envelope failed: keep its diagnostics
                 # instead of reporting an empty successful lookup.
@@ -559,7 +631,7 @@ class Server:
             if status is None:
                 status = {"rimkit.build": "compiled", "rimkit.stage": "collected",
                           "rimkit.list_templates": "found"}.get(tool, "unchecked")
-            if status == "unchecked":
+            if status == "unchecked" and missing_envelope:
                 report.setdefault("unknowns", []).append("CLI did not provide a RimKit JSON envelope")
                 report.setdefault("warnings", []).append(raw[-2000:])
             accepted = {"found", "clean", "checked", "compiled", "collected", "validated",
@@ -569,7 +641,8 @@ class Server:
                 ok = False
             result = self.envelope(tool, status, ok, report, proc.returncode,
                                    report_path=report.get("report_path") or report_path,
-                                   report_sha256=report.get("report_sha256") or report_sha256)
+                                   report_sha256=report.get("report_sha256") or report_sha256,
+                                   report_id=report_sha256)
         except subprocess.TimeoutExpired:
             result = self.envelope(tool, "tool_failure", False, {"warnings": ["CLI timed out"]}, 124)
         except (OSError, ValueError) as exc:
@@ -594,6 +667,7 @@ class Server:
                                    proc.returncode == 0 and report.get("ok", False), report, proc.returncode)
             result["report_path"] = report_path
             result["report_sha256"] = report_sha256
+            result["report_id"] = report_sha256
         except (OSError, ValueError) as exc:
             result = self.envelope(tool, "tool_failure", False, {"warnings": [str(exc)]}, 1)
         self.record(tool, args, result["status"], result["command_exit_code"], result, tool in MUTATING, "none", parent)
@@ -704,13 +778,12 @@ def main():
                 result = server.workflow(arguments)
             else:
                 result = server.command(name, arguments)
-            # source_report repeats result: keep it for structured clients only.
-            text = safe_json({key: value for key, value in result.items() if key != "source_report"})
-            if len(text.encode()) > MAX_BYTES:
-                result["truncated"] = True
-                result["result"] = {"status": result["status"], "unknowns": ["MCP result exceeded output cap"]}
-                result["returned"] = 0
-                text = safe_json(result)
+            view = server.compact(name, result)
+            text = safe_json({k: v for k, v in view.items() if k != "source_report"})
+            if len(safe_json(result).encode()) > MAX_BYTES:
+                result = dict(view, truncated=True)
+            elif view is not result:
+                result["truncated"] = view["truncated"]
             print(json.dumps({"jsonrpc": "2.0", "id": request_id,
                               "result": {"isError": not result["ok"], "structuredContent": result,
                                          "content": [{"type": "text", "text": text}]}}), flush=True)

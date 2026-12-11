@@ -14,6 +14,7 @@ RimDiag (event grouping, normalisation, category -> next check, impact ranking).
 A clean log is NOT proof the mod works. Always test in game.
 """
 import argparse, hashlib, os, re, sys
+from pathlib import Path
 from rimkit import env as rwenv
 from rimkit.report import JsonArgumentParser, emit, envelope, error, provenance, sha256, with_evidence, with_levels
 

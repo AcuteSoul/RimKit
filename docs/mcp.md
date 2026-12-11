@@ -54,10 +54,16 @@ versions are rejected before a RimKit command is started. Sessions have an
 append-only audit file under `$XDG_CACHE_HOME/rimkit/mcp/` (or
 `~/.cache/rimkit/mcp/`).
 
-Read-only tools preserve the CLI envelope, evidence IDs and provenance.
+Read-only tools preserve the CLI envelope and evidence IDs, while the normal
+model response is compact: bounded results for lookup tools and up to three
+example snippets for `trace`. When details are omitted, `truncated` is true.
+The exact producer report is stored under the session cache and is addressable
+by its SHA-256 `report_id` (`report_path` is also returned). Retrieve it with
+`rimkit evidence REPORT_ID --full` from the CLI when more evidence is needed.
+The report ID is the hash of the exact saved UTF-8 bytes.
 Build, stage, test, accept, plan, dry-run, apply, rollback and receipt tools
 continue to use their existing CLI owners. Apply and rollback are separate
-tools require both a literal `confirm: true` and a host-issued
+operations that require both a literal `confirm: true` and a host-issued
 `confirmation_token` matching `RIMKIT_MCP_APPROVAL_TOKEN` for the current
 server session. The token is never written to audit records. The workflow
 runner cannot provide that confirmation.

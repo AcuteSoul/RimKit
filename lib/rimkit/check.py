@@ -297,18 +297,34 @@ def cmd_csproj(args):
 
 _data = {}
 profile = None
-def game_data():
+def game_data(input_path=None):
+    # One check process handles one input (or one mod batch). Include the
+    # checked mod's local Defs even when it is not installed or active.
     if _data: return _data
     merged = etree.Element("Defs")
+    own = input_mod(input_path) if input_path else None
     if profile is not None:
         profile.assert_complete()
-        mods = [profile.resolve(pid) for pid in profile.order]
+        mods = [own if own and pid == own.id else profile.resolve(pid) for pid in profile.order]
         files = [f for m in mods for f in m.files("Defs", "*.xml", profile.release, profile.active)]
     else:
         mods = []
         roots = glob.glob(GAME + "/Data/*/Defs") + [
             str(path) for package in rwsources.resolve(config=source_config) for path in package.defs]
         files = [f for root in roots for f in sorted(glob.glob(root + "/**/*.xml", recursive=True))]
+    if own is not None:
+        own_active = (profile.active if profile is not None else set()) | {own.id}
+        release = profile.release if profile is not None else rwenv.GAME_VERSION
+        files += [f for f in own.files("Defs", "*.xml", release, own_active)]
+    # Repeated Data roots and an installed copy of the input mod should not
+    # cause each XML file to be parsed twice.
+    files = list(dict.fromkeys(str(Path(f).resolve()) for f in files))
+    own_files = set()
+    if own is not None:
+        own_active = (profile.active if profile is not None else set()) | {own.id}
+        release = profile.release if profile is not None else rwenv.GAME_VERSION
+        own_files = {str(Path(f).resolve()) for f in own.files("Defs", "*.xml", release, own_active)}
+    trusted_tags, corpus_fields = set(), set()
     read_files = []
     for f in files:
         try:
@@ -322,15 +338,22 @@ def game_data():
             if not isinstance(el.tag, str):
                 continue
             merged.append(el)
+            if f not in own_files:
+                for node in el.iter():
+                    if isinstance(node.tag, str):
+                        trusted_tags.add(node.tag)
+                corpus_fields.update((node.get("Class") or node.tag, child.tag)
+                                     for node in el.iter() if isinstance(node.tag, str)
+                                     for child in node if isinstance(child.tag, str))
     mod_names = {m.about.findtext("name", "").strip().casefold() for m in mods}
-    tags, names = set(), set()
-    for el in merged.iter():
-        if isinstance(el.tag, str): tags.add(el.tag)
-    for el in merged:
-        if el.get("Name"): names.add(el.get("Name"))
-        dn = el.find("defName")
-        if dn is not None and dn.text: names.add(dn.text.strip())
-    _data.update(merged=merged, tags=tags, names=names, mod_names=mod_names,
+    if own is not None:
+        mod_names.add(own.about.findtext("name", "").strip().casefold())
+    all_tags = {el.tag for el in merged.iter() if isinstance(el.tag, str)}
+    abstract_names = {el.get("Name") for el in merged if el.get("Name")}
+    def_names = {el.findtext("defName").strip() for el in merged
+                 if el.findtext("defName") and el.findtext("defName").strip()}
+    _data.update(merged=merged, corpus_fields=corpus_fields, tags=trusted_tags, all_tags=all_tags,
+                 names=abstract_names, abstract_names=abstract_names, def_names=def_names, mod_names=mod_names,
                  checked_sources=read_files)
     return _data
 
@@ -392,25 +415,31 @@ def cmd_def(args):
     global def_schema_source
     root = parse(args[0])
     if root.tag != "Defs": fail("root element must be <Defs>")
-    g = game_data(); errs = []
+    g = game_data(args[0]); errs = []
     if json_output and not g["checked_sources"]:
         fail("no Def XML corpus was available", "source_missing")
-    own = {el.get("Name") for el in root if el.get("Name")} | {el.findtext("defName") for el in root}
+    own = {el.get("Name") for el in root if el.get("Name")}
     schema = def_schema(args[0])
     def_schema_source = "pe_metadata" if schema is not None else "corpus_tags"
     if schema is None:
         for el in root.iter():
-            if isinstance(el.tag, str) and el.tag not in g["tags"] and el.tag != "Defs":
+            if isinstance(el.tag, str) and el.tag not in g["all_tags"] and el.tag != "Defs":
                 errs.append(f"unknown tag <{el.tag}> (never seen in game or source-package defs)")
-    corpus_fields = {(el.get("Class") or el.tag, child.tag) for el in g["merged"].iter()
-                     if isinstance(el.tag, str) for child in el
-                     if isinstance(child.tag, str)} if schema is not None else set()
+    corpus_fields = g["corpus_fields"] if schema is not None else set()
+    references = defaultdict(set)
+    if schema is not None:
+        for ref_def in g["merged"]:
+            if not isinstance(ref_def.tag, str):
+                continue
+            def_name = (ref_def.findtext("defName") or "").strip()
+            if def_name:
+                references[ref_def.get("Class") or ref_def.tag].add(def_name)
     parents = {el.get("Name"): el for el in g["merged"] if isinstance(el.tag, str) and el.get("Name")}
     parents.update({el.get("Name"): el for el in root if isinstance(el.tag, str) and el.get("Name")})
     for el in root:
         if not isinstance(el.tag, str): continue
         if schema is not None:
-            problems, unknown = schema.check(el, corpus_fields, g["tags"], def_partial)
+            problems, unknown = schema.check(el, corpus_fields, g["tags"], def_partial, references)
             errs += problems
             def_unknowns.extend(unknown)
         p = el.get("ParentName")
@@ -808,7 +837,7 @@ def patch_inputs(path):
 def cmd_patch(args):
     global patch_history
     path = Path(args[0]).resolve()
-    data = game_data()
+    data = game_data(args[0])
     patch_history = PatchHistory(data["merged"], history_limit) if json_output else None
     prior_unchecked = False
     for filepath, package, order, candidate in patch_inputs(path):
@@ -854,6 +883,7 @@ def cmd_patch(args):
 
 def cmd_mod(args):
     """About.xml, LoadFolders, duplicate defNames, texPath existence, patch/def well-formedness. Ideas from RimWorldForge validator."""
+    deep = "--deep" in args[1:]
     d = args[0].rstrip("/"); errs, warns = [], []
     ab = d + "/About/About.xml"
     if not os.path.isfile(ab): fail("About/About.xml missing")
@@ -872,18 +902,33 @@ def cmd_mod(args):
             lr = etree.parse(lf).getroot()
             blocks = {n.tag.lstrip("vV") for n in lr if isinstance(n.tag, str)}
             if "1.6" in vers and "1.6" not in blocks: warns.append("LoadFolders.xml: no <v1.6> block")
-            for n in lr:
-                if isinstance(n.tag, str) and n.tag.lstrip("vV") == "1.6":
-                    folders = [os.path.normpath(d + "/" + (li.text or "").strip()) for li in n.findall("li")] or [d]
             for li in lr.iter("li"):
                 t = (li.text or "").strip()
                 if t and not os.path.isdir(os.path.normpath(d + "/" + t)): warns.append(f"LoadFolders.xml: folder missing: {t}")
+            mod = Mod.read(Path(d))
+            active = (profile.active if profile is not None else set()) | {mod.id}
+            folders = [str(folder) for folder in mod.folders("1.6", active)] or [d]
         except Exception as e: errs.append(f"LoadFolders.xml not well-formed: {str(e)[:80]}")
     else:
-        folders = [x for x in (d + "/1.6", d) if os.path.isdir(x)][:1] or [d]
+        try:
+            mod = Mod.read(Path(d))
+            active = (profile.active if profile is not None else set()) | {mod.id}
+            folders = [str(folder) for folder in mod.folders("1.6", active)] or [d]
+        except Exception:
+            folders = [x for x in (d + "/1.6", d) if os.path.isdir(x)][:1] or [d]
     names, seen_tex = {}, set()
-    for fo in folders:
-        for f in sorted(glob.glob(fo + "/Defs/**/*.xml", recursive=True)):
+    def_files, patch_files = [], []
+    try:
+        mod = Mod.read(Path(d))
+        active = (profile.active if profile is not None else set()) | {mod.id}
+        release = profile.release if profile is not None else rwenv.GAME_VERSION
+        def_files = mod.files("Defs", "*.xml", release, active)
+        patch_files = mod.files("Patches", "*.xml", release, active)
+    except Exception:
+        def_files = [f for fo in folders for f in sorted(glob.glob(fo + "/Defs/**/*.xml", recursive=True))]
+        patch_files = [f for fo in folders for f in sorted(glob.glob(fo + "/Patches/**/*.xml", recursive=True))]
+    for f in def_files:
+            fo = str(next((folder for folder in folders if Path(f).is_relative_to(Path(folder))), Path(d)))
             try: tr = etree.parse(f).getroot()
             except Exception as e: errs.append(f"{os.path.relpath(f, d)}: not well-formed: {str(e)[:70]}"); continue
             if tr.tag != "Defs": errs.append(f"{os.path.relpath(f, d)}: root must be <Defs>"); continue
@@ -905,10 +950,34 @@ def cmd_mod(args):
                 if (not ok and not os.path.isdir(base) and not glob.glob(GAME + "/Data/*/Textures/" + t + "*")
                         and not vanilla_texture(t)):
                     warns.append(f"texPath '{t}': no local texture and no Core/DLC Def uses it")
-        for f in sorted(glob.glob(fo + "/Patches/**/*.xml", recursive=True)):
-            try:
-                if etree.parse(f).getroot().tag != "Patch": warns.append(f"{os.path.relpath(f, d)}: root should be <Patch>")
-            except Exception as e: errs.append(f"{os.path.relpath(f, d)}: not well-formed: {str(e)[:70]}")
+    for f in patch_files:
+        try:
+            if etree.parse(f).getroot().tag != "Patch": warns.append(f"{os.path.relpath(f, d)}: root should be <Patch>")
+        except Exception as e: errs.append(f"{os.path.relpath(f, d)}: not well-formed: {str(e)[:70]}")
+    # Run every real Def and patch check in this process. game_data() is cached
+    # across them, so the active game/profile and the mod's uninstalled sibling
+    # Defs form one consistent corpus without rescanning the game for each file.
+    has_live_corpus = any(Path(root).is_dir() for root in glob.glob(GAME + "/Data/*/Defs"))
+    if deep and (def_files or patch_files) and not (has_live_corpus or profile is not None):
+        def_unknowns.append("no game corpus: Def fields and patch targets unchecked")
+    if deep and (def_files or patch_files) and (has_live_corpus or profile is not None):
+        # About.xml identifies the owning mod even when the folder is not installed.
+        game_data(str(Path(d) / "About" / "About.xml"))
+        for kind, paths in (("def", def_files), ("patch", patch_files)):
+            for path in paths:
+                capture = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(capture):
+                        if kind == "patch":
+                            cmd_patch([str(path)])
+                        else:
+                            cmd_def([str(path)])
+                except CheckFailure as exc:
+                    problem = capture.getvalue().strip().splitlines()
+                    errs.append(f"{os.path.relpath(path, d)}: {problem[0] if problem else exc}")
+                except SystemExit as exc:
+                    detail = capture.getvalue().strip().splitlines()
+                    errs.append(f"{os.path.relpath(path, d)}: " + (detail[-1] if detail else "check failed"))
     for w in warns: print("warn " + w)
     for e in errs: print(e)
     if errs: fail(f"{len(errs)} problem(s)")
@@ -941,7 +1010,8 @@ def json_static_check(command, args):
     row = with_evidence({"output": output.getvalue()}, origin)
     refs = command in {"def", "patch"}
     levels = ["syntax_valid"]
-    if refs and not (command == "def" and (def_schema_source != "pe_metadata" or def_partial)):
+    if refs and not (command == "def" and (def_schema_source != "pe_metadata" or def_partial or
+            any("not in the indexed" in u or "reference" in u or "not indexed" in u for u in def_unknowns))):
         levels.append("references_valid")
     history = patch_history.report() if command == "patch" else {}
     ids = [row["evidence_id"], *(item["evidence_id"] for item in history.get("patch_history", []))]
@@ -968,7 +1038,7 @@ def main():
     json_output = "--json" in args
     history_replay = "--history" in args
     args = [arg for arg in args if arg not in ("--json", "--history")]
-    config = os.environ.get("RIMWORLD_MODSCONFIG")
+    config = os.environ.get("RIMWORLD_MODSCONFIG") or (str(ENV.mods_config) if ENV.mods_config.is_file() else None)
     if args[:1] == ["--profile"] and len(args) >= 2:
         config, args = args[1], args[2:]
     global source_config
@@ -998,9 +1068,10 @@ def main():
                     expected_patch_matches = int(value)
                 else:
                     fail(f"invalid patch history option: {option}")
-        if json_output and command != "cs" and len(args) != 2:
+        if json_output and command != "cs" and len(args) != 2 and not (
+                command == "mod" and len(args) == 3 and args[2] == "--deep"):
             fail(f"{command} expects exactly one input")
-        if config and command in ("def", "patch"):
+        if config and (command in ("def", "patch") or command == "mod" and "--deep" in args):
             if json_output:
                 try:
                     digest = file_hash(config)

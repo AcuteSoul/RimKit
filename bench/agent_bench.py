@@ -5,6 +5,8 @@ Usage: python3 -I agent_bench.py <label> [samples] [timeout_s]
 """
 import json, os, subprocess, sys, tempfile, time
 
+from lxml import etree
+
 LABEL = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 2
 TMO = int(sys.argv[3]) if len(sys.argv) > 3 else 480
@@ -19,7 +21,7 @@ TASKS = [
    "Write a RimWorld 1.6 Defs XML file defining a new craftable melee weapon ThingDef 'Obsidian Knife' "
    "(defName OBM_ObsidianKnife), inheriting from the Core knife base via ParentName, sharp melee tools, costing 20 stuff."),
   ("xml_patch_stack", "stack.xml", "patch",
-   "Write a RimWorld 1.6 XML Patch file that makes Steel stack to 150 (stackLimit)."),
+   "Write a RimWorld 1.6 XML Patch file using PatchOperationReplace and XPath /Defs/ThingDef[defName=\"Steel\"]/stackLimit. The value element must contain <stackLimit>150</stackLimit>."),
   ("xml_patch_research", "research.xml", "patch",
    "Write a RimWorld 1.6 XML Patch file using PatchOperationReplace that changes the baseCost of ResearchProjectDef Electricity to 500."),
   ("xml_patch_add", "mass.xml", "patch",
@@ -45,8 +47,22 @@ def verdict(kind, path, d):
     return p.returncode == 0, (out[0] if out else "")[:140]
 
 def stack_semantic(path):
-    s = open(path).read()
-    return "stackLimit" in s and "150" in s and ("ResourceBase" in s or "Steel" in s)
+    # Validate the operation's target and replacement together. Substring
+    # checks accepted unrelated operations that merely mentioned Steel/150.
+    try:
+        root = etree.parse(path).getroot()
+    except (OSError, etree.XMLSyntaxError):
+        return False
+    if root.tag != "Patch" or len(root) != 1:
+        return False
+    expected = {
+        '/Defs/ThingDef[defName="Steel"]/stackLimit',
+        "/Defs/ThingDef[defName='Steel']/stackLimit",
+    }
+    return any(op.get("Class") == "PatchOperationReplace"
+               and (op.findtext("xpath") or "").strip() in expected
+               and (op.findtext("value/stackLimit") or "").strip() == "150"
+               for op in root.findall("Operation"))
 
 results = []
 for name, fname, kind, task in TASKS:
@@ -64,7 +80,7 @@ for name, fname, kind, task in TASKS:
         wall = time.time() - t
         ok, why = verdict(kind, f"{d}/{fname}", d)
         if ok and name == "xml_patch_stack" and not stack_semantic(f"{d}/{fname}"):
-            ok, why = False, "checks pass but does not set stackLimit 150 on Steel/ResourceBase"
+            ok, why = False, "checks pass but does not set stackLimit 150 on Steel"
         samples.append({"ok": ok, "why": why, "wall_s": round(wall), "timeout": timed_out})
         print(f"{name} #{i+1}: {'PASS' if ok else 'FAIL'} {wall:.0f}s{' TIMEOUT' if timed_out else ''}  {'' if ok else why}", flush=True)
     results.append({"task": name, "pass": sum(s["ok"] for s in samples), "n": N, "samples": samples})

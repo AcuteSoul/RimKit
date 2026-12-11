@@ -1,47 +1,53 @@
-# Бенчмарки локальной модели
+# RimKit benchmarks
 
-В [results/](results/) лежат итоговые журналы и JSON трёх прогонов
-Qwen3.8-27B IQ3_S MTP в ноябре 2026 года. Без инструментов получилось
-3/27 и 3/27 с циклом исправлений по ошибкам. Агентный прогон с шаблонами
-и независимым `rwcheck` дал 18/20. Две попытки упёрлись в лимит 480 секунд.
-Часть задач повторяет шаблоны, наборы прогонов отличаются, игровые сценарии
-не проверялись.
-
-Из корня репозитория при работающем сервере `qwen38-27b`:
+`rimkit bench smoke` runs deterministic, offline regression checks. It exercises
+RimKit's static patch validator on both matching and nonmatching XML, profile
+metadata parsing, C# lookup line parsing, doctor diagnostics, and the MCP lookup
+listing. It writes JSON timing and size metrics. The smoke suite has no RimWorld
+installation or model-server dependency; its small synthetic fixtures do not
+replace in-game acceptance.
 
 ```sh
-python3 -I bench/bench.py iq3s-mtp 3
-python3 -I bench/agent_bench.py iq3s-mtp-agent 2 480
+rimkit bench smoke --output bench-results.json
+rimkit bench report bench-results.json --format markdown --output bench-report.md
+rimkit bench report bench-results.json --format html --output bench-report.html
+rimkit bench compare before.json after.json --max-ratio 1.5
 ```
 
-Для каждого прогона создаётся отдельный каталог в `.runs/`. Скрипт сообщает
-путь к нему в начале. Там будут сгенерированные файлы и `results.json`.
+CI runs only the deterministic smoke suite. MCP listing limits are 11 lookup
+tools, under 8 KiB for names/descriptions/schemas, and under 15 KiB for the full
+listing. The same call sequence checks that a 30-hit trace returns three examples, a report ID and at most 3900 UTF-8 bytes of model text. Timing is recorded for trend comparisons, not hard-gated in CI because
+shared runners are noisy.
 
-## Правки существующих модов
+## Optional local model run
 
-`architecture_bench.py` сравнивает обычный запуск `rimmod` с режимом
-`rimcode patch`. Обе попытки получают одинаковое задание, модель, профиль,
-ревизию кода и лимит времени. Для каждой попытки создаётся отдельный Git
-worktree. Задания проверяют перегрузку резерваций и XPath добычи Masonry.
+The model command sends three independent XML tasks to an already-running
+OpenAI-compatible endpoint. It never installs or downloads a model. Each task
+has an independent XML and semantic oracle. Optional lookup evidence can be
+provided as a text file; use RimKit's lookup output copied from a real install.
+When evidence is provided, the command runs every task twice: with and without
+the evidence, using the same semantic oracles.
 
 ```sh
-python3 -I bench/architecture_bench.py --model llama/qwen38-27b \
-  --profile /path/to/ModsConfig.xml --seconds 150
+rimkit bench model --model llama/qwen38-27b \
+  --url http://127.0.0.1:8080/v1/chat/completions --output model.json
+rimkit bench model --model llama/qwen38-27b --evidence-file lookup.txt --output model-with-evidence.json
 ```
 
-Модель должна быть объявлена в конфигурации OpenCode: в
-`oc-home/opencode/opencode.json` есть только `llama/qwen38-27b`. Для другой
-модели (например, прежних прогонов `llama/qwen35-4b`) добавь её в `models`
-провайдера `llama` или передай через `OPENCODE_CONFIG_CONTENT`. Локальный адрес
-сервера и объявление модели можно передать через `OPENCODE_CONFIG_CONTENT`.
-В `.runs/architecture-*/` сохраняются аргументы запуска, события OpenCode,
-диффы и независимый вывод `rwcheck`. Счётчик `edit_calls` считает вызовы
-инструментов записи OpenCode, возможные записи через shell сверяй по событиям.
-`game: null` означает, что испытуемый вариант не запускали в игре.
+Without `--url`, `RIMKIT_BENCH_URL` is used, then the default local endpoint
+`http://127.0.0.1:8080/v1/chat/completions`. The `--model` value is sent through
+to the endpoint as supplied. The model benchmark measures completion time and
+reported token counts; it does not claim the XML is compatible with every mod
+or the installed game's full Def schema.
 
-В доступном архиве `~/rimkit/council-runs` есть готовые моды, включая
-`21d56e51-de97-4779-ba9b-d3469968c16e` с C#, XML и сборкой. Для проверки
-интеграции «Совета» нужен его запускаемый скрипт или исходники сервиса,
-которые формируют задание, вызывают исполнителя и принимают результат,
-а также журнал задания с его идентификатором и вызовами инструментов.
-Бенчмарк запускает локальный OpenCode через скрипт из этого репозитория.
+## Existing research scripts
+
+`bench/bench.py`, `bench/agent_bench.py`, and `bench/architecture_bench.py`
+are exploratory local-model studies. They require a configured local server and,
+for some tasks, an installed RimWorld profile. The archived agent run is 17/18
+under the original checks. The stronger check requires a `PatchOperationReplace` targeting the
+Steel `stackLimit` XPath and a nested `<value><stackLimit>150</stackLimit></value>`.
+Archived results predate this change, so historical totals should not be treated
+as directly comparable to a fresh run. The architecture benchmark uses separate
+worktrees and compares baseline with grounded editing; `game: null` means no
+in-game acceptance was run.

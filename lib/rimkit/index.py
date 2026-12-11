@@ -486,33 +486,58 @@ def context_pack(request):
     packs = sorted(unique.values(), key=lambda row: (row.get("priority", 99),
                                                      row.get("evidence_id", ""),
                                                      row.get("source_path", row.get("file_path", ""))))
-    limit = int(request.get("max_bytes", MAX_BYTES))
-    selected, used = [], 0
-    for row in packs:
-        encoded = json.dumps(row, ensure_ascii=False, sort_keys=True).encode()
-        if used + len(encoded) > limit:
-            break
-        selected.append(row)
-        used += len(encoded)
-    relations = []
+    limit = min(MAX_BYTES, max(1, int(request.get("max_bytes", MAX_BYTES))))
+    selected, relations = [], []
+    unknowns = list(request.get("unknowns", []))
+    truncated = False
+    omitted = 0
     dropped_relations = 0
+    candidates = [("item", row) for row in packs]
     for relation in request.get("relations", []):
         if not isinstance(relation, dict) or not relation.get("evidence_id"):
             dropped_relations += 1
             continue
-        relations.append(relation)
-    relations.sort(key=lambda row: json.dumps(row, sort_keys=True))
-    unknowns = list(request.get("unknowns", []))
+        candidates.append(("relation", relation))
+    candidates[len(packs):] = sorted(candidates[len(packs):], key=lambda pair: json.dumps(pair[1], sort_keys=True))
     if dropped_relations:
         unknowns.append(f"{dropped_relations} relation(s) omitted because provenance was missing")
-    return {"schema": 1, "query": query,
-            "profile": request.get("profile", {"game_version": "1.6", "path": "", "sha256": ""}),
-            "items": selected, "relations": relations,
-            "warnings": [], "unknowns": unknowns,
-            "returned": len(selected), "available": len(packs),
-            "truncated": len(selected) != len(packs),
-            "budget": {"max_bytes": limit, "used_bytes": used},
-            "evidence": list(dict.fromkeys(r.get("evidence_id") for r in selected if r.get("evidence_id")))}
+
+    def make_pack(items, rels, was_truncated, omitted_count):
+        final_unknowns = list(unknowns)
+        if omitted_count:
+            final_unknowns.append(f"{omitted_count} context row(s) omitted by the byte budget")
+        pack = {"schema": 1, "query": query,
+                "profile": request.get("profile", {"game_version": "1.6", "path": "", "sha256": ""}),
+                "items": items, "relations": rels, "warnings": [], "unknowns": final_unknowns,
+                "returned": len(items), "available": len(packs), "truncated": was_truncated,
+                "budget": {"max_bytes": limit, "used_bytes": 0},
+                "evidence": list(dict.fromkeys(r.get("evidence_id") for r in items if r.get("evidence_id")))}
+        # Include the complete serialized pack and iterate for the byte-count digits.
+        for _ in range(4):
+            used = len(json.dumps(pack, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+            if pack["budget"]["used_bytes"] == used:
+                break
+            pack["budget"]["used_bytes"] = used
+        return pack
+
+    for kind, row in candidates:
+        trial_items = selected + ([row] if kind == "item" else [])
+        trial_relations = relations + ([row] if kind == "relation" else [])
+        trial = make_pack(trial_items, trial_relations, truncated, omitted)
+        if trial["budget"]["used_bytes"] <= limit:
+            selected, relations = trial_items, trial_relations
+        else:
+            truncated = True
+            omitted += 1
+    result = make_pack(selected, relations, truncated, omitted)
+    # Omission metadata itself counts against the same budget.
+    while result["budget"]["used_bytes"] > limit and (selected or relations):
+        (relations or selected).pop()
+        omitted += 1
+        result = make_pack(selected, relations, True, omitted)
+    if result["budget"]["used_bytes"] > limit:
+        raise ValueError("max_bytes cannot fit query, profile and required uncertainty metadata")
+    return result
 
 
 def main():
@@ -540,7 +565,7 @@ def main():
                               results=result["items"], evidence=result["evidence"],
                               available=result["available"], truncated=result["truncated"],
                               pack=result)
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return int(result.get("status") in {"not_found", "stale_index", "tool_failure", "invalid_input"})
     except (OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
         print(json.dumps(error("rimkit." + args.command, "tool_failure", str(exc))))

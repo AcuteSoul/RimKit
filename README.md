@@ -92,6 +92,21 @@ Two programs stay separate: `rimcode` starts OpenCode with the `rimmod`
 agent, `rimkit-mcp` is the MCP server. The code lives in `lib/rimkit/`, one
 file per command (`find.py`, `check.py`, …); `bin/` holds only entry points.
 
+### Investigating a mod
+
+- Use `rimkit find -d Steel --effective --mod DIR` to inspect inherited values
+  after supported patches. Use `--impact` for descendants and references, or
+  `rimkit check conflicts --mod DIR` for overlaps. See [patch replay limits](docs/effective.md).
+- Follow XML links into C# with `rimkit trace DIR TERM`. Run
+  `rimkit check harmony DIR` and `rimkit check saves DIR OLD_DIR` to review
+  [patch signatures and changes to save keys](docs/mechanics.md).
+- Retrieve a compact [MCP](docs/mcp.md) result's full report with
+  `rimkit evidence ID --full`. Run `rimkit bench smoke` offline to measure
+  tool output, or [compare model answers](bench/README.md) with and without lookup evidence.
+
+These static checks cannot establish runtime behavior. Use an isolated game
+test for load order, dynamic patches and save/reload verification.
+
 ### Optional strict layer
 
 Typed plans, allowlist, apply with backup and receipts are a separate layer

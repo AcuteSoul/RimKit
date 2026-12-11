@@ -17,6 +17,7 @@ file, so notes survive a compacted context or a new session.
 import argparse
 import json
 import re
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,7 +66,7 @@ def cmd_notes(args):
 def check_argv(path):
     """The rimkit check call for one path, or a reason why none applies."""
     if path.is_dir():
-        return ["mod", str(path)] if (path / "About" / "About.xml").is_file() else "not a mod folder"
+        return ["mod", str(path), "--deep"] if (path / "About" / "About.xml").is_file() else "not a mod folder"
     name = path.name.casefold()
     if name.endswith(".cs"):
         # One file alone misses the types of its neighbours: compile its project folder.
@@ -102,14 +103,32 @@ def mod_projects(mod):
 
 
 def changed_files():
-    proc = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", "."],
-                          capture_output=True, text=True)
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
+    if top.returncode:
+        raise ValueError("not a Git folder: pass the files or the mod folder to check")
+    root = Path(os.fsdecode(top.stdout).strip()).resolve()
+    cwd = Path.cwd().resolve()
+    try:
+        scope = cwd.relative_to(root).as_posix() or "."
+    except ValueError:
+        raise ValueError("current folder is outside the Git worktree")
+    proc = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-z",
+                           "--untracked-files=all", "--", scope], capture_output=True)
     if proc.returncode:
         raise ValueError("not a Git folder: pass the files or the mod folder to check")
-    paths = [Path(line[3:].split(" -> ")[-1].strip('"')) for line in proc.stdout.splitlines()
-             if line[:2].strip() != "D"]
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    root = Path(top.stdout.strip())
+    records = proc.stdout.split(b"\0")
+    paths, index = [], 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if not record:
+            continue
+        status, raw_path = record[:2], record[3:]
+        if b"R" in status or b"C" in status:
+            index += 1
+        if status.strip() == b"D":
+            continue
+        paths.append(Path(os.fsdecode(raw_path)))
     return [(root / p).resolve() for p in paths]
 
 
@@ -132,11 +151,26 @@ def run_one(path, extra, argv=None):
                                if w and not re.fullmatch(r"\d+ problem\(s\)", w)]
                               or [report.get("error") or report.get("status", "failed")])
     return {"path": str(path), "ok": ok, "status": report.get("status"), "command": ["rwcheck", *argv],
+            "unknowns": report.get("unknowns", []), "warnings": report.get("warnings", []),
+            "evidence_levels": report.get("evidence_levels", {}),
             "problems": problems[:5], "evidence": report.get("evidence", [])}
 
 
 def cmd_check(args):
     paths = [Path(p).expanduser().resolve() for p in args.paths] or changed_files()
+    if not args.paths:
+        # A changed mod gets one deep check process. This shares one profile
+        # and Def corpus across all sibling Defs and patches.
+        mod_roots, grouped = set(), set()
+        for path in paths:
+            owner = next((p for p in path.parents if (p / "About" / "About.xml").is_file()), None)
+            relevant = ("Defs" in path.parts or "Patches" in path.parts
+                        or path.name.casefold() in {"about.xml", "loadfolders.xml"})
+            if owner is not None and relevant:
+                mod_roots.add(owner)
+                grouped.add(path)
+        if grouped:
+            paths = [path for path in paths if path not in grouped] + sorted(mod_roots)
     if not paths:
         raise ValueError("nothing changed; pass the files or the mod folder to check")
     extra = [arg for pkg in args.with_source for arg in ("--with-source", pkg)]
@@ -157,14 +191,24 @@ def cmd_check(args):
                     seen.add(("cs", str(project)))
                     rows.append(run_one(project, extra, ["cs", str(project)]))
     failed = [r for r in rows if not r["ok"]]
+    checked = [r for r in rows if r.get("status") != "skipped"]
+    if not checked:
+        failed.append({"path": ".", "ok": False, "status": "unchecked",
+                       "problems": ["no supported file checks were run"]})
     if args.json:
-        return emit(envelope("rimkit.check", "invalid_input" if failed else "checked", results=rows),
+        return emit(envelope("rimkit.check", "invalid_input" if failed else "checked", results=rows,
+                             unknowns=list(dict.fromkeys(u for r in rows for u in r.get("unknowns", []))),
+                             **({"warnings": ["no supported file checks were run"]} if not checked else {})),
                     1 if failed else 0)
     for r in rows:
         mark = "ok  " if r["ok"] and r["status"] != "skipped" else ("skip" if r["ok"] else "FAIL")
         detail = f": {r['problems'][0]}" if r["problems"] else ""
         print(f"{mark} {r['path']}{detail}")
-    print(f"next: fix {failed[0]['path']} and run rimkit check again" if failed else "next: all checked")
+        for note in r.get("unknowns", [])[:2]:
+            print(f"     unchecked: {note}")
+    print(f"next: fix {failed[0]['path']} and run rimkit check again" if failed else
+          "next: review unchecked items" if any(r.get("unknowns") or r["status"] == "skipped" for r in rows)
+          else "next: all checked")
     return 1 if failed else 0
 
 

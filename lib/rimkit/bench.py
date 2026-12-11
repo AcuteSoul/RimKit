@@ -1,0 +1,250 @@
+"""Offline regression smoke and optional local model benchmark.
+
+Usage: rimkit bench smoke|model|compare|report ...
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from lxml import etree
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _timed(name, fn, category):
+    start = time.perf_counter()
+    details = fn()
+    return {"name": name, "category": category, "elapsed_ms": round((time.perf_counter()-start)*1000, 3), **details}
+
+
+def _smoke_cases():
+    from rimkit import check, doctor, modprofile
+    from rimkit.find import member_lines
+
+    def xml_case(valid):
+        tree = etree.fromstring(b'<Defs><ThingDef><defName>Steel</defName><stackLimit>75</stackLimit></ThingDef></Defs>')
+        xpath = '/Defs/ThingDef[defName="Steel"]/stackLimit' if valid else '/Defs/ThingDef[defName="Missing"]/stackLimit'
+        operation = etree.fromstring((f'<Operation Class="PatchOperationReplace"><xpath>{xpath}</xpath>'
+                                      '<value><stackLimit>150</stackLimit></value></Operation>').encode())
+        try:
+            check.check_operation(operation, {"merged": tree}, None, None)
+            accepted = True
+        except ValueError:
+            accepted = False
+        mutated = tree.findtext("ThingDef/stackLimit") == "150"
+        actual = accepted and mutated if valid else not accepted and not mutated
+        return {"expected": valid, "actual": accepted, "ok": actual}
+
+    def lookup_case():
+        lines = ["public class BenchType", "{", "\tpublic int Read(int id)", "\t{", "\t}", "}"]
+        hits = member_lines("fixture.cs", 0, lines)
+        return {"expected": True, "actual": any("Read(int id)" in x[1] for x in hits), "ok": any("Read(int id)" in x[1] for x in hits)}
+
+    def profile_case():
+        with tempfile.TemporaryDirectory(prefix="rimkit-bench-") as temp:
+            mod = Path(temp) / "Mod"
+            (mod / "About").mkdir(parents=True)
+            (mod / "About/About.xml").write_text("<ModMetaData><packageId>Bench.Author</packageId></ModMetaData>")
+            parsed = modprofile.Mod.read(mod)
+            ok = parsed.id == "bench.author"
+            return {"expected": "bench.author", "actual": parsed.id, "ok": ok}
+
+    def patch_case():
+        root = etree.fromstring(b'<Patch><Operation Class="PatchOperationReplace"><xpath>/Defs/ThingDef[defName="Steel"]/stackLimit</xpath><value><stackLimit>150</stackLimit></value></Operation></Patch>')
+        ops = check.patch_operations(root)
+        ok = len(ops) == 1 and ops[0].get("Class") == "PatchOperationReplace" and "Steel" in ops[0].findtext("xpath", "")
+        return {"expected": True, "actual": ok, "ok": ok}
+
+    def diagnostic_case():
+        rows = doctor.tool_checks()
+        actual = [r["check"] for r in rows]
+        ok = {"python", "lxml", "ripgrep", "rimkit"} <= set(actual)
+        return {"expected": ["python", "lxml", "ripgrep", "rimkit"], "actual": actual, "ok": ok}
+
+    def mcp_case():
+        cache = tempfile.TemporaryDirectory(prefix="rimkit-bench-cache-")
+        env = {**os.environ, "XDG_CACHE_HOME": cache.name, "RIMKIT_MCP_TOOLSET": "lookup"}
+        game = Path(cache.name) / "game"
+        mod = game / "Mods" / "Example"
+        (mod / "About").mkdir(parents=True)
+        (mod / "Defs").mkdir()
+        (mod / "About/About.xml").write_text("<ModMetaData><packageId>bench.example</packageId></ModMetaData>")
+        (mod / "Defs/Items.xml").write_text("<Defs>\n" + "\n".join(
+            f"<ThingDef><defName>Demo_{n}</defName></ThingDef>" for n in range(30)) + "\n</Defs>")
+        config = game / "ModsConfig.xml"
+        config.write_text("<ModsConfigData><version>1.6</version><activeMods><li>bench.example</li></activeMods></ModsConfigData>")
+        env.update(RIMWORLD_GAME=str(game), RIMWORLD_MODSCONFIG=str(config),
+                   RIMWORLD_WORKSHOP=str(game / "Empty"), RIMKIT_INDEX_FILE=str(game / "absent"))
+        requests = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}},
+                    {"jsonrpc":"2.0","method":"notifications/initialized"},
+                    {"jsonrpc":"2.0","id":2,"method":"tools/list"},
+                    {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                        "name":"rimkit.trace","arguments":{"mod":"bench.example","term":"Demo_"}}}]
+        start = time.perf_counter()
+        proc = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input="".join(json.dumps(x)+"\n" for x in requests),
+                              capture_output=True, text=True, timeout=15, env=env)
+        elapsed = (time.perf_counter()-start)*1000
+        cache.cleanup()
+        rows = [json.loads(line) for line in proc.stdout.splitlines()]
+        tools = rows[1]["result"]["tools"]
+        text = rows[2]["result"]["content"][0]["text"]
+        trace = json.loads(text)
+        trace_size = len(text.encode())
+        trace_ok = (trace_size <= 3900 and trace.get("available") == 30 and trace.get("returned") == 3
+                    and trace.get("truncated") and trace.get("report_id") and "Demo_" in text)
+        size = len(json.dumps(tools, ensure_ascii=False).encode())
+        model_size = sum(len(json.dumps({k:t[k] for k in ("name","description","inputSchema")}, ensure_ascii=False).encode()) for t in tools)
+        ok = bool(trace_ok) and proc.returncode == 0 and len(tools) == 11 and size < 15*1024 and model_size < 8*1024
+        return {"expected": {"tool_count":11,"schema_bytes_below":8192,"listing_bytes_below":15360},
+                "actual": {"trace_bytes":trace_size,"tool_count":len(tools),"schema_bytes":model_size,"listing_bytes":size}, "ok":ok,
+                "elapsed_ms":round(elapsed,3)}
+
+    cases = [
+        _timed("xml_true_positive", lambda: xml_case(True), "xml"),
+        _timed("xml_true_negative", lambda: xml_case(False), "xml"),
+        _timed("lookup_fixture", lookup_case, "lookup"),
+        _timed("profile_fixture", profile_case, "profile"),
+        _timed("patch_fixture", patch_case, "patch"),
+        _timed("diagnostic_contract", diagnostic_case, "diagnostics"),
+        _timed("mcp_lookup_listing", mcp_case, "mcp"),
+    ]
+    return cases
+
+
+def smoke(args):
+    cases = _smoke_cases()
+    report = {"schema":1,"kind":"smoke","created_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "python":sys.version.split()[0],"platform":sys.platform,"cases":cases,
+              "summary":{"passed":sum(c["ok"] for c in cases),"total":len(cases),
+                         "latency_ms":{"median":round(statistics.median(c["elapsed_ms"] for c in cases),3),
+                                        "max":round(max(c["elapsed_ms"] for c in cases),3)}}}
+    _write(report, args.output)
+    print(f"bench smoke: {report['summary']['passed']}/{report['summary']['total']} checks; wrote {args.output}")
+    return 0 if report["summary"]["passed"] == report["summary"]["total"] else 1
+
+
+def model(args):
+    """Ask a configured local OpenAI-compatible endpoint for three XML tasks."""
+    url = args.url or os.environ.get("RIMKIT_BENCH_URL", "http://127.0.0.1:8080/v1/chat/completions")
+    tasks = [
+        ("steel_stack_limit", 'Write only a RimWorld Patch XML that sets Steel ThingDef stackLimit to 150. Use PatchOperationReplace and target /Defs/ThingDef[defName="Steel"]/stackLimit.',
+         lambda root: root.tag == "Patch" and any(op.get("Class") == "PatchOperationReplace" and op.findtext("xpath", "").strip() == '/Defs/ThingDef[defName="Steel"]/stackLimit' and op.findtext("value/stackLimit", "").strip() == "150" for op in root.findall("Operation"))),
+        ("electricity_research_cost", 'Write only a RimWorld Patch XML that sets Electricity ResearchProjectDef baseCost to 500. Use PatchOperationReplace and target /Defs/ResearchProjectDef[defName="Electricity"]/baseCost.',
+         lambda root: root.tag == "Patch" and any(op.get("Class") == "PatchOperationReplace" and op.findtext("xpath", "").strip() == '/Defs/ResearchProjectDef[defName="Electricity"]/baseCost' and op.findtext("value/baseCost", "").strip() == "500" for op in root.findall("Operation"))),
+        ("knife_def_identity", 'Write only Defs XML containing a ThingDef with ParentName="BaseMeleeWeapon" and defName "Bench_ObsidianKnife".',
+         lambda root: root.tag == "Defs" and any(el.tag == "ThingDef" and el.get("ParentName") == "BaseMeleeWeapon" and el.findtext("defName") == "Bench_ObsidianKnife" for el in root)),
+    ]
+    evidence = Path(args.evidence_file).read_text(encoding="utf-8") if args.evidence_file else ""
+    cases = []
+    variants = [("baseline", "")]
+    if evidence:
+        variants.append(("grounded", evidence))
+    for variant, context in variants:
+      for name, prompt, oracle in tasks:
+        name = f"{variant}/{name}"
+        user_prompt = prompt + ("\nRimKit lookup evidence (reference):\n" + context if context else "")
+        body = {"model":args.model,"messages":[{"role":"user","content":user_prompt}],"temperature":0,"max_tokens":500}
+        req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type":"application/json"})
+        start = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, timeout=args.timeout) as response:
+                data = json.load(response)
+            elapsed = time.perf_counter()-start
+            answer = data["choices"][0]["message"]["content"]
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("empty model output")
+            if "```" in answer:
+                answer = answer.split("```",1)[1].split("```",1)[0].removeprefix("xml").lstrip("\r\n")
+            try:
+                root = etree.fromstring(answer.encode())
+                ok = len(root) == 1 and bool(oracle(root))
+                why = "semantic oracle passed" if ok else "independent semantic oracle failed"
+            except etree.XMLSyntaxError as exc:
+                ok, why = False, f"invalid XML: {exc}"
+            cases.append({"name":name,"category":"xml_semantics","ok":ok,"why":why,"elapsed_ms":round(elapsed*1000,3),
+                          "prompt_tokens":(data.get("usage") or {}).get("prompt_tokens"),"response_tokens":(data.get("usage") or {}).get("completion_tokens"),"answer":answer})
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            cases.append({"name":name,"category":"xml_semantics","ok":False,"why":f"endpoint error: {exc}",
+                          "elapsed_ms":round((time.perf_counter()-start)*1000,3)})
+    report = {"schema":1,"kind":"model","model":args.model,"url":url,"evidence_sha256":hashlib.sha256(evidence.encode()).hexdigest(),"evidence_mode":"paired" if evidence else "none",
+              "created_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"cases":cases,
+              "summary":{"passed":sum(c["ok"] for c in cases),"total":len(cases),
+                          "latency_s":round(sum(c["elapsed_ms"] for c in cases)/1000,3)}}
+    _write(report, args.output)
+    print(f"bench model {args.model}: {report['summary']['passed']}/{len(cases)} semantic tasks; wrote {args.output}")
+    return 0 if report["summary"]["passed"] == len(cases) else 1
+
+
+def _load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def compare(args):
+    before, after = _load(args.before), _load(args.after)
+    if before.get("kind") != after.get("kind"):
+        raise ValueError("benchmark kinds differ")
+    old = {c["name"]:c for c in before.get("cases",[])}
+    rows=[]
+    for case in after.get("cases",[]):
+        prior=old.get(case["name"])
+        rows.append({"name":case["name"],"before_ok":prior.get("ok") if prior else None,"after_ok":case.get("ok"),
+                     "before_ms":prior.get("elapsed_ms") if prior else None,"after_ms":case.get("elapsed_ms"),
+                     "latency_ratio":round(case["elapsed_ms"]/prior["elapsed_ms"],3) if prior and prior.get("elapsed_ms") else None})
+    for missing in old.keys() - {r["name"] for r in rows}:
+        rows.append(dict(name=missing,before_ok=old[missing]["ok"],after_ok=False,latency_ratio=None))
+    for row in rows:
+        row.update(ok=row["after_ok"],elapsed_ms=row.get("after_ms"),category="comparison")
+    report={"schema":1,"kind":"comparison","before":str(args.before),"after":str(args.after),"cases":rows,
+            "regressions":[r for r in rows if r["before_ok"] is True and r["after_ok"] is False or r["latency_ratio"] and r["latency_ratio"]>args.max_ratio]}
+    _write(report,args.output)
+    print(f"bench compare: {len(report['regressions'])} regressions; wrote {args.output}")
+    return 1 if report["regressions"] else 0
+
+
+def _write(data, path):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False)+"\n", encoding="utf-8")
+
+
+def report(args):
+    data=_load(args.input)
+    rows=data.get("cases",[])
+    if args.format == "json": out=json.dumps(data,indent=2,ensure_ascii=False)+"\n"
+    elif args.format == "markdown":
+        out="# RimKit benchmark\n\n| Case | Category | Pass | Elapsed |\n|---|---|---:|---:|\n"
+        out += "".join(f"| {c.get('name','')} | {c.get('category','')} | {'yes' if c.get('ok') else 'no'} | {c.get('elapsed_ms', c.get('elapsed_s', ''))} {'ms' if 'elapsed_ms' in c else 's'} |\n" for c in rows)
+    else:
+        body="".join(f"<tr><td>{html.escape(str(c.get('name','')))}</td><td>{html.escape(str(c.get('category','')))}</td><td>{'PASS' if c.get('ok') else 'FAIL'}</td><td>{html.escape(str(c.get('elapsed_ms',c.get('elapsed_s',''))))} {'ms' if 'elapsed_ms' in c else 's'}</td></tr>" for c in rows)
+        out=f"<!doctype html><meta charset=utf-8><title>RimKit benchmark</title><h1>RimKit benchmark</h1><table><thead><tr><th>Case</th><th>Category</th><th>Pass</th><th>Elapsed</th></tr></thead><tbody>{body}</tbody></table>\n"
+    Path(args.output).parent.mkdir(parents=True,exist_ok=True)
+    Path(args.output).write_text(out,encoding="utf-8")
+    print(f"bench report: wrote {args.output}")
+    return 0
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(prog="rimkit bench",description=__doc__)
+    subs=parser.add_subparsers(dest="command",required=True)
+    p=subs.add_parser("smoke",aliases=["tools"],help="deterministic offline regression checks"); p.add_argument("--output",default="bench-results.json"); p.set_defaults(run=smoke)
+    p=subs.add_parser("model",help="optional local semantic task"); p.add_argument("--model",required=True); p.add_argument("--url"); p.add_argument("--evidence-file",help="RimKit lookup evidence text included in prompts"); p.add_argument("--timeout",type=float,default=120); p.add_argument("--output",default="bench-model.json"); p.set_defaults(run=model)
+    p=subs.add_parser("compare",help="compare two benchmark JSON files"); p.add_argument("before"); p.add_argument("after"); p.add_argument("--max-ratio",type=float,default=1.5); p.add_argument("--output",default="bench-compare.json"); p.set_defaults(run=compare)
+    p=subs.add_parser("report",help="render JSON as JSON, Markdown, or HTML"); p.add_argument("input"); p.add_argument("--format",choices=("json","markdown","html"),default="markdown"); p.add_argument("--output",default="bench-report.md"); p.set_defaults(run=report)
+    args=parser.parse_args(argv)
+    try: return args.run(args)
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+        print(f"rimkit bench: {exc}",file=sys.stderr); return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
