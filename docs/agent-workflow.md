@@ -16,7 +16,9 @@ truth. Prompts and JSON reports describe evidence; they do not replace it.
 ## Strict sequence
 
 1. Trace and look up as in the light mode (`rimtrace.py trace MOD TERM`,
-   `rwfind ... --json`). Keep the evidence IDs. Resolve any `UNKNOWN` owner,
+   `rwfind ... --json`). Keep the evidence IDs. For a compact lookup use
+   `rimkit evidence ID --select evidence.0` to retrieve a producer evidence ID
+   if available. The report hash itself is not an evidence ID. Resolve any `UNKNOWN` owner,
    caller or API field before planning a change.
 2. Select a verified template: `rwtemplates.py TASK --version 1.6 ...`.
 3. Draft the typed plan: owner, policy, ownership manifest, evidence IDs,

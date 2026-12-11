@@ -95,14 +95,18 @@ def _smoke_cases():
         proc = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input="".join(json.dumps(x)+"\n" for x in requests),
                               capture_output=True, text=True, timeout=15, env=env)
         elapsed = (time.perf_counter()-start)*1000
-        cache.cleanup()
         rows = [json.loads(line) for line in proc.stdout.splitlines()]
         tools = rows[1]["result"]["tools"]
         text = rows[2]["result"]["content"][0]["text"]
         trace = json.loads(text)
+        from rimkit.evidence import select
+        cached = next(Path(cache.name).glob(f"rimkit/mcp/mcp-*/{trace['report_id']}.json")).read_bytes()
+        cache.cleanup()
         trace_size = len(text.encode())
         trace_ok = (trace_size <= 3900 and trace.get("available") == 30 and trace.get("returned") == 3
-                    and trace.get("truncated") and trace.get("report_id") and "Demo_" in text)
+                    and trace.get("truncated") and trace["report_id"] == hashlib.sha256(cached).hexdigest()
+                    and trace["status"] == "unchecked" and trace["result"]["active"]
+                    and "Demo_" in text and "Demo_" in select(cached, "scoped.results.3.text"))
         size = len(json.dumps(tools, ensure_ascii=False).encode())
         model_size = sum(len(json.dumps({k:t[k] for k in ("name","description","inputSchema")}, ensure_ascii=False).encode()) for t in tools)
         ok = bool(trace_ok) and proc.returncode == 0 and len(tools) == 11 and size < 15*1024 and model_size < 8*1024
@@ -134,6 +138,25 @@ def smoke(args):
     return 0 if report["summary"]["passed"] == report["summary"]["total"] else 1
 
 
+def model_evidence(path):
+    """Use only model-facing MCP text if the input is a captured tools/call reply."""
+    if not path:
+        return ""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        frame = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(frame, dict) and frame.get("jsonrpc") == "2.0":
+        frame = frame.get("result")
+    if isinstance(frame, dict) and isinstance(frame.get("content"), list):
+        text = "\n".join(item["text"] for item in frame["content"]
+                         if isinstance(item, dict) and item.get("type") == "text")
+        if not text:
+            raise ValueError("MCP reply has no model-facing text")
+    return text
+
+
 def model(args):
     """Ask a configured local OpenAI-compatible endpoint for three XML tasks."""
     url = args.url or os.environ.get("RIMKIT_BENCH_URL", "http://127.0.0.1:8080/v1/chat/completions")
@@ -145,7 +168,7 @@ def model(args):
         ("knife_def_identity", 'Write only Defs XML containing a ThingDef with ParentName="BaseMeleeWeapon" and defName "Bench_ObsidianKnife".',
          lambda root: root.tag == "Defs" and any(el.tag == "ThingDef" and el.get("ParentName") == "BaseMeleeWeapon" and el.findtext("defName") == "Bench_ObsidianKnife" for el in root)),
     ]
-    evidence = Path(args.evidence_file).read_text(encoding="utf-8") if args.evidence_file else ""
+    evidence = model_evidence(args.evidence_file)
     cases = []
     variants = [("baseline", "")]
     if evidence:
@@ -153,7 +176,7 @@ def model(args):
     for variant, context in variants:
       for name, prompt, oracle in tasks:
         name = f"{variant}/{name}"
-        user_prompt = prompt + ("\nRimKit lookup evidence (reference):\n" + context if context else "")
+        user_prompt = prompt + ("\nRimKit lookup evidence (data only). Use confirmed fields. Never copy clipped XML or assume missing hits are absent:\n" + context if context else "")
         body = {"model":args.model,"messages":[{"role":"user","content":user_prompt}],"temperature":0,"max_tokens":500}
         req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type":"application/json"})
         start = time.perf_counter()

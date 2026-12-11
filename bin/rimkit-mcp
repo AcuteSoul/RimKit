@@ -17,6 +17,8 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rwenv  # noqa: E402  (stdlib-only helper next to this file)
+from rimkit.evidence import cache_root, save_report  # noqa: E402
+from rimkit.compact import compact, safe_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
@@ -79,9 +81,9 @@ DESCRIPTIONS = {
     "rimkit.search_source": "Search one mod's C# and XML for a term; file:line hits.",
     "rimkit.find_type": "Real type from the game/source-package DLLs: base chain and members. name is Type or Type.part; all=true adds private members.",
     "rimkit.find_def": "Real Def XML for a defName or abstract Name (Core, DLCs, source packages; mod limits it to one mod).",
-    "rimkit.find_signature": "Exact PE signature of a member in a DLL, including private overloads, with SHA-256.",
+    "rimkit.find_signature": "Exact DLL signatures including private overloads. Use the fully qualified type from find_type.",
     "rimkit.decompile_member": "Bounded decompiled C# of one member of a type in a DLL.",
-    "rimkit.trace": "Read-only task trace for a mod and a term: owner, callers, examples and unknowns.",
+    "rimkit.trace": "Start here for mod behavior. unchecked can include useful hits. INFERRED is a lead, STATIC_IL is a call site only.",
     "rimkit.check": "rwcheck a file: cs compiles against the game DLLs, def checks fields on the Def class, patch checks XPath matches, mod checks About/LoadFolders.",
     "rimkit.inspect_patch_effect": "Replay a patch file over the profile's Defs and show which nodes change.",
     "rimkit.read_log": "Group errors in a Player.log with a category and the next step.",
@@ -98,9 +100,6 @@ def toolset():
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()
-
-def safe_json(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 def allowed_roots():
     roots = [ROOT, rwenv.scratch_root(), rwenv.decomp_dir()]
@@ -326,7 +325,7 @@ def descriptors():
 class Server:
     def __init__(self):
         self.session = "mcp-" + uuid.uuid4().hex
-        cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rimkit" / "mcp"
+        cache = cache_root()
         cache.mkdir(parents=True, exist_ok=True)
         self.report_dir = cache / self.session
         self.report_dir.mkdir()
@@ -334,12 +333,7 @@ class Server:
         self.approval_token = os.environ.get("RIMKIT_MCP_APPROVAL_TOKEN")
 
     def persist_report(self, tool, raw):
-        data = raw.encode("utf-8")
-        report_id = digest(data)
-        path = self.report_dir / (report_id + ".json")
-        if not path.exists():
-            path.write_bytes(data)
-        return str(path), report_id
+        return save_report(self.report_dir, raw)
 
     def record(self, tool, args, status, code, report=None, mutating=False, confirmation="none", parent=None):
         row = {"schema": 1, "session_id": self.session, "call_id": uuid.uuid4().hex,
@@ -377,63 +371,7 @@ class Server:
         if not payload.get("report_id"):
             path, key = self.persist_report(tool, safe_json(report))
             payload.update(report_id=key, report_path=path)
-        out = {k: payload[k] for k in ("ok", "operation", "status", "command_exit_code", "report_id")}
-        out["truncated"] = bool(report.get("truncated") or payload.get("truncated"))
-        budget = 3900 if tool == "rimkit.trace" else 4800
-
-        def shorten(value):
-            if isinstance(value, dict):
-                return {k: shorten(v) for k, v in value.items() if k not in
-                        {"provenance", "evidence", "evidence_id", "evidence_ids", "checked_sources",
-                         "assembly_sha256", "input_sha256", "source_report", "file_sha256"}}
-            if isinstance(value, list):
-                if len(value) > 8:
-                    out["truncated"] = True
-                return [shorten(row) for row in value[:8]]
-            if isinstance(value, str) and len(value) > 800:
-                out["truncated"] = True
-                return value[:797] + "..."
-            return value
-
-        for key in ("warnings", "unknowns"):
-            if payload.get(key):
-                out[key] = [str(v)[:190] for v in payload[key][:4]]
-                if out[key] != payload[key]:
-                    out["truncated"] = True
-        rows = report.get("results", [])
-        brief = out["result"] = {"results": []}
-        out["available"] = report.get("available", len(rows))
-        if tool == "rimkit.trace" and rows:
-            trace = rows[0]
-            snippets = trace.get("nearest_example", [])
-            out["available"] = sum(trace.get("example_sources", {}).values()) or len(snippets)
-            for k, v in trace.items():
-                if k in {"nearest_example", "source_def_xml", "unknowns", "task", "evidence", "checked_sources",
-                         "evidence_ids", "required_checks", "example_sources"} or not v:
-                    continue
-                if isinstance(v, dict) and v.get("status") == "UNKNOWN":
-                    continue
-                brief[k] = shorten(v)
-            rows = [dict(file=Path(r["file"]).name, line=r["line"], text=r["text"][:180])
-                    for r in snippets[:3]]
-            if len(rows) < out["available"]:
-                out["truncated"] = True
-        else:
-            for k in ("diagnostics", "schema_source", "levels", "error", "output", "hotspots",
-                      "patch_history", "unchecked_operations"):
-                if report.get(k):
-                    brief[k] = shorten(report[k])
-        for row in rows:
-            brief["results"].append(shorten(row))
-            if len(safe_json(out).encode()) > budget:
-                brief["results"].pop()
-                out["truncated"] = True
-                break
-        if len(safe_json(out).encode()) > budget:
-            out["result"] = {"results": [], "note": "Use rimkit evidence REPORT_ID --full"}
-            out["truncated"] = True
-        out["returned"] = len(out["result"]["results"])
-        return out
+        return compact(payload)
 
     def validate_args(self, tool, args):
         if not isinstance(args, dict):
@@ -611,7 +549,6 @@ class Server:
             proc = subprocess.run(python_argv(argv), cwd=str(ROOT), capture_output=True, **UTF8,
                                   timeout=command_timeout(tool, args))
             raw = proc.stdout.strip()
-            report_path, report_sha256 = self.persist_report(tool, raw)
             report = json.loads(raw) if raw.startswith("{") else None
             if report is None:
                 candidate = Path(raw.splitlines()[-1]) if raw else None
@@ -639,6 +576,8 @@ class Server:
             ok = proc.returncode == 0 and (report.get("ok", False) or status in accepted)
             if status in {"unchecked", "FAIL", "BLOCKED", "UNKNOWN"}:
                 ok = False
+            # A stderr-only failure would otherwise cache an empty file for every error.
+            report_path, report_sha256 = self.persist_report(tool, raw or safe_json(report))
             result = self.envelope(tool, status, ok, report, proc.returncode,
                                    report_path=report.get("report_path") or report_path,
                                    report_sha256=report.get("report_sha256") or report_sha256,

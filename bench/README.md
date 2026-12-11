@@ -24,7 +24,9 @@ shared runners are noisy.
 The model command sends three independent XML tasks to an already-running
 OpenAI-compatible endpoint. It never installs or downloads a model. Each task
 has an independent XML and semantic oracle. Optional lookup evidence can be
-provided as a text file; use RimKit's lookup output copied from a real install.
+provided as text or as a captured MCP tools/call JSON reply. For an MCP
+reply the benchmark forwards only the text blocks seen by the model. Check
+that the selected evidence is appropriate to share with your endpoint.
 When evidence is provided, the command runs every task twice: with and without
 the evidence, using the same semantic oracles.
 

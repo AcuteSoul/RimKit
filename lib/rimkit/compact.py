@@ -1,0 +1,126 @@
+"""Small, evidence-aware views for MCP text and rimcode patch."""
+
+import json
+from pathlib import Path
+
+
+def safe_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def compact(payload):
+    report = payload.get("result") or {}
+    trace = payload["operation"] == "rimkit.trace"
+    budget = 3900 if trace else 4800
+    out = {k: payload[k] for k in ("ok", "operation", "status", "command_exit_code", "report_id")}
+    out.update(truncated=bool(report.get("truncated") or payload.get("truncated")), returned=0)
+    brief = out["result"] = {"results": []}
+
+    root = None
+
+    def location(filename):
+        path = Path(filename)
+        return str(path.relative_to(root)) if root and path.is_relative_to(root) else str(path)
+
+    def clip(text, limit, term=""):
+        if len(text) <= limit:
+            return text
+        out["truncated"] = True
+        # On minified XML the hit may be far beyond the first 180 characters.
+        pos = text.casefold().find(term.casefold()) if term else -1
+        if pos >= 0 and pos + len(term) > limit - 3:
+            start = max(0, min(pos - 40, len(text) - limit + 6))
+            return "..." + text[start:start + limit - 6] + "..."
+        return text[:limit - 3] + "..."
+
+    def shorten(value):
+        if isinstance(value, dict):
+            return {k: shorten(location(v) if root and k == "file" and isinstance(v, str) else v)
+                    for k, v in value.items() if k not in
+                    {"provenance", "evidence", "evidence_id", "evidence_ids", "checked_sources",
+                     "assembly_sha256", "input_sha256", "source_report", "file_sha256"}}
+        if isinstance(value, list):
+            if len(value) > 8:
+                out["truncated"] = True
+            return [shorten(row) for row in value[:8]]
+        return clip(value, 800) if isinstance(value, str) else value
+
+    def fits():
+        return len(safe_json(out).encode()) <= budget
+
+    def include(key, value):
+        # Drop trailing items from this section only. A long history or a
+        # crowded XML file must not erase the whole answer.
+        if isinstance(value, list):
+            brief[key] = []
+            for item in value:
+                brief[key].append(shorten(item))
+                if not fits():
+                    brief[key].pop()
+                    out["truncated"] = True
+                    break
+            if value and not brief[key]:
+                del brief[key]
+        else:
+            brief[key] = shorten(value)
+            if not fits():
+                del brief[key]
+                out["truncated"] = True
+
+    rows = report.get("results", [])
+    out["available"] = report.get("available", len(rows))
+    if trace and rows:
+        record = rows[0]
+        snippets = record.get("nearest_example", [])
+        out["available"] = sum(record.get("example_sources", {}).values()) or len(snippets)
+        context = (report.get("context", {}).get("results") or [{}])[0]
+        root = Path(context["root"]) if context.get("root") else None
+
+        term = report.get("scoped", {}).get("query", "")
+        rows = [dict(file=r["file"], line=r["line"], text=clip(r["text"], 180, term))
+                for r in snippets[:3]]
+    if "evidence_levels" in report:
+        brief["verified"] = [k for k, passed in report["evidence_levels"].items() if passed]
+    for key in ("schema_source", "lookup", "alternatives", "error"):
+        if report.get(key):
+            include(key, report[key])
+    for key in ("warnings", "unknowns"):
+        if payload.get(key):
+            out[key] = []
+            for item in payload[key][:4]:
+                out[key].append(clip(str(item), 190))
+                if not fits():
+                    out[key].pop()
+                    break
+            if len(out[key]) < len(payload[key]):
+                out["truncated"] = True
+    if trace and report.get("results"):
+        # Keep the mod root once so relative locations remain unambiguous.
+        if root:
+            include("root", str(root))
+            if brief.get("root") != str(root):
+                root = None
+        for key in ("active", "load_folders"):
+            if key in context:
+                include(key, context[key])
+    for row in rows:
+        brief["results"].append(shorten(row))
+        out["returned"] += 1
+        if not fits():
+            brief["results"].pop()
+            out["returned"] -= 1
+            out["truncated"] = True
+            break
+    if out["returned"] < out["available"]:
+        out["truncated"] = True
+    if trace and report.get("results"):
+        for key in ("possible_owner", "caller", "exact_api", "xml_class_links", "mechanics", "il_edges"):
+            value = record.get(key)
+            if not value or isinstance(value, dict) and value.get("status") == "UNKNOWN":
+                continue
+            include(key, value)
+    else:
+        for key in ("diagnostics", "suggestions", "unchecked_operations", "hotspots", "patch_history", "output", "levels"):
+            if report.get(key):
+                include(key, report[key])
+    return out

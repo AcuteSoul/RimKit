@@ -5,6 +5,8 @@
   rimkit find --all Type.part   include private and internal members
   rimkit find -s 'text'         grep game C# + source-package C#, 30 hits max (file:line:text)
   rimkit find -d defName        show the Def XML (Core, DLCs, source packages) for a defName
+  rimkit find -d NAME --effective [--mod DIR] [--profile PATH]   inherited XML after static patch replay
+  rimkit find -d NAME --impact [--mod DIR] [--profile PATH]      descendants, references and patches
   rimkit find -t tagName        show 5 real usages of an XML tag (learn the correct shape)
   rimkit find -f 'substr'       list type names containing substr
 

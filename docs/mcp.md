@@ -54,13 +54,34 @@ versions are rejected before a RimKit command is started. Sessions have an
 append-only audit file under `$XDG_CACHE_HOME/rimkit/mcp/` (or
 `~/.cache/rimkit/mcp/`).
 
-Read-only tools preserve the CLI envelope and evidence IDs, while the normal
-model response is compact: bounded results for lookup tools and up to three
-example snippets for `trace`. When details are omitted, `truncated` is true.
-The exact producer report is stored under the session cache and is addressable
-by its SHA-256 `report_id` (`report_path` is also returned). Retrieve it with
-`rimkit evidence REPORT_ID --full` from the CLI when more evidence is needed.
-The report ID is the hash of the exact saved UTF-8 bytes.
+### Reading a lookup
+
+MCP text and the initial trace in `rimcode patch` use the same compact view.
+The text budget is 3900 UTF-8 bytes for trace and 4800 for other lookup tools.
+Clients may separately retain the CLI envelope in `structuredContent`. Above
+128 KiB the server substitutes a compact view there too.
+
+- Start with `status`, `warnings` and `unknowns`. A trace can return
+  `unchecked` and exit 1 while still supplying useful source locations.
+  `exact_xml` records a declaration, `INFERRED` a possible implementation,
+  and `STATIC_IL` a static call site. None proves execution.
+- Read `result.results`. Trace shows up to three snippets, relative to
+  `result.root` where possible. `returned` counts visible hits and
+  `available` counts known hits within the producer's search limits.
+  `truncated` can also mean a single long line was clipped.
+- On checks, `result.verified` lists the evidence levels that passed.
+  For example, `corpus_tags` with only `syntax_valid` leaves references
+  and runtime behavior unverified.
+- Narrow the query or copy `report_id` into `rimkit evidence ID --select
+  results.0.xml` for one Def, or `rimkit evidence ID --select scoped.results.3`
+  for the fourth raw trace match. Paths use the cached producer JSON and
+  zero-based indexes. Snippets may be reordered to include both C# and XML.
+  Selections over 4096 bytes are rejected. For the entire producer report,
+  redirect `rimkit evidence ID --full` to a file. The ID is the SHA-256 of
+  the cached bytes. A producer may itself have capped its search.
+
+### Actions
+
 Build, stage, test, accept, plan, dry-run, apply, rollback and receipt tools
 continue to use their existing CLI owners. Apply and rollback are separate
 operations that require both a literal `confirm: true` and a host-issued

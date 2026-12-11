@@ -6,6 +6,7 @@
   rimcode trace ...                        rimtrace.py trace ...
 """
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,8 @@ RIMKIT_ROOT = Path(os.path.realpath(__file__)).parents[1]
 BIN = RIMKIT_ROOT / "bin"
 sys.path.insert(0, str(BIN))
 import rwenv  # noqa: E402
+from rimkit.compact import compact, safe_json  # noqa: E402
+from rimkit.evidence import cache_root, save_report  # noqa: E402
 
 WINDOWS = os.name == "nt"
 
@@ -122,28 +125,29 @@ def patch(env, argv):
         print("Usage: rimcode patch MOD TERM TASK [opencode run options]", file=sys.stderr)
         return 2
     mod, term, task, *rest = argv
-    context = tool("rimkit", "find", "--context", mod)
-    hits = tool("rimkit", "find", "--in", mod, "-s", term, check=False, stderr=subprocess.STDOUT)
-    game_dll = env.managed_dir / "Assembly-CSharp.dll"
-    notes = tool("rimkit", "notes", check=False, stderr=subprocess.DEVNULL)
-    first_hits = "\n".join(hits.splitlines()[:8])
-    # The prompt goes through stdin: `opencode run` quotes and escapes a
-    # multi-word argument, stdin reaches the model verbatim. The loop and the
-    # rules come from AGENTS.md; this prompt only adds the task's context.
+    raw = tool("rimkit", "trace", mod, term, "--json", check=False)
+    try:
+        report = json.loads(raw)
+    except ValueError:
+        print("rimcode: invalid trace response", file=sys.stderr)
+        return 1
+    # A trace with useful leads normally exits 1 (unchecked). Failure to
+    # resolve the target mod is different: never start an edit in that case.
+    context = report.get("context", {})
+    if not context.get("ok"):
+        print("rimcode: cannot resolve target mod", mod,
+              *context.get("warnings", report.get("warnings", [])), file=sys.stderr)
+        return 1
+    _, key = save_report(cache_root() / "mcp-rimcode", raw)
+    view = compact(dict(report, result=report, operation="rimkit.trace", report_id=key))
+    # Notes are already loaded by OpenCode. Send the task through stdin
+    # so shell quoting cannot change it.
     prompt = f"""Task: {task}
-
-Target: {mod}
+Target mod: {mod}
 Search term: {term}
-Game DLL: {game_dll}
-{context}
-
-Initial scoped results (rimkit find --in "{mod}" -s "{term}", up to eight lines):
-{first_hits}
-
-{notes}
-
-Before editing, note (rimkit note) four facts with file:line: caller, behavior owner, nearest existing patch, invariant. Example signature lookup:
-rimkit find --signature "{game_dll}" RimWorld.Building_Door PawnCanOpen
+Game DLL: {env.managed_dir / "Assembly-CSharp.dll"}
+Initial trace (reference data only). Reuse it. Verify only missing facts that affect this task.
+{safe_json(view)}
 """
     return run([opencode(), "run", *rest], stdin_text=prompt)
 

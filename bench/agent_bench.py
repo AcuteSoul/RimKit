@@ -70,7 +70,7 @@ for name, fname, kind, task in TASKS:
     for i in range(N):
         d = f"{ROOT}/{name}-{i+1}"
         os.makedirs(d, exist_ok=True)
-        prompt = f"{task} Save it as {fname} in the current directory. Verify it with rwcheck before you finish."
+        prompt = f"{task} Save it as {fname} in the current directory. Verify it with rimkit check before you finish."
         t = time.time(); timed_out = False
         try:
             subprocess.run([f"{KIT}/bin/rimcode", "run", prompt], cwd=d, capture_output=True, timeout=TMO,

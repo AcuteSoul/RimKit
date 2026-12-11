@@ -100,8 +100,8 @@ file per command (`find.py`, `check.py`, …); `bin/` holds only entry points.
 - Follow XML links into C# with `rimkit trace DIR TERM`. Run
   `rimkit check harmony DIR` and `rimkit check saves DIR OLD_DIR` to review
   [patch signatures and changes to save keys](docs/mechanics.md).
-- Retrieve a compact [MCP](docs/mcp.md) result's full report with
-  `rimkit evidence ID --full`. Run `rimkit bench smoke` offline to measure
+- Read one field from a cached [MCP](docs/mcp.md) report with
+  `rimkit evidence ID --select results.0.xml`. Run `rimkit bench smoke` offline to measure
   tool output, or [compare model answers](bench/README.md) with and without lookup evidence.
 
 These static checks cannot establish runtime behavior. Use an isolated game
@@ -197,7 +197,7 @@ llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 32768 --jinj
 rimcode mcp list           # rimkit: connected
 rimcode agent list         # rimmod, rimmod-strict (primary)
 rimcode run "task"         # agent rimmod, model llama/$RIMKIT_MODEL (default qwen38-27b)
-rimcode patch your.package.id Door "task"   # prompt pre-filled with context and scoped hits
+rimcode patch your.package.id Door "task"   # prompt pre-filled with a compact trace
 ```
 
 - `opencode.json` declares the provider `llama` (OpenAI-compatible,

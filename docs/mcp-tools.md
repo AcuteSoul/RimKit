@@ -1,10 +1,10 @@
 # MCP tools
 
 Which tools `tools/list` offers depends on `RIMKIT_MCP_TOOLSET` (`lookup`
-by default, `work`, `full`; see [mcp.md](mcp.md#toolsets)). All tools return a
-bounded MCP result containing the original RimKit report under `result`
-(the structured content also repeats it as `source_report`), status, exit code, evidence, unknowns, warnings,
-truncation state and mutation metadata. Paths are normalized and must remain
+by default, `work`, `full`; see [mcp.md](mcp.md#toolsets)). Lookup text uses the
+[compact response](mcp.md#reading-a-lookup). The compatibility fields in
+`structuredContent` can include the original producer report and evidence IDs.
+Use the cached report for detailed provenance. Paths are normalized and must remain
 inside approved RimKit/game/cache roots.
 
 | Tool | Mode | CLI owner | Confirmation |

@@ -8,6 +8,10 @@
   rimkit check csproj <x.csproj>      build an existing mod project
   rimkit check mod <ModDir>           About.xml, LoadFolders, duplicate defNames, texPaths, XML well-formed
 
+  rimkit check conflicts [--mod DIR] [--profile PATH]  inspect cross-mod patch overlaps
+  rimkit check harmony DIR             inspect declared patch signatures and overloads
+  rimkit check saves DIR [OLD_DIR]     inspect Scribe keys and possible migrations
+
 Default XML corpus: Core + DLCs + source packages (lib/rimkit/sources.py; none by default). Set RIMWORLD_MODSCONFIG (or use
 --profile PATH before the subcommand) to check the installed mods in that load
 order. Use --json for structured diagnostics and evidence. For patch history

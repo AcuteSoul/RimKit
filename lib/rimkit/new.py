@@ -89,8 +89,8 @@ AGENTS = """# {name} ({package})
 RimWorld {version} mod. Shared rules: `$RIMKIT_ROOT/AGENTS.md`.
 
 - XML Defs: `{version}/Defs/`, patches: `{version}/Patches/`.{csharp}
-- Check after every edit: `rimkit check` (changed files) or `rimkit check .` (whole mod, C# included).
-- Notes for the next session: `rimkit note "file:line what it shows"`.
+- Check the finished change: `rimkit check` (changed files) or `rimkit check .` (whole mod, C# included).
+- Keep only lasting facts: `rimkit note "file:line what it shows"`.
 """
 
 CSHARP_LINE = """

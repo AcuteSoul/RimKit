@@ -116,7 +116,7 @@ def il_callers(context, mod, term):
             name = target.get("type", "")
             member = target.get("member")
             if term in (member, name, f"{name}.{member}", f"{name.split('.')[-1]}.{member}"):
-                hits.append({"from": edge["from"]["signature"], "to": target["signature"],
+                hits.append({"from": edge["from"]["signature"], "to": target["signature"], "type": name,
                              "evidence_id": edge["evidence_id"]})
         return hits
     except (OSError, ValueError, KeyError, TypeError):
@@ -146,7 +146,8 @@ def main():
         matches.append(row)
     xml_examples = [row for row in matches if row.get("source_kind") == "mod_xml"]
     cs_examples = [row for row in matches if row.get("source_kind") == "mod_source"]
-    examples = (cs_examples[:3] + xml_examples[:3])[:6]
+    # Keep both kinds of evidence visible in the first three compact hits.
+    examples = cs_examples[:1] + xml_examples[:1] + cs_examples[1:3] + xml_examples[1:3]
     links = xml_class_links(context, mod, term)
     bindings = source_bindings(context, links, term)
     edges = il_callers(context, mod, term)
@@ -170,9 +171,9 @@ def main():
            ("possible_owner", "caller", "exact_api", "source_def_xml", "proposed_file")},
         **({"source_def_xml": {"status": "EXACT", "value": links}} if links else {}),
         **({"possible_owner": {"status": "STATIC_IL", "value": list(dict.fromkeys(
-               edge.get("to", {}).get("type") for edge in edges if edge.get("to", {}).get("type")))},
+               edge["type"] for edge in edges if edge["type"]))},
             "caller": {"status": "STATIC_IL", "value": [edge.get("from") for edge in edges]}} if edges else {}),
-        **({"possible_owner": {"status": "INFERRED", "value": bindings}} if bindings else {}),
+        **({"possible_owner": {"status": "INFERRED", "value": bindings}} if bindings and not edges else {}),
         "xml_class_links": links,
         "nearest_example": examples,
         "example_sources": {"csharp": len(cs_examples), "xml": len(xml_examples)},
