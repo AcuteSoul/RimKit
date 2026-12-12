@@ -312,6 +312,8 @@ def _forget(element, origin):
 
 def _merge(current, child, origin):
     """Overlay CHILD onto CURRENT (a parent copy) the way XmlInheritance does it."""
+    current.attrib.clear()
+    current.attrib.update(child.attrib)
     if (child.get("Inherit") or "").casefold() == "false":
         _forget(current, origin)
         for old in list(current):
@@ -319,8 +321,6 @@ def _merge(current, child, origin):
         current.text = child.text
         current.extend(deepcopy(c) for c in child)
         return
-    current.attrib.clear()
-    current.attrib.update(child.attrib)
     elements = [c for c in child if isinstance(c.tag, str)]
     if not elements:
         if (child.text or "").strip():

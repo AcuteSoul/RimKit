@@ -17,17 +17,21 @@ def _label(element):
     return (element.findtext("defName") or element.get("Name") or "").strip()
 
 
-def _configure(profile_path=None, mod_path=None):
+def _configure(profile_path=None, mod_path=None, *, replay_profile=None, apply_patches=True):
     """Set check.py's read-only profile context and replay raw patch operations."""
-    profile_path = profile_path or os.environ.get("RIMWORLD_MODSCONFIG")
-    if not profile_path and rwcheck.ENV.mods_config.is_file():
-        profile_path = rwcheck.ENV.mods_config
-    profile = Profile(profile_path) if profile_path else None
+    profile = replay_profile
+    if profile is None:
+        profile_path = profile_path or os.environ.get("RIMWORLD_MODSCONFIG")
+        if not profile_path and rwcheck.ENV.mods_config.is_file():
+            profile_path = rwcheck.ENV.mods_config
+        profile = Profile(profile_path) if profile_path else None
+    mod = Mod.read(Path(mod_path).resolve()) if mod_path else None
     if profile:
+        if mod and mod.id in profile.active:
+            profile = profile.with_order(profile.order, local=mod)
         profile.assert_complete()
         if profile.version != "1.6":
             raise ValueError(f"unsupported profile version {profile.version}")
-    mod = Mod.read(Path(mod_path).resolve()) if mod_path else None
     rwcheck.profile = profile
     rwcheck.source_config = str(profile.config) if profile else None
     rwcheck.selected_profile = None
@@ -42,12 +46,14 @@ def _configure(profile_path=None, mod_path=None):
     input_path = str(mod.path / "About" / "About.xml") if mod else None
     data = rwcheck.game_data(input_path, replay_only=True)
     history = rwcheck.PatchHistory(data["merged"], 10000)
+    if not apply_patches:
+        return profile, mod, data, history
     sources = []
     if profile:
         for order, package in enumerate(profile.order, 1):
             active_mod = mod if mod and package == mod.id else profile.resolve(package)
             sources.extend((path.resolve(), package, order) for path in
-                           active_mod.files("Patches", "*.xml", profile.release, profile.active))
+                           active_mod.files("Patches", "*.xml", profile.release, data["active"]))
         # A local worktree is useful even before it is enabled in the user's
         # profile. Model its patches after the selected profile as a candidate.
         if mod and mod.id not in profile.active:
@@ -126,13 +132,12 @@ def _scope(profile, mod):
         print(f"Candidate: {mod.id} is inactive. Simulating it after the selected profile.")
 
 
-def _reverse_links(tree, targets):
-    out = []
+def reverse_matches(tree, targets, exclude=None):
     for top in tree:
         if not isinstance(top.tag, str):
             continue
         label = _label(top)
-        if label in targets:
+        if top is exclude or (exclude is None and label in targets):
             continue
         hits = []
         for node in top.iter():
@@ -145,8 +150,11 @@ def _reverse_links(tree, targets):
             if value in targets:
                 hits.append(f"{node.tag}={value}")
         if hits:
-            out.append((top.tag, label, hits[:5]))
-    return out
+            yield top, hits[:5]
+
+
+def _reverse_links(tree, targets):
+    return [(top.tag, _label(top), hits) for top, hits in reverse_matches(tree, targets)]
 
 
 def _field_origins(resolved, origin, top):
@@ -198,6 +206,9 @@ def _effective(name, profile_path=None, mod_path=None, impact=False):
     profile, mod, data, history = _configure(profile_path, mod_path)
     _scope(profile, mod)
     tree = data["merged"]
+    if data["active"] is not None:
+        from rimkit.modprofile import project_guards
+        project_guards(tree, data["active"])
     matches = _lookup(tree, name)
     if not matches:
         raise ValueError(f"Def or abstract parent {name!r} was not found in the selected corpus")

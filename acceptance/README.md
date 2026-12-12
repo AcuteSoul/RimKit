@@ -3,10 +3,11 @@
 Эти fixtures и команды рассчитаны на RimWorld 1.6 с `net472`, Harmony 2,
 сборками Unity из игры и Pickle для 1.6.
 
-`RuntimeProbe` использует два отдельных сценария. Один считывает активные
+В `RuntimeProbe` базовый сценарий считывает активные
 моды, карту, тики и `Door.stackLimit` непосредственно в процессе игры.
-Другой записывает значение тестового компонента, сохраняет колонию,
-перезагружает её и проверяет восстановленное значение.
+Сценарий сохранения записывает значение тестового компонента, сохраняет колонию,
+перезагружает её и проверяет восстановленное значение. Дополнительные сценарии
+снимают состояние загруженных Def и проверяют жизненный цикл тестовой задачи.
 
 `DoorStartup` проверяет загрузку компонента двери и проход пешек в игре.
 В сценарии прохода Pickle загружает свою тестовую колонию `test-colony`,
@@ -119,3 +120,87 @@ rimkit accept "$artifacts/mod" --profile "$profile" --version 1.6 \
 `log_evidence.log_path` из отчёта. Для итогового receipt передай отчёты
 приёмки и путь к отдельному save/reload отчёту из
 `save_reload.evidence.path`. Формат описан в [JSON-контракте](../docs/json-contract.md).
+
+## Снимок загруженных Def
+
+В той же тестовой установке запусти отдельный сценарий с подготовленным модом.
+
+```sh
+rimkit accept "$artifacts/mod" --profile "$profile" --version 1.6 \
+  --build-manifest "$artifacts/build/manifest.json" --ready RIMKIT_RUNTIME_READY \
+  --with "$dlcs" --pickle-feature probe-snapshot.feature \
+  --pickle-scenario 'RimKit captures a runtime Def snapshot' \
+  --output "$artifacts/snapshot-run.json"
+
+# Каталог этого прогона указан в artifacts в отчёте приёмки.
+run=/path/to/cache/rwtest/run-...
+snapshot="$run/runtime-snapshot.json"
+rimkit runtime "$snapshot" --json
+rimkit runtime "$snapshot" --def Door --type ThingDef --field stackLimit --json
+rimkit runtime "$snapshot" --assemblies --json
+rimkit runtime "$snapshot" --harmony --json
+```
+
+Шаг `RimKit snapshots loaded Defs "ThingDef/Door,JobDef/Goto"` принимает до 16
+типизированных имён. Файл `runtime-snapshot.json` записывается один раз в папку
+прогона. Его поля верхнего уровня содержат `schema: 1`, источник
+`rimkit.runtime_probe`, фазу `post_def_load`, `run_id`, `process_id`, время UTC,
+версию RimWorld с ревизией, платформу CLR, точный порядок `active_mods` и тики карты.
+Строка `RIMKIT_RUNTIME_SNAPSHOT` в `Player.snapshot.log` связывает ID прогона,
+PID и SHA-256 снимка. `rimkit runtime` проверяет формат и вычисляет SHA-256
+прочитанного файла, который можно сверить с журналом того же прогона.
+
+- `defs` содержит запись для каждого запрошенного имени. `missing` означает,
+  что на момент съёмки точное имя отсутствовало в соответствующей `DefDatabase`.
+  Для `ThingDef` сохраняются `stackLimit`, `thingClass`, `category`,
+  `useHitPoints`, `tickerType`, `selectable`, `drawerType` и `drawGUIOverlay`.
+  Отдельный список `components` включает до 64 пар `CompProperties` и класса
+  компонента, указанных в Def. Для `JobDef` сохраняется `driverClass`.
+- `assemblies` содержит до 512 загруженных управляемых сборок с именем, версией,
+  MVID загруженного модуля и путём, если CLR его предоставила. MVID идентифицирует
+  сборку в процессе. SHA-256 исходной DLL проверяется в workflow сборки и приёмки.
+- `harmony` содержит до 1024 регистраций, доступных через API Harmony 2 в момент
+  съёмки. Каждая запись указывает метод-цель, владельца, вид патча, его метод,
+  приоритет и индекс регистрации. `partial`, `unavailable` и флаги `truncated`
+  обозначают границы выборки. Факт вызова патча проверяется игровым сценарием.
+
+Для сравнения используй профиль из того же прогона с доступными в тестовой
+установке копиями всех активных модов, включая RuntimeProbe. При временной
+установке `rimkit test` убирает свою ссылку после запуска. Для статического
+чтения сделай собранный RuntimeProbe доступным в тестовом `Mods`.
+
+```sh
+rimkit find -d Steel --type ThingDef --field stackLimit \
+  --profile "$run/Config/ModsConfig.xml" --compare-runtime "$snapshot" --json
+```
+
+Сравнение сопоставляет версию и порядок модов, затем скаляр из статического
+XML с наблюдением в снимке. Отсутствие значения, неполное статическое
+воспроизведение или различие профилей даёт `unknown`. Скаляры сравниваются по
+значению, включая булевы и целые значения. Имена классов сравниваются при
+однозначном указании полного имени. `mismatch` фиксирует различие двух
+значений. Причину расхождения и актуальность файлов проверяют отдельно.
+
+## Проверка компонента и жизненного цикла задачи
+
+```sh
+rimkit accept "$artifacts/mod" --profile "$profile" --version 1.6 \
+  --build-manifest "$artifacts/build/manifest.json" --ready RIMKIT_RUNTIME_READY \
+  --with "$dlcs" --pickle-feature probe-behavior.feature \
+  --pickle-scenario 'RimKit verifies job interruption completion and persistence' \
+  --require-save-reload --save-reload-report save-reload.json \
+  --output "$artifacts/behavior.json"
+```
+
+Шаг `a spawned "Battery" has the instantiated component "RimWorld.CompPowerBattery"`
+ищет экземпляр компонента на объекте с указанным `ThingDef` на загруженной карте.
+Шаг `loaded job "RimKit_RuntimeProbeWait" uses driver "RimKit.Acceptance.ProbeJobDriver"`
+проверяет связь загруженного `JobDef` с классом `JobDriver`. Оба шага принимают
+имена из тестируемого мода. Назначение задачи через конкретный `WorkGiver`, её
+предусловия и игровой эффект требуют сценария этого мода.
+
+`probe-behavior.feature` запускает тестовую задачу на пешке. Первый запуск
+прерывается с `InterruptForced` во время ожидания и оставляет счётчик эффекта
+равным нулю. Второй доходит до `Succeeded` и увеличивает счётчик до единицы.
+Сценарий сохраняет колонию, загружает новый экземпляр `Game` и проверяет
+восстановленный счётчик. Результат относится к этой задаче и тестовой колонии.

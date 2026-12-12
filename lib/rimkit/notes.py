@@ -294,7 +294,19 @@ def main(argv=None):
     mode.add_argument("--clear", action="store_true")
     mode.add_argument("--brief", action="store_true", help="print bounded recent notes with stale source labels")
     notes.add_argument("--limit", type=int, default=1600, help="maximum UTF-8 bytes for --brief")
-    check = sub.add_parser("check", help="run the matching rimkit check for each path")
+    check = sub.add_parser(
+        "check", help="run the matching rimkit check for each path",
+        description="Check changed files, an explicit path, or a specific part of a mod.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Targeted checks
+  rimkit check def|patch|cs|csproj|mod PATH
+  rimkit check --json --history patch FILE
+  rimkit check conflicts [--mod DIR] [--profile PATH]
+  rimkit check compatibility DIR [--without PID] [--order PID,PID]
+  rimkit check resources DIR [--profile PATH]
+  rimkit check harmony DIR
+  rimkit check saves DIR [OLD_DIR]
+  rimkit check mechanics DIR""")
     check.add_argument("paths", nargs="*")
     check.add_argument("--with-source", action="append", default=[], metavar="PKG")
     check.add_argument("--json", action="store_true")

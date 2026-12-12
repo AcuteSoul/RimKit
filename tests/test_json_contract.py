@@ -134,6 +134,47 @@ else:
 
 
 class JsonContractTests(JsonFixture):
+    def test_def_field_and_blueprint_keep_inheritance_separate_from_raw_xml(self):
+        self.write(self.mod / "Defs/Items.xml", (
+            '<Defs><ThingDef Name="P" Abstract="True"><stackLimit>20</stackLimit></ThingDef>'
+            '<ThingDef ParentName="P"><defName>A</defName></ThingDef>'
+            '<ThingDef ParentName="P"><defName>B</defName><stackLimit>50</stackLimit></ThingDef></Defs>'))
+        self.write(self.mod / "Patches/Stack.xml", (
+            '<Patch><Operation Class="PatchOperationReplace"><xpath>/Defs/ThingDef[@Name="P"]/stackLimit</xpath>'
+            '<value><stackLimit>40</stackLimit></value></Operation></Patch>'))
+        value = self.report("rimkit", "find", "-d", "A", "--field", "stackLimit", "--json")["results"][0]
+        self.assertEqual((value["value"], value["inherited_from"]), ("40", "P"))
+        self.assertEqual(value["related_patches"][0]["operation_type"], "PatchOperationReplace")
+        raw = self.report("rimkit", "xpath", "/Defs/ThingDef/stackLimit", "--json")
+        self.assertEqual([row["value"] for row in raw["results"]], ["40", "50"])
+        for name, kind, expected in (("A", "Add", "40"), ("B", "Replace", "50")):
+            result = self.tool("rimkit", "blueprint", name, "--patch", "--field", "stackLimit")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'Class="PatchOperation{kind}"', result.stdout)
+            self.assertIn(f'[defName="{name}"]', result.stdout)
+            self.assertIn(f'<stackLimit>{expected}</stackLimit>', result.stdout)
+
+    def test_resource_review_distinguishes_external_keys_and_local_errors(self):
+        self.write(self.mod / "Defs/Items.xml", (
+            '<Defs><ThingDef><defName>A</defName><label>fixture</label>'
+            '<graphicData><texPath>Things/Item</texPath></graphicData></ThingDef></Defs>'))
+        self.write(self.mod / "Textures/Things/Item_north.png", b"fixture")
+        self.write(self.mod / "Source/Labels.cs", '// "Comment".Translate()\n"GameKey".Translate();')
+        for lang, entry in (("English", "Hello {0}"), ("Russian", "Hello {1}")):
+            self.write(self.mod / f"Languages/{lang}/Keyed/Main.xml",
+                       f"<LanguageData><ModKey>{entry}</ModKey></LanguageData>")
+        self.write(self.mod / "Languages/Russian/DefInjected/ThingDef/A.xml",
+                   "<LanguageData><A.label>Item</A.label></LanguageData>")
+        report = self.report("rimkit", "check", "resources", self.mod, "--json")
+        self.assertEqual(sorted(row["kind"] for row in report["results"]), ["external_key", "placeholder_difference"])
+        self.write(self.mod / "Languages/English/Keyed/Other.xml",
+                   "<LanguageData><ModKey>duplicate</ModKey></LanguageData>")
+        report = self.report("rimkit", "check", "resources", self.mod, "--json", "--limit", "1",
+                             status="invalid_input", code=1)
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["results"][0]["kind"], "duplicate_key")
+
+
     @unittest.skipIf(os.name == "nt", "the fixture file name contains ':', not valid on Windows")
     def test_find_results_and_scoped_provenance(self):
         source = self.write("decomp/file:one.cs", "public class Widget {\n\tpublic int Value;\n}\n")
@@ -339,6 +380,11 @@ class JsonContractTests(JsonFixture):
         self.report("rwlog", log, "--show", "G1", "--json")
         self.report("rwlog", log, "--show", "G9", "--json", status="not_found", code=2)
         self.report("rwlog", "--diff", log, log, "--json", status="clean")
+        log.write_text("Error: fixture\n  at A()\nError: fixture\n  at B()\n")
+        repeat = self.report("rwlog", log, "--show", "G1", "--occurrence", "2", "--json")
+        match = self.report("rwlog", log, "--grep", "B()", "--json")["groups"][0]
+        self.assertEqual((match["id"], match["line"], match["count"], match["total_count"]), ("G1", 3, 1, 2))
+        self.assertEqual(repeat["groups"][0]["evidence"][-1], "  at B()")
         for raw in (b"", bytes((98, 97, 100, 255, 10)), b"Error: unterminated"):
             with self.subTest(raw=raw):
                 log.write_bytes(raw)

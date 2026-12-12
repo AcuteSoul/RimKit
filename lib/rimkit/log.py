@@ -4,6 +4,7 @@
   rimkit log --last-test         latest isolated test snapshot, even without --keep
   rimkit log --prev               previous session log (Player-prev.log)
   rimkit log LOG --show G3        full evidence of group G3 (first occurrence)
+  rimkit log LOG --show G3 --occurrence 2   second event in the same group
   rimkit log LOG --grep Prisoner  only groups whose text mentions this (case-insensitive)
   rimkit log --diff OLD NEW       groups new / gone / more frequent between two logs
   rimkit log LOG --all            include known noise groups
@@ -61,7 +62,7 @@ NOISE = [
 PHASE = {"xpath": "patching", "xml_field": "def_parse", "def_config": "def_parse", "def_load": "def_parse", "cross_ref": "def_resolve",
           "type_missing": "def_parse", "harmony": "mod_init", "harmony_missing": "mod_init", "init": "mod_init", "api_signature": "mod_init",
           "tick_exception": "runtime", "job_loop": "runtime", "gui_exception": "runtime", "null_ref": "runtime", "texture": "runtime"}
-PARSER_VERSION = "3"
+PARSER_VERSION = "4"
 MONO_FALLBACK = re.compile(r"^Fallback handler could not load library ")
 LOG_BOUNDARY = re.compile(r"^<color=[^>]+>\[[^\]]+\] \[(?:INFO|WARN|DEBUG|TRACE)\] ")
 
@@ -98,8 +99,10 @@ def continues_event(line):
             and not (HEAD.search(line) and not STACK.match(line)))
 
 
-def parse(lines):
-    """Group error events. Returns (groups dict, session_start_line)."""
+def parse(lines, grep=None, occurrence=None, issues=None):
+    """Keep one matching stack per group. Rank IDs before filtering the session."""
+    needle = grep.casefold() if grep else None
+    selected = {}
     lines = [RIMLOGGING_ERROR.sub(r"[\1] ", line) for line in lines]
     start = 0
     for i, l in enumerate(lines):
@@ -132,9 +135,30 @@ def parse(lines):
             elif capped:
                 g["incomplete"] = True
             g["count"] += 1
+            if (needle and needle in text.casefold()) or occurrence == g["count"]:
+                if fp not in selected:
+                    # Only the selected evidence is retained, even for long storms.
+                    cat, hint = category(text)
+                    selected[fp] = dict(line=i + 1, head=l.strip()[:200], cat=cat, hint=hint,
+                                        noise=noise(text), evidence=ev, score=score(cat, text),
+                                        patched=sorted({m.group("m") for m in WRAP.finditer(text)}),
+                                        occurrence=g["count"], matches=0)
+                selected[fp]["matches"] += 1
             i = max(j, i + 1)
         else:
             i += 1
+    for rank, group in enumerate(sorted(groups.values(), key=lambda g: (-g["score"], g["line"])), 1):
+        group["id"] = f"G{rank}"
+    if needle or occurrence:
+        if issues is not None and any(g["incomplete"] for g in groups.values()):
+            issues.append("at least one log event exceeded the evidence cap")
+        order = [fp for fp in order if fp in selected]
+        groups = {fp: groups[fp] for fp in order}
+        for fp, group in groups.items():
+            group.update(selected[fp])
+            matches = group.pop("matches")
+            if needle:
+                group["total_count"], group["count"] = group["count"], matches
     return groups, order, start
 
 def frames(ev, k=4):
@@ -147,7 +171,7 @@ def frames(ev, k=4):
         if len(out) >= k: break
     return out
 
-def snapshot(path, operation):
+def snapshot(path, operation, grep=None, occurrence=None):
     def identity(stat):
         if os.name == "nt":
             # Windows fstat and stat disagree on device/inode/ctime fields.
@@ -177,9 +201,7 @@ def snapshot(path, operation):
         issues.append("log snapshot ends without a line terminator")
     if b"\x00" in raw:
         issues.append("log snapshot contains NUL bytes")
-    groups, order, start = parse(body.splitlines())
-    for number, group in enumerate(sorted(groups.values(), key=lambda g: (-g["score"], g["line"])), 1):
-        group["id"] = f"G{number}"
+    groups, order, start = parse(body.splitlines(), grep, occurrence, issues)
     origin = provenance(operation, "player_log", path, sha256(raw), parser_version=PARSER_VERSION)
     snapshot_row = with_evidence({"session_start_line": start + 1}, origin)
     if changed:
@@ -197,7 +219,7 @@ def log_report(args, path):
         operation = "rwlog.diff"
     paths = args.diff or [path]
     try:
-        snapshots = [snapshot(path, operation) for path in paths]
+        snapshots = [snapshot(path, operation, args.grep, getattr(args, "occurrence", None)) for path in paths]
     except OSError as exc:
         status = "source_missing" if isinstance(exc, FileNotFoundError) else "tool_failure"
         return error(operation, status, str(exc), checked_sources=list(paths),
@@ -220,8 +242,7 @@ def log_report(args, path):
 
     gl = sorted((groups[key] for key in order), key=lambda group: (-group["score"], group["line"]))
     if args.grep:
-        gl = [g for g in gl if args.grep.lower() in "\n".join(g["evidence"]).lower()]
-        unknowns.append("groups outside the text filter were excluded")
+        unknowns.append("events outside the text filter were excluded")
 
     def record(group, snap=latest, full=False, **extra):
         block = group["evidence"]
@@ -233,7 +254,6 @@ def log_report(args, path):
         values.update(extra, frames=frames(block), line_range=line_range, attribution=state)
         if full:
             values["evidence"] = block
-        # The display ID can change if the selected operation filters the same snapshot.
         row = with_evidence({key: value for key, value in values.items() if key != "id"}, origin)
         return {**row, "id": group["id"]}
 
@@ -243,8 +263,7 @@ def log_report(args, path):
         new = [record(group, change="new") for group in gl
                if group["fp"] not in old and (args.all or not group["noise"])]
         gone = [record(group, older, change="gone") for key, group in old.items()
-                if key not in groups and (args.all or not group["noise"])
-                and (not args.grep or args.grep.lower() in "\n".join(group["evidence"]).lower())]
+                if key not in groups and (args.all or not group["noise"])]
         more = [record(group, change="more", old_count=old[group["fp"]]["count"])
                 for group in gl if group["fp"] in old and group["count"] >= 5
                 and group["count"] > old[group["fp"]]["count"] * 2]
@@ -280,20 +299,23 @@ def main():
     ap.add_argument("--show"); ap.add_argument("--grep"); ap.add_argument("--all", action="store_true")
     ap.add_argument("--json", action="store_true"); ap.add_argument("--top", type=int, default=12)
     ap.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"))
+    ap.add_argument("--occurrence", type=int, help="1-based event number within --show GROUP")
     a = ap.parse_args()
+    if a.occurrence is not None and (a.occurrence < 1 or not a.show or a.grep):
+        ap.error("--occurrence requires --show, a positive number and no --grep")
+    if a.top < 0 or a.diff and a.show:
+        ap.error("--top must be non-negative and --diff cannot be used with --show")
     path = a.log or f"{LOGDIR}/{'Player-prev.log' if a.prev else 'Player.log'}"
     if a.last_test:
         if a.log or a.prev or a.diff:
             ap.error("--last-test cannot be combined with LOG, --prev or --diff")
         path = str(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "rwtest/last-test.log")
     if a.json:
-        if a.top < 0 or a.diff and a.show:
-            ap.error("--top must be non-negative and --diff cannot be used with --show")
         report = with_levels(log_report(a, path))
         return emit(report, 2 if report["status"] in {"not_found", "source_missing", "tool_failure"} else None)
 
     if a.diff:
-        g1, _, _ = parse(read(a.diff[0])); g2, _, _ = parse(read(a.diff[1]))
+        g1, _, _ = parse(read(a.diff[0]), a.grep); g2, _, _ = parse(read(a.diff[1]), a.grep)
         new = [g for f, g in g2.items() if f not in g1 and (a.all or not g["noise"])]
         gone = [g for f, g in g1.items() if f not in g2 and (a.all or not g["noise"])]
         more = [(g1[f], g) for f, g in g2.items() if f in g1 and g["count"] > g1[f]["count"] * 2 and g["count"] >= 5]
@@ -305,18 +327,17 @@ def main():
 
     if not os.path.isfile(path): print(f"FAIL no log: {path}"); sys.exit(2)
     lines = read(path)
-    groups, order, start = parse(lines)
-    gl = [groups[f] for f in order]
-    gl.sort(key=lambda g: (-g["score"], g["line"]))
-    for k, g in enumerate(gl, 1): g["id"] = f"G{k}"
-    if a.grep:
-        gl = [g for g in gl if a.grep.lower() in "\n".join(g["evidence"]).lower()]
+    issues = []
+    groups, order, start = parse(lines, a.grep, a.occurrence, issues)
+    gl = sorted(groups.values(), key=lambda g: (-g["score"], g["line"]))
+    for issue in issues:
+        print(f"Partial search: {issue}", file=sys.stderr)
     real = [g for g in gl if not g["noise"]]
     nz = [g for g in gl if g["noise"]]
 
     if a.show:
         g = next((x for x in gl if x["id"].lower() == a.show.lower()), None)
-        if not g: print(f"FAIL no group {a.show}"); sys.exit(2)
+        if not g: print(f"FAIL no matching event in group {a.show}"); sys.exit(2)
         print(f"{g['id']} x{g['count']} line {g['line']} [{g['cat']}]\nNEXT: {g['hint']}\n---")
         print("\n".join(g["evidence"])); return
 
@@ -326,15 +347,18 @@ def main():
     for g in real: cats[g["cat"]] = cats.get(g["cat"], 0) + g["count"]
     if cats: print("by category: " + ", ".join(f"{c}={n}" for c, n in sorted(cats.items(), key=lambda x: -x[1])))
     storms = [g for g in real if g["count"] >= 25]
-    if storms: print(f"STORMS: {', '.join(g['id'] for g in storms)} repeat >=25x. First block holds the original stack.")
+    if storms: print(f"STORMS: {', '.join(g['id'] for g in storms)} repeat >=25x. Use --show G1 --occurrence N to inspect a repeat.")
     for g in (gl if a.all else real)[:a.top]:
         tag = f" (noise: {g['noise']})" if g["noise"] else ""
+        if a.grep:
+            tag += f"  (first match at occurrence {g['occurrence']} of {g['total_count']})"
         print(f"\n{g['id']} x{g['count']} L{g['line']} [{g['cat']}/{PHASE.get(g['cat'], 'other')}]{tag}\n  {g['head']}")
         if g["patched"]: print(f"  harmony-patched: {', '.join(g['patched'])}")
         for f in frames(g["evidence"]): print(f"    {f}")
         print(f"  NEXT: {g['hint']}")
     if len(real) > a.top: print(f"\n... {len(real)-a.top} more. --top N or --grep WORD.")
-    if not real: print("No errors in this session. Not proof the mod works: test in game.")
+    if not real and a.grep: print("No matching errors in the selected evidence.")
+    elif not real: print("No errors in this session. Not proof the mod works: test in game.")
 
 if __name__ == "__main__":
     sys.exit(main())

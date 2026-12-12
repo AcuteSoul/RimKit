@@ -214,6 +214,101 @@ class DefSchemaToolTests(unittest.TestCase):
         self.assertEqual(report["status"], "checked", report)
         self.assertTrue(any("graphicData/oldTex" in item for item in report["unknowns"]), report)
 
+    def test_patch_guards_apply_to_sequence_items(self):
+        report = self.check("patch", """<Patch>
+          <Operation Class="PatchOperationSequence" MayRequire="missing.optional">
+            <operations MayRequireAnyOf="missing.optional">
+              <li Class="Unsupported" MayRequire="local.target,missing.optional"/>
+              <li Class="Unsupported" MayRequireAnyOf="missing.one,missing.two"/>
+              <li Class="PatchOperationConditional" MayRequire="local.target,ludeon.rimworld"
+                  MayRequireAnyOf="missing.optional,Ludeon.RimWorld">
+                <xpath>/Defs/ThingDef[defName='Plain']</xpath>
+                <match Class="PatchOperationReplace" MayRequire="missing.optional">
+                  <xpath>/Defs/ThingDef[defName='Plain']/stackLimit</xpath>
+                  <value><stackLimit>10</stackLimit></value>
+                </match>
+              </li>
+              <li Class="PatchOperationTest"><xpath>/Defs/ThingDef[stackLimit=10]</xpath></li>
+            </operations>
+          </Operation>
+        </Patch>""")
+        self.assertEqual(report["status"], "checked", report)
+        history = report["patch_history"]
+        self.assertEqual([row["status"] for row in history],
+                         ["checked", "skipped", "skipped", "checked", "checked", "checked"])
+        self.assertEqual(history[-1]["actual_matches"], 1)
+        self.assertTrue(any("ignored on <Operation>" in warning for warning in history[0]["warnings"]))
+        self.assertTrue(any("ignored on <operations>" in warning for warning in history[0]["warnings"]))
+        self.assertTrue(any("ignored on <match>" in warning for warning in history[4]["warnings"]))
+        self.assertFalse(report["unchecked_operations"])
+
+    def test_compatibility_compares_dependencies_guards_folders_and_order(self):
+        optional = self.add_mod("local.optional", "Mods/Optional")
+        self.add_mod("ludeon.rimworld.biotech", "Data/Biotech")
+        about = self.target / "About/About.xml"
+        about.write_text(about.read_text().replace("</ModMetaData>", """
+          <modDependencies><li><packageId>local.dependency</packageId></li></modDependencies>
+        </ModMetaData>"""))
+        cfg = Path(self.env["RIMWORLD_MODSCONFIG"])
+        cfg.write_text(cfg.read_text().replace("<li>local.target</li>", """
+          <li>ludeon.rimworld.biotech</li><li>local.dependency</li>
+          <li>local.optional</li><li>local.target</li>"""))
+        config_before = cfg.read_bytes()
+        (self.target / "LoadFolders.xml").write_text("""<loadFolders><v1.6>
+          <li>/</li><li IfModActive="local.optional">Extra</li>
+        </v1.6></loadFolders>""")
+        for folder, slots in ((self.target, 5), (self.target / "Extra", 10)):
+            (folder / "Defs").mkdir(parents=True)
+            (folder / "Defs/Thing.xml").write_text(f"""<Defs>
+              <ThingDef ParentName="BaseThing"><defName>Fixture_Local</defName>
+                <stackLimit>{slots}</stackLimit><tradeTags>
+                  <li MayRequire="ludeon.rimworld.biotech">DLC</li>
+                </tradeTags>
+              </ThingDef>
+              <ThingDef MayRequireAnyOf="missing.optional,ludeon.rimworld.biotech">
+                <defName>Fixture_DLC</defName>
+              </ThingDef>
+            </Defs>""")
+        for folder, value in ((optional, 20), (self.target, 30)):
+            (folder / "Patches").mkdir()
+            (folder / "Patches/Thing.xml").write_text(f"""<Patch>
+              <Operation Class="PatchOperationReplace">
+                <xpath>/Defs/ThingDef[defName='Plain']/stackLimit</xpath>
+                <value><stackLimit>{value}</stackLimit></value>
+              </Operation>
+            </Patch>""")
+        result = self.tool("rimkit", "check", "compatibility", self.target, "--profile", cfg,
+                           "--without", "local.optional", "--order", "local.target,local.optional", "--json")
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        report = json.loads(result.stdout)
+        scenarios = {row["scenario"]: row for row in report["results"]}
+        self.assertEqual(set(report["required"]), {"ludeon.rimworld", "local.dependency", "local.target"})
+        self.assertEqual(scenarios["required_only"]["removed"],
+                         ["brrainz.harmony", "ludeon.rimworld.biotech", "local.optional"])
+        self.assertEqual(scenarios["without_optional"]["removed"],
+                         ["ludeon.rimworld.biotech", "local.optional"])
+        self.assertEqual({row["name"]: row["change"] for row in scenarios["required_only"]["changes"]},
+                         {"Fixture_DLC": "removed", "Fixture_Local": "changed"})
+        self.assertEqual([row["name"] for row in scenarios["without_requested"]["changes"]], ["Fixture_Local"])
+        self.assertEqual([row["name"] for row in scenarios["alternative_order_1"]["changes"]], ["Plain"])
+
+        missing = self.tool("rimkit", "check", "compatibility", self.target,
+                            "--without", "local.dependency", "--json")
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+        scenario = next(row for row in json.loads(missing.stdout)["results"]
+                        if row["scenario"] == "without_requested")
+        self.assertIn("Required package local.dependency", scenario["issues"][0])
+
+        patch = optional / "Patches/Thing.xml"
+        patch.write_text(patch.read_text().replace("PatchOperationReplace", "Outside.StaticModel"))
+        partial = self.tool("rimkit", "check", "compatibility", self.target, "--json")
+        self.assertEqual(partial.returncode, 2, partial.stdout)
+        scenarios = {row["scenario"]: row for row in json.loads(partial.stdout)["results"]}
+        self.assertEqual(scenarios["selected"]["status"], "unchecked")
+        self.assertEqual(scenarios["without_optional"]["status"], "checked")
+        self.assertEqual(scenarios["without_optional"]["comparison_status"], "unchecked")
+        self.assertEqual(cfg.read_bytes(), config_before)
+
 
 class InheritanceTests(unittest.TestCase):
     def resolve(self, xml):
@@ -226,14 +321,15 @@ class InheritanceTests(unittest.TestCase):
             <tags><li>a</li></tags><stats><A>1</A><B>2</B></stats><comps><li>x</li></comps></ThingDef>
           <ThingDef Name="Mid" ParentName="Base" Abstract="True"><stats><B>3</B></stats></ThingDef>
           <ThingDef ParentName="Mid"><defName>C</defName><label>child</label><tags><li>b</li></tags>
-            <comps Inherit="False"><li>y</li></comps></ThingDef>
+            <comps Inherit="False" Class="ChildList"><li><nested><li>y</li></nested></li></comps></ThingDef>
         </Defs>""")
         child = resolved[2]
         self.assertEqual(child.findtext("label"), "child")
         self.assertEqual(child.xpath("tags/li/text()"), ["a", "b"])
         self.assertEqual(child.findtext("stats/A"), "1")
         self.assertEqual(child.findtext("stats/B"), "3")
-        self.assertEqual(child.xpath("comps/li/text()"), ["y"])
+        self.assertEqual(child.xpath("comps/li/nested/li/text()"), ["y"])
+        self.assertEqual(child.find("comps").get("Class"), "ChildList")
         self.assertIsNone(child.get("Abstract"))
         self.assertIsNone(child.get("Name"))
         self.assertEqual(origin[child.find("stats/A")], "Base")

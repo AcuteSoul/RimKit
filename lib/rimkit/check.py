@@ -31,7 +31,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from lxml import etree
-from rimkit.modprofile import Mod, Profile, mod_assembly, read_xml
+from rimkit.modprofile import Mod, Profile, mod_assembly, read_xml, xml_requirements
 from rimkit import env as rwenv
 from rimkit import sources as rwsources
 from rimkit import defschema as rwschema
@@ -315,16 +315,23 @@ def cmd_csproj(args):
 
 _data = {}
 profile = None
+
+
+def def_key(element):
+    return (element.tag, (element.findtext("defName") or element.get("Name") or "").strip())
+
+
 def game_data(input_path=None, *, replay_only=False):
     # One check process handles one input (or one mod batch). Include the
     # checked mod's local Defs even when it is not installed or active.
     if _data and not replay_only: return _data
     merged = etree.Element("Defs")
     own = input_mod(input_path) if input_path else None
+    active = profile.active | ({own.id} if own else set()) if profile is not None else None
     if profile is not None:
         profile.assert_complete()
         mods = [own if own and pid == own.id else profile.resolve(pid) for pid in profile.order]
-        files = [f for m in mods for f in m.files("Defs", "*.xml", profile.release, profile.active)]
+        files = [f for m in mods for f in m.files("Defs", "*.xml", profile.release, active)]
     else:
         mods = []
         roots = glob.glob(GAME + "/Data/*/Defs") + [
@@ -332,14 +339,15 @@ def game_data(input_path=None, *, replay_only=False):
         files = [f for root in roots for f in sorted(glob.glob(root + "/**/*.xml", recursive=True))]
     own_files = []
     if own is not None:
-        active = (profile.active if profile is not None else set()) | {own.id}
         release = profile.release if profile is not None else rwenv.GAME_VERSION
-        own_files = [str(f.resolve()) for f in own.files("Defs", "*.xml", release, active)]
+        own_files = [str(f.resolve()) for f in own.files("Defs", "*.xml", release, active or {own.id})]
     # Retain profile order, including for a local copy replacing an installed mod.
     files = list(dict.fromkeys([str(Path(f).resolve()) for f in files] + own_files))
     own_files = set(own_files)
     trusted_tags, corpus_fields = set(), set()
     read_files = []
+    own_defs = set()
+    origins = {}
     for f in files:
         try:
             tree = read_xml(f)
@@ -354,6 +362,10 @@ def game_data(input_path=None, *, replay_only=False):
             if not isinstance(el.tag, str):
                 continue
             merged.append(el)
+            if replay_only:
+                origins[el] = f
+                if f in own_files:
+                    own_defs.add(def_key(el))
             if not replay_only and f not in own_files:
                 for node in el.iter():
                     if isinstance(node.tag, str):
@@ -365,14 +377,15 @@ def game_data(input_path=None, *, replay_only=False):
     if own is not None:
         mod_names.add(own.about.findtext("name", "").strip().casefold())
     if replay_only:
-        return dict(merged=merged, mod_names=mod_names)
+        return dict(merged=merged, mod_names=mod_names, active=active, own_defs=own_defs,
+                    origins=origins, checked_sources=read_files)
     all_tags = {el.tag for el in merged.iter() if isinstance(el.tag, str)}
     abstract_names = {el.get("Name") for el in merged if el.get("Name")}
     def_names = {el.findtext("defName").strip() for el in merged
                  if el.findtext("defName") and el.findtext("defName").strip()}
     _data.update(merged=merged, corpus_fields=corpus_fields, tags=trusted_tags, all_tags=all_tags,
                  names=abstract_names, abstract_names=abstract_names, def_names=def_names, mod_names=mod_names,
-                 checked_sources=read_files)
+                 checked_sources=read_files, active=active)
     return _data
 
 def parse(path):
@@ -542,15 +555,21 @@ class PatchHistory:
         self.hotspots = []
         self.uncertain = False
         self.observed = {}
+        self.def_targets = defaultdict(set)
 
     def begin(self, operation, source, kind, xpath, nodes):
         selected = {}
+        root_defs = None
         for node in nodes or []:
             if isinstance(node, etree._Element) and isinstance(node.tag, str):
                 address = self.tree.getroottree().getpath(node)
                 definition = node
                 while definition.getparent() is not None and definition.getparent() is not self.tree:
                     definition = definition.getparent()
+                if definition is self.tree:
+                    root_defs = set(self.tree)
+                elif source.package:
+                    self.def_targets[source.package].add(def_key(definition))
                 label = definition.findtext("defName") or definition.get("Name")
                 if node not in self.lineage:
                     self.lineage[node] = f"N{len(self.lineage) + 1}"
@@ -564,7 +583,7 @@ class PatchHistory:
                 "AttributeAdd", "AttributeRemove", "AttributeSet", "Test", "Conditional"):
             minimum = 0 if kind == "PatchOperationConditional" else 1
         exact = None
-        if source.candidate and xpath is not None:
+        if source.candidate and xpath is not None and nodes is not None:
             self.input_xpath_count += 1
             exact = expected_patch_matches
         row = {
@@ -578,22 +597,27 @@ class PatchHistory:
             "status": None, "changed": None, "warnings": [], "unknowns": [],
         }
         self.rows.append(row)
-        return row, selected
+        return row, selected, root_defs
 
-    def finish(self, source, state, replacements, issue=None):
-        row, selected = state
-        outcome = "unchecked" if isinstance(issue, CheckIncomplete) else "failed" if issue else "checked"
+    def finish(self, source, state, replacements, issue=None, *, skipped=False, warnings=()):
+        row, selected, root_defs = state
+        outcome = "unchecked" if isinstance(issue, CheckIncomplete) else "failed" if issue else (
+            "skipped" if skipped else "checked")
+        row["warnings"].extend(warnings)
         if issue:
             row["warnings"].append(str(issue))
         uncertain = self.uncertain
-        if outcome != "checked":
+        if issue:
             self.uncertain = True
-        if outcome == "unchecked" or uncertain:
+        if outcome == "unchecked" or (uncertain and not skipped):
             row["unknowns"].append("state after an unsupported or failed operation is unchecked")
         captured = []
         changes = {}
         for node_id, (node, address, label, before, attr_before) in selected.items():
             resulting = replacements.get(node, [node])
+            if source.package:
+                self.def_targets[source.package].update(def_key(el) for el in resulting
+                                                        if el.getparent() is self.tree and isinstance(el.tag, str))
             after = xml_value(resulting)
             changed = before["sha256"] != after["sha256"]
             # Preserve identity across a same-key one-for-one replacement.
@@ -614,9 +638,15 @@ class PatchHistory:
             if row["operation_type"] not in {"PatchOperationConditional", "PatchOperationTest"}:
                 self.last[node_id] = {"value": after, "operation": None, "unchecked": uncertain or issue is not None}
         row["status"] = outcome
-        row["changed"] = any(item[2] for item in changes.values()) if not issue and row["actual_matches"] is not None else None
+        if skipped:
+            row["changed"] = False
+        elif not issue and row["actual_matches"] is not None:
+            row["changed"] = any(item[2] for item in changes.values())
         row["selected_nodes"] = captured[:HISTORY_NODE_LIMIT]
         row["selection_found"] = len(captured)
+        if source.package and root_defs is not None:
+            self.def_targets[source.package].update(def_key(el) for el in root_defs ^ set(self.tree)
+                                                    if isinstance(el.tag, str))
         if len(captured) != (row["actual_matches"] or 0):
             row["unknowns"].append("non-element selections have no structural node identity")
         if len(captured) > HISTORY_NODE_LIMIT:
@@ -626,7 +656,8 @@ class PatchHistory:
                             line=row["source_line"], **({"profile": selected_profile} if selected_profile else {}))
         evidence = with_evidence(row, origin)
         row.update(evidence)
-        if row["xpath"] and row["operation_type"] not in {"PatchOperationConditional", "PatchOperationTest"}:
+        if not skipped and row["xpath"] and row["operation_type"] not in {
+                "PatchOperationConditional", "PatchOperationTest"}:
             self.intersections(row, changes, uncertain)
             for node_id in changes:
                 self.last[node_id]["operation"] = row["evidence_id"]
@@ -718,24 +749,35 @@ def apply_static(operation, data, visit, select, replacements):
         raise CheckIncomplete(f"{cls} with a success override needs the game loader")
     tree = data["merged"]
     if cls == "PatchOperationSequence":
-        children = operation.findall("./operations/li")
-        if not children:
+        operations = operation.find("operations")
+        if operations is None:
             raise ValueError("PatchOperationSequence requires operations/li")
+        children = [child for child in operations if isinstance(child.tag, str)]
         for child in children:
-            visit(child)
+            if child.tag != "li":
+                raise CheckIncomplete(f"PatchOperationSequence expected <li>, found <{child.tag}>")
+        for child in children:
+            visit(child, sequence_item=True)
         return
     if cls == "PatchOperationFindMod":
-        if profile is None:
+        active = data.get("active")
+        if active is None:
             raise CheckIncomplete("FindMod needs --profile PATH to select a branch")
-        names = operation.xpath("./mods/li/text()")
-        if not names:
+        items = operation.findall("./mods/li")
+        if not items:
             raise ValueError("PatchOperationFindMod requires mods/li")
-        matched = any(name.strip().casefold() in data["mod_names"] for name in names)
+        names = set()
+        for item in items:
+            required, alternatives = xml_requirements(item)
+            if required <= active and (not alternatives or alternatives & active):
+                if name := (item.text or "").strip().casefold():
+                    names.add(name)
+        matched = bool(names & data["mod_names"])
     else:
         kind = cls.removeprefix("PatchOperation")
         supported = {"Add", "Insert", "Replace", "Remove", "AddModExtension",
                      "AttributeAdd", "AttributeRemove", "AttributeSet", "Conditional", "Test"}
-        if kind not in supported:
+        if not cls.startswith("PatchOperation") or kind not in supported:
             raise CheckIncomplete(f"{cls or 'missing Class'} requires the game loader")
         xpath = operation.findtext("xpath", "").strip()
         if not xpath:
@@ -814,12 +856,14 @@ def mutate_static(kind, operation, nodes, replacements):
                 node.set(attribute, operation.findtext("value", ""))
 
 
-def check_operation(operation, data, history, source):
+def check_operation(operation, data, history, source, *, sequence_item=False):
     cls = operation.get("Class", "").removeprefix("Verse.")
     xpath = operation.findtext("xpath", "").strip() or None
     state = None
     replacements = {}
     issue = None
+    skipped = False
+    warnings = []
 
     def select(nodes):
         nonlocal state
@@ -829,12 +873,25 @@ def check_operation(operation, data, history, source):
                 if len(nodes) != expected_patch_matches:
                     raise ValueError(f"XPath match count: expected {expected_patch_matches}, found {len(nodes)}: {xpath}")
 
-    def visit(child):
+    def visit(child, *, sequence_item=False):
         select(None)
-        check_operation(child, data, history, source)
+        check_operation(child, data, history, source, sequence_item=sequence_item)
 
     try:
-        apply_static(operation, data, visit, select, replacements)
+        required, alternatives = xml_requirements(operation)
+        if required or alternatives:
+            if sequence_item:
+                active = data.get("active")
+                if active is None:
+                    raise CheckIncomplete("conditional sequence item needs --profile PATH")
+                skipped = not required <= active or bool(alternatives and not alternatives & active)
+            else:
+                warnings.append(f"line {operation.sourceline}: MayRequire/MayRequireAnyOf ignored on <{operation.tag}>")
+        container = operation.find("operations") if cls == "PatchOperationSequence" else None
+        if not skipped and container is not None and any(xml_requirements(container)):
+            warnings.append(f"line {container.sourceline}: MayRequire/MayRequireAnyOf ignored on <operations>")
+        if not skipped:
+            apply_static(operation, data, visit, select, replacements)
     except (ValueError, etree.XPathError) as exc:
         issue = exc
         if str(exc).startswith("line "):
@@ -845,7 +902,10 @@ def check_operation(operation, data, history, source):
     finally:
         select(None)
         if state is not None:
-            history.finish(source, state, replacements, issue)
+            history.finish(source, state, replacements, issue, skipped=skipped, warnings=warnings)
+        elif warnings:
+            for warning in warnings:
+                print("warn " + warning)
 
 
 def patch_operations(root):

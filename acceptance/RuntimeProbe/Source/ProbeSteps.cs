@@ -11,6 +11,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using RimWorks.Pickle;
+using Verse.AI;
 
 namespace RimKit.Acceptance
 {
@@ -28,12 +29,15 @@ namespace RimKit.Acceptance
     public sealed class ProbeState : GameComponent
     {
         public int Value;
+        public int ProbeJobEffects;
+        public JobCondition? LastProbeJobCondition;
 
         public ProbeState(Game game) { }
 
         public override void ExposeData()
         {
             Scribe_Values.Look(ref Value, "rimkitRuntimeProbeValue", 0);
+            Scribe_Values.Look(ref ProbeJobEffects, "rimkitRuntimeProbeJobEffects", 0);
         }
     }
 
@@ -72,8 +76,15 @@ namespace RimKit.Acceptance
             context.Assert(newGame, "Expected a new Game after reload.");
             context.Assert(value == PersistedValue, "Expected the game component value to survive reload.");
 
+            WriteSaveReport(SaveName, SaveScenario,
+                Assertion.Compare("new_game_after_reload", true, newGame),
+                Assertion.Compare("game_component_value", PersistedValue, value));
+        }
+
+        internal static void WriteSaveReport(string saveName, string scenario, params Assertion[] assertions)
+        {
             string digest;
-            using (var stream = File.OpenRead(GenFilePaths.FilePathForSavedGame(SaveName)))
+            using (var stream = File.OpenRead(GenFilePaths.FilePathForSavedGame(saveName)))
             using (var sha = SHA256.Create())
                 digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
 
@@ -81,23 +92,19 @@ namespace RimKit.Acceptance
             {
                 run_id = RunId,
                 process_id = ProcessId(),
-                scenario = SaveScenario,
-                save_name = SaveName,
+                scenario = scenario,
+                save_name = saveName,
                 save_sha256 = digest,
-                assertions = new[]
-                {
-                    new Assertion { name = "new_game_after_reload", expected = "true", observed = newGame ? "true" : "false" },
-                    new Assertion { name = "game_component_value", expected = PersistedValue.ToString(CultureInfo.InvariantCulture), observed = value.ToString(CultureInfo.InvariantCulture) }
-                }
+                assertions = assertions
             });
             File.WriteAllText(Path.Combine(GenFilePaths.SaveDataFolderPath, "save-reload.json"), json);
             Log.Message("RIMKIT_SAVE_RELOAD " + json);
         }
 
-        private static string RunId =>
+        internal static string RunId =>
             Environment.GetEnvironmentVariable("RIMKIT_RUN_ID") ?? throw new InvalidOperationException("RimKit run ID missing.");
 
-        private static int ProcessId()
+        internal static int ProcessId()
         {
             using (var process = Process.GetCurrentProcess())
                 return process.Id;
@@ -122,7 +129,7 @@ namespace RimKit.Acceptance
             return observation;
         }
 
-        private static string Serialize<T>(T observation)
+        internal static string Serialize<T>(T observation)
         {
             using (var stream = new MemoryStream())
             {
@@ -168,11 +175,22 @@ namespace RimKit.Acceptance
         }
 
         [DataContract]
-        private sealed class Assertion
+        internal sealed class Assertion
         {
             [DataMember] public string name;
             [DataMember] public string expected;
             [DataMember] public string observed;
+
+            public static Assertion Compare(string name, bool expected, bool observed) => new Assertion
+            {
+                name = name, expected = expected ? "true" : "false", observed = observed ? "true" : "false"
+            };
+
+            public static Assertion Compare(string name, int expected, int observed) => new Assertion
+            {
+                name = name, expected = expected.ToString(CultureInfo.InvariantCulture),
+                observed = observed.ToString(CultureInfo.InvariantCulture)
+            };
         }
     }
 }

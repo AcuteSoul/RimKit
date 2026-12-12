@@ -1,6 +1,7 @@
 """Read-only view of a RimWorld 1.6 mod profile and its source files."""
 
 import re
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +28,25 @@ def package_id(value):
 
 def package_ids(values):
     return tuple(dict.fromkeys(p for value in values if (p := package_id(value))))
+
+
+def xml_requirements(element):
+    """Return the all-of and any-of package IDs on a conditional XML node."""
+    return (set(package_ids(element.get("MayRequire", "").split(","))),
+            set(package_ids(element.get("MayRequireAnyOf", "").split(","))))
+
+
+def project_guards(tree, active):
+    """Project supported Def and list-item guards after raw XPath replay."""
+    if active is None:
+        return
+    conditional = tree.xpath(".//*[@MayRequire or @MayRequireAnyOf]")
+    for node in conditional:
+        if node.getparent() is not tree and node.tag != "li":
+            continue
+        all_of, any_of = xml_requirements(node)
+        if not all_of <= active or any_of and not any_of & active:
+            node.getparent().remove(node)
 
 
 def version_key(value):
@@ -151,6 +171,15 @@ class Profile:
         self.version = ".".join(self.release.split(".")[:2])
         self.active = set(self.order)
         self.installed = installed_mods()
+
+    def with_order(self, order, local=None):
+        """Return a read-only variant with a different order and optional local copy."""
+        variant = copy(self)
+        variant.order = tuple(order)
+        variant.active = set(variant.order)
+        if local is not None:
+            variant.installed = {**self.installed, local.id: [local]}
+        return variant
 
     def resolve(self, target):
         path = Path(target).expanduser()

@@ -16,8 +16,11 @@ COMMANDS = {
     "env": ("env", (), "print a resolved path: rimkit env game|managed_dir|data|…"),
     "state": ("state", (), "show field reads, writes and Scribe bindings: rimkit state MOD FIELD [--type TYPE]"),
     "examples": ("examples", (), "source examples by mechanic: rimkit examples jobs [--in DIR] [--uses Reserve]"),
-    "find": ("find", (), "look up API and XML, or -d NAME --effective|--impact"),
-    "check": ("check", (), "check changed files, or: rimkit check cs|csproj|def|patch|mod FILE, conflicts, harmony|saves|mechanics DIR"),
+    "find": ("find", (), "API, XML, -d NAME --field PATH|--parents|--children|--references|--effective|--impact"),
+    "xpath": ("queries", (), "select nodes from patched XML before inheritance: rimkit xpath EXPR [--mod DIR]"),
+    "blueprint": ("queries", (), "print a Def or patch starter: rimkit blueprint NAME [--minimal|--patch --field PATH]"),
+    "runtime": ("runtime", (), "inspect a captured game snapshot: rimkit runtime FILE"),
+    "check": ("check", (), "check changed files, or: rimkit check cs|csproj|def|patch|mod FILE, conflicts, harmony|saves|mechanics|compatibility|resources DIR"),
     "template": ("template", (), "a starter fragment and its checks: rimkit template TASK --version 1.6"),
     "trace": ("trace", ("trace",), "read-only trace of a term in a mod: rimkit trace MOD TERM [--compact|--json]"),
     "note": ("notes", ("note",), "save a fact for the next session: rimkit note \"file:line what\""),
@@ -72,13 +75,18 @@ def main(argv=None):
         usage(sys.stderr)
         return 2
     module, front, _ = COMMANDS[name]
-    if name == "find" and {"--effective", "--impact"} & set(rest):
-        module = "effective"
+    if name == "find":
+        flags = {arg.partition("=")[0] for arg in rest if arg.startswith("--")}
+        if flags & {"--effective", "--impact"}:
+            module = "effective"
+        elif flags & {"--field", "--parents", "--children", "--references", "--compare-runtime"}:
+            module = "queries"
     if name == "check":
         mode = next((arg for arg in rest if arg != "--json"), None)
-        if mode == "mechanics":
+        checks = {"mechanics": "state", "compatibility": "compatibility", "resources": "resources"}
+        if mode in checks:
             rest.remove(mode)
-            return run_module("state", rest, prog="rimkit check mechanics")
+            return run_module(checks[mode], rest, prog=f"rimkit check {mode}")
     if name == "check" and not CHECK_MODES & set(rest):
         if mode in {"conflicts", "harmony", "saves"}:
             if rest[0] == "--json":
@@ -120,7 +128,8 @@ def print_trace(row, status, warnings):
                   f"[{step['status']}] {path}:{step['line']}")
     edges = row.get("il_edges", [])
     for edge in sorted(edges, key=lambda e: e["direction"] != "incoming")[:5]:
-        print(f"  {edge['from']} -> {edge['to']} [STATIC_IL]")
+        dispatch = f" via {edge['dispatch_target']}" if edge.get("dispatch_target") else ""
+        print(f"  {edge['from']} -> {edge['to']}{dispatch} [{edge['status']}]")
     if len(edges) > 5:
         print(f"  {len(edges) - 5} more call sites in --json")
     for note in dict.fromkeys([*warnings, *row.get("unknowns", [])]):
