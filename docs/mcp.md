@@ -56,14 +56,33 @@ append-only audit file under `$XDG_CACHE_HOME/rimkit/mcp/` (or
 
 ### Reading a lookup
 
-MCP text and the initial trace in `rimcode patch` use the same compact view.
-The text budget is 3900 UTF-8 bytes for trace and 4800 for other lookup tools.
+MCP lookup text, `rimkit trace MOD TERM --compact` and the initial trace in
+`rimcode patch` use the same compact view. Set `RIMKIT_CONTEXT_TOKENS` to
+the model's context window. This hint controls reply sizes only. It does
+not change the server or OpenCode context window. The default is 32768.
+
+| UTF-8 byte limit | ≤8192 tokens | Default | ≥65536 tokens |
+|---|---:|---:|---:|
+| Simple trace | 1800 | 3000 | 4800 |
+| Trace with XML links, source candidates or IL | 2400 | 3900 | 7800 |
+| Check, patch inspection or log | 2600 | 4800 | 9600 |
+| Other lookups | 2000 | 4000 | 6400 |
+
+`RIMKIT_REPLY_BYTES` sets an optional lower ceiling (minimum 1200 bytes).
+The MCP `trace` argument `max_bytes` (1200–16384) can tighten a single
+reply. The compact view prioritizes warnings, one example, implementation
+and caller links, then additional hits. The number of snippets ranges from
+one to six. Byte limits apply to the model text, excluding transport framing.
+If either environment variable is set, `build_context_pack` also uses the
+trace budget by default. Its explicit `max_bytes` still takes precedence.
+
 Clients may separately retain the CLI envelope in `structuredContent`. Above
 128 KiB the server substitutes a compact view there too.
 
 - Start with `status`, `warnings` and `unknowns`. A trace can return
   `unchecked` and exit 1 while still supplying useful source locations.
-  `exact_xml` records a declaration, `INFERRED` a possible implementation,
+  `exact_xml` records a declaration, `inherited_xml` a field from a local
+  parent before patches, `INFERRED` a possible implementation,
   and `STATIC_IL` a static call site. None proves execution.
 - Read `result.results`. Trace shows up to three snippets, relative to
   `result.root` where possible. `returned` counts visible hits and

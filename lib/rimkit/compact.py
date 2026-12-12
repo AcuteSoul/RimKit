@@ -1,6 +1,7 @@
 """Small, evidence-aware views for MCP text and rimcode patch."""
 
 import json
+import os
 from pathlib import Path
 
 
@@ -8,10 +9,36 @@ def safe_json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def compact(payload):
+def reply_limit(operation, *, linked=False, max_bytes=None):
+    """Use a declared model window as a hint, enforce limits on UTF-8 bytes."""
+    try:
+        window = int(os.getenv("RIMKIT_CONTEXT_TOKENS", "32768"))
+    except ValueError:
+        window = 32768
+    tier = 0 if 0 < window <= 8192 else 2 if window >= 65536 else 1
+    if operation == "rimkit.trace":
+        limits = (2400, 3900, 7800) if linked else (1800, 3000, 4800)
+    elif operation in ("rimkit.check", "rimkit.inspect_patch_effect", "rimkit.read_log"):
+        limits = (2600, 4800, 9600)
+    else:
+        limits = (2000, 4000, 6400)
+    try:
+        ceiling = int(os.getenv("RIMKIT_REPLY_BYTES", "16384"))
+    except ValueError:
+        ceiling = 16384
+    return min(limits[tier], max(1200, ceiling), max_bytes or 16384)
+
+
+def compact(payload, *, max_bytes=None):
     report = payload.get("result") or {}
     trace = payload["operation"] == "rimkit.trace"
-    budget = 3900 if trace else 4800
+    rows = report.get("results", [])
+    record = rows[0] if trace and rows else {}
+    linked = any(record.get(k) for k in ("xml_class_links", "il_edges")) or (
+        record.get("possible_owner", {}).get("status") == "INFERRED")
+    budget = reply_limit(payload["operation"], linked=linked, max_bytes=max_bytes)
+    small = budget <= 2600
+    detailed = budget > 4800
     out = {k: payload[k] for k in ("ok", "operation", "status", "command_exit_code", "report_id")}
     out.update(truncated=bool(report.get("truncated") or payload.get("truncated")), returned=0)
     brief = out["result"] = {"results": []}
@@ -40,10 +67,11 @@ def compact(payload):
                     {"provenance", "evidence", "evidence_id", "evidence_ids", "checked_sources",
                      "assembly_sha256", "input_sha256", "source_report", "file_sha256"}}
         if isinstance(value, list):
-            if len(value) > 8:
+            count = 4 if small else 16 if detailed else 8
+            if len(value) > count:
                 out["truncated"] = True
-            return [shorten(row) for row in value[:8]]
-        return clip(value, 800) if isinstance(value, str) else value
+            return [shorten(row) for row in value[:count]]
+        return clip(value, min(1600, budget // 5)) if isinstance(value, str) else value
 
     def fits():
         return len(safe_json(out).encode()) <= budget
@@ -67,33 +95,34 @@ def compact(payload):
                 del brief[key]
                 out["truncated"] = True
 
-    rows = report.get("results", [])
     out["available"] = report.get("available", len(rows))
     if trace and rows:
-        record = rows[0]
         snippets = record.get("nearest_example", [])
         out["available"] = sum(record.get("example_sources", {}).values()) or len(snippets)
         context = (report.get("context", {}).get("results") or [{}])[0]
         root = Path(context["root"]) if context.get("root") else None
 
         term = report.get("scoped", {}).get("query", "")
-        rows = [dict(file=r["file"], line=r["line"], text=clip(r["text"], 180, term))
-                for r in snippets[:3]]
+        count = 1 if small else 6 if detailed else 3
+        rows = [dict(file=r["file"], line=r["line"], text=clip(r["text"], 120 if small else 300 if detailed else 180, term))
+                for r in snippets[:count]]
     if "evidence_levels" in report:
         brief["verified"] = [k for k, passed in report["evidence_levels"].items() if passed]
-    for key in ("schema_source", "lookup", "alternatives", "error"):
+    for key in ("schema_source", "lookup", "error"):
         if report.get(key):
             include(key, report[key])
     for key in ("warnings", "unknowns"):
         if payload.get(key):
             out[key] = []
-            for item in payload[key][:4]:
-                out[key].append(clip(str(item), 190))
+            for item in payload[key][:(2 if small else 6 if detailed else 4)]:
+                out[key].append(clip(str(item), 135 if small else 240))
                 if not fits():
                     out[key].pop()
                     break
             if len(out[key]) < len(payload[key]):
                 out["truncated"] = True
+            if not out[key]:
+                del out[key]
     if trace and report.get("results"):
         # Keep the mod root once so relative locations remain unambiguous.
         if root:
@@ -103,24 +132,51 @@ def compact(payload):
         for key in ("active", "load_folders"):
             if key in context:
                 include(key, context[key])
-    for row in rows:
+    def append_hit(row):
         brief["results"].append(shorten(row))
         out["returned"] += 1
-        if not fits():
-            brief["results"].pop()
-            out["returned"] -= 1
-            out["truncated"] = True
+        if fits():
+            return True
+        brief["results"].pop()
+        out["returned"] -= 1
+        out["truncated"] = True
+        return False
+
+    # Reserve one example. Spend the next bytes on why it matters before
+    # showing more grep hits, review suggestions or duplicate call sites.
+    if rows:
+        append_hit(rows[0])
+    if trace and record:
+        links = record.get("xml_class_links", [])
+        if links:
+            links = sorted(links, key=lambda row: "class" not in row)
+            include("xml_class_links", links[:1])
+        owner = record.get("possible_owner", {})
+        if owner.get("status") == "INFERRED" and owner.get("value"):
+            samples = owner["value"]
+            count = 1 if small else 6 if detailed else 2
+            if len(samples) > count:
+                out["truncated"] = True
+            include("possible_owner", dict(owner, value=samples[:count]))
+        for key in ("caller", "exact_api"):
+            value = record.get(key)
+            if value and value.get("status") != "UNKNOWN":
+                include(key, value)
+        edges = record.get("il_edges", [])
+        if edges:
+            incoming = [e for e in edges if e["direction"] == "incoming"]
+            outgoing = [e for e in edges if e["direction"] == "outgoing"]
+            include("il_edges", incoming[:1] + outgoing[:1] + incoming[1:] + outgoing[1:])
+        if len(links) > 1:
+            include("xml_class_links", links)
+    else:
+        for key in ("diagnostics", "alternatives", "unchecked_operations", "hotspots",
+                    "patch_history", "suggestions", "output", "levels"):
+            if report.get(key):
+                include(key, report[key])
+    for row in rows[1:]:
+        if not append_hit(row):
             break
     if out["returned"] < out["available"]:
         out["truncated"] = True
-    if trace and report.get("results"):
-        for key in ("possible_owner", "caller", "exact_api", "xml_class_links", "mechanics", "il_edges"):
-            value = record.get(key)
-            if not value or isinstance(value, dict) and value.get("status") == "UNKNOWN":
-                continue
-            include(key, value)
-    else:
-        for key in ("diagnostics", "suggestions", "unchecked_operations", "hotspots", "patch_history", "output", "levels"):
-            if report.get(key):
-                include(key, report[key])
     return out

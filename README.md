@@ -86,6 +86,7 @@ list. The old names on the right still work and run the same code.
 | `rimkit log [LOG]` | group Player.log errors with a category and next step | `rwlog` |
 | `rimkit accept` | runtime acceptance evidence (load, Pickle, probe, save/reload) | `rwaccept.py` |
 | `rimkit release check DIR` | read-only release-candidate check and diff | `rimrelease.py check` |
+| `rimkit bench smoke`, `rimkit bench understand` | [offline tool checks and model reasoning exercises](bench/README.md) | — |
 | `rimkit index …` | exact metadata/IL index, graph query, Def links, context pack | `rimkit-index.py` |
 
 Two programs stay separate: `rimcode` starts OpenCode with the `rimmod`
@@ -145,6 +146,8 @@ RimKit. All are optional when the defaults find your installation.
 | `RIMKIT_SOURCE_PACKAGES` | `source_packages` in `templates/catalog.json` | mods whose `Source/` and Defs `rimkit find` searches |
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
 | `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`/tmp/opencode/rimkit` under `rimcode`, OpenCode's sandbox) | generated indexes and reports |
+| `RIMKIT_CONTEXT_TOKENS` | 32768 | window hint for [adaptive lookup replies](docs/mcp.md#reading-a-lookup) |
+| `RIMKIT_REPLY_BYTES` | unset | optional lower byte ceiling for compact replies |
 | `RIMKIT_MCP_TOOLSET` | `lookup` | MCP tools offered: `lookup`, `work` (+ build/stage/test), `full` |
 | `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` | `~/.dotnet/...`, then `PATH` | .NET host and ILSpy CLI |
 | `XDG_CACHE_HOME` | `~/.cache` | MCP audit, `rimkit test` runs, reports |
