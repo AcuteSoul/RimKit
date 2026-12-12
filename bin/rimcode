@@ -89,6 +89,7 @@ def prepare_environment():
     # MCP tools offered to the model: lookup (default), work or full.
     default("RIMKIT_MCP_TOOLSET", "lookup")
     default("RIMKIT_INCREMENTAL", "1")
+    default("RIMKIT_STRUCTURED", "compact")
     default("RIMKIT_REPLY_STYLE", "brief")
     # Folders opencode's edit tool must not write (game, Workshop, user data).
     # An unknown location gets a path that matches nothing.

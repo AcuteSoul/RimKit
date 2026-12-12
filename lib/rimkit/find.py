@@ -7,6 +7,9 @@
   rimkit find -d defName        show the Def XML (Core, DLCs, source packages) for a defName
   rimkit find -d NAME --effective [--mod DIR] [--profile PATH]   inherited XML after static patch replay
   rimkit find -d NAME --impact [--mod DIR] [--profile PATH]      descendants, references and patches
+  rimkit find -d NAME --field PATH [--compare-runtime FILE]    follow one value and its owner
+  rimkit find -d NAME --parents|--children|--references         select one relationship
+  rimkit find Type.Member --callers|--callees|--overrides|--implementations [--index FILE]
   rimkit find -t tagName        show 5 real usages of an XML tag (learn the correct shape)
   rimkit find -f 'substr'       list type names containing substr
 
@@ -60,12 +63,12 @@ _type_index = None
 index_problems = []
 
 def rg(*a):
-    p = subprocess.run(["rg", "--no-heading", "-n", *a], capture_output=True, text=True)
+    p = subprocess.run(["rg", "--sort", "path", "--no-heading", "-n", *a], capture_output=True, text=True)
     return p.stdout.splitlines()
 
 
 def rg_rows(*args):
-    proc = subprocess.run(["rg", "--json", *args], capture_output=True, text=True)
+    proc = subprocess.run(["rg", "--sort", "path", "--json", *args], capture_output=True, text=True)
     if proc.returncode not in (0, 1):
         raise LookupFailure("tool_failure", proc.stderr.strip() or "rg failed")
     for event in map(json.loads, proc.stdout.splitlines()):
@@ -662,7 +665,7 @@ def scoped(args):
             return lookup_report(operation, source_results(operation, rows[:30], selected_profile),
                                  scope, truncated=len(rows) > 30)
         if paths:
-            proc = subprocess.Popen(["rg", "--no-heading", "--with-filename", "-n", "-F", "-g", "!obj", "-g", "!bin",
+            proc = subprocess.Popen(["rg", "--sort", "path", "--no-heading", "--with-filename", "-n", "-F", "-g", "!obj", "-g", "!bin",
                                      "-g", "*.{cs,xml}", "--", term, *map(str, paths)],
                                     stdout=subprocess.PIPE, text=True)
             with proc.stdout:

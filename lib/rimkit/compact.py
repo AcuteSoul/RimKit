@@ -70,6 +70,9 @@ def compact(payload, *, max_bytes=None):
 
     def shorten(value, field=None):
         if isinstance(value, dict):
+            if trace and not detailed and value.get("kind") in ("action", "callback"):
+                # The surrounding collection already distinguishes these.
+                value = {k: v for k, v in value.items() if k not in ("role", "kind")}
             return {k: shorten(location(v) if root and k == "file" and isinstance(v, str) else v, k)
                     for k, v in value.items() if k not in
                     {"provenance", "evidence", "evidence_id", "evidence_ids", "checked_sources",
@@ -206,7 +209,7 @@ def compact(payload, *, max_bytes=None):
         if owner.get("status") == "INFERRED" and owner.get("value"):
             samples = owner["value"]
             if mechanics:
-                samples = [{key: value for key, value in sample.items() if key not in ("type", "review")}
+                samples = [{key: value for key, value in sample.items() if key not in ("type", "review", "end_line", "base_types")}
                            for sample in samples]
             count = 1 if small else 6 if detailed else 2
             if len(samples) > count:

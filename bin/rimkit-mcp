@@ -739,8 +739,21 @@ def main():
                 result = dict(view, truncated=True)
             elif view is not result:
                 result["truncated"] = view["truncated"]
+            structured = result
+            if os.environ.get("RIMKIT_STRUCTURED", "").strip().lower() == "compact":
+                # The text may be an incremental delta; structuredContent always
+                # remains the independently useful view of this call's snapshot.
+                # Preserve approval, receipt and workflow fields on non-lookup
+                # tools. The duplicate producer report is already in result.
+                structured = {k: v for k, v in view.items() if k != "source_report"}
+                if len(safe_json(structured).encode("utf-8")) > MAX_BYTES:
+                    # Keep protocol metadata and a pointer to the cached full report.
+                    structured = {key: result[key] for key in
+                                  ("schema", "operation", "status", "ok", "command_exit_code",
+                                   "report_id", "report_path", "report_sha256", "truncated")
+                                  if key in result}
             print(json.dumps({"jsonrpc": "2.0", "id": request_id,
-                              "result": {"isError": not result["ok"], "structuredContent": result,
+                              "result": {"isError": not result["ok"], "structuredContent": structured,
                                          "content": [{"type": "text", "text": text}]}}), flush=True)
         else:
             print(json.dumps(rpc_error(request_id, -32601, "Method not found")), flush=True)

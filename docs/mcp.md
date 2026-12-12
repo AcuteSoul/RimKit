@@ -88,11 +88,22 @@ trace budget by default. Its explicit `max_bytes` still takes precedence.
 Clients may separately retain the CLI envelope in `structuredContent`. Above
 128 KiB the server substitutes a compact view there too.
 
+`rimcode` sets `RIMKIT_STRUCTURED=compact`. Set it explicitly for standalone
+MCP clients to receive the compact current lookup in `structuredContent`.
+Other tools keep their workflow fields and omit the duplicate `source_report`. This avoids sending a second copy of the
+raw report in the MCP response. Incremental text can still say `unchanged` or
+carry a delta; `structuredContent` always describes the current call. The full
+producer report remains in the local evidence cache and can be retrieved with
+`rimkit evidence REPORT_ID --full`. Status and `isError` continue to come from
+the producer result. Use `RIMKIT_STRUCTURED=full` for the standalone default.
+
 - Start with `status`, `warnings` and `unknowns`. A trace can return
   `unchecked` and exit 1 while still supplying useful source locations.
   `exact_xml` records a declaration, `inherited_xml` a field from a local
   parent before patches, `INFERRED` a possible implementation,
-  and `STATIC_IL` a static call site. None proves execution.
+  and `STATIC_IL` a static call site. `POSSIBLE_DISPATCH` identifies a
+  candidate virtual receiver and `UNRESOLVED` a call with an unresolved
+  endpoint. Only direct static sites populate `caller`. None proves execution.
 - Read `result.results`. Trace normally shows up to three snippets at the default budget, relative to
   `result.root` where possible. `returned` counts visible hits and
   `available` counts known hits within the producer's search limits.

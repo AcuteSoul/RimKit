@@ -71,7 +71,7 @@ def trace_rows(record, location):
         actions = []
         for action in row["actions"]:
             step = f"{action['line']} {action.get('in', '?')} -> {action['action']}"
-            for field in ("job", "key", "target"):
+            for field in ("job", "key", "field", "target"):
                 if field in action:
                     step += f" {field}={action[field]}"
             if action.get("local") is False:

@@ -153,9 +153,14 @@ in-game acceptance was run.
 
 The offline smoke run also checks which scanner callback contains each
 action, including an expression-bodied method. Its MCP session repeats
-the same lookup with incremental text enabled and records `trace_bytes`
-and `repeat_bytes`. These counts exclude structured content and the prompt.
-A smaller repeat measures text savings only. To assess understanding, give
+the same lookup with incremental text and compact structured content enabled.
+It records first and repeat text bytes, structured-content bytes, full
+serialized response bytes, schema and listing sizes, the local `AGENTS.md`
+size, and an aggregate request/response exchange count and byte budget. These
+are transport measurements; they do not estimate tokens. The repeat's text
+can shrink while structured content still describes the current snapshot.
+Timing and the new byte metrics are reported for trends, not added as hard gates
+because response sizes and shared runners can vary. To assess understanding, give
 the model a trace and a later changed row. Check the current condition,
 the distinction between checking and making a reservation, and whether
 the answer separates source evidence from observed gameplay.
@@ -175,3 +180,12 @@ then identify the missing pieces for a recurring job. Check that the model
 distinguishes the supplied template from the observed mod and separates
 source changes from behavior in the game. Compare the total prompt and
 each reply separately. A short empty template reply is a failed lookup.
+
+For exact serialized request sizes from local model-client captures, pass one
+or more JSON request or JSONL files to `rimkit bench capture`. The report stores
+only per-request byte counts and the aggregate request byte budget; it does not
+store prompt text or infer token counts.
+
+```sh
+rimkit bench capture requests.jsonl --output request-sizes.json
+```

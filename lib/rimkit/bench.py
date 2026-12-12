@@ -138,7 +138,7 @@ class Decoy : WorkGiver_Scanner {
             f"<ThingDef><defName>Demo_{n}</defName></ThingDef>" for n in range(30)) + "\n</Defs>")
         config = game / "ModsConfig.xml"
         config.write_text("<ModsConfigData><version>1.6</version><activeMods><li>bench.example</li></activeMods></ModsConfigData>")
-        env.update(RIMKIT_INCREMENTAL="1", RIMKIT_REPLY_STYLE="brief", RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
+        env.update(RIMKIT_INCREMENTAL="1", RIMKIT_STRUCTURED="compact", RIMKIT_REPLY_STYLE="brief", RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
                    RIMWORLD_GAME=str(game), RIMWORLD_MODSCONFIG=str(config),
                    RIMWORLD_WORKSHOP=str(game / "Empty"), RIMKIT_INDEX_FILE=str(game / "absent"))
         requests = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}},
@@ -149,14 +149,17 @@ class Decoy : WorkGiver_Scanner {
         requests.append(dict(requests[-1], id=4))
         requests.append({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
             "name": "rimkit.list_templates", "arguments": {"task": "translation-keyed"}}})
+        request_wire = [json.dumps(request, ensure_ascii=False) for request in requests]
         start = time.perf_counter()
-        proc = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input="".join(json.dumps(x)+"\n" for x in requests),
+        proc = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input="".join(frame+"\n" for frame in request_wire),
                               capture_output=True, text=True, timeout=15, env=env)
         elapsed = (time.perf_counter()-start)*1000
         rows = [json.loads(line) for line in proc.stdout.splitlines()]
         tools = rows[1]["result"]["tools"]
         text = rows[2]["result"]["content"][0]["text"]
         repeat = rows[3]["result"]["content"][0]["text"]
+        first_structured = rows[2]["result"]["structuredContent"]
+        repeat_structured = rows[3]["result"]["structuredContent"]
         template = json.loads(rows[4]["result"]["content"][0]["text"])
         template_ok = (template["returned"] == 1 and template["result"]["results"][0]["must_implement"]
                        and "content" in template["result"]["next"])
@@ -169,12 +172,29 @@ class Decoy : WorkGiver_Scanner {
                     and trace_size <= 3900 and trace.get("available") == 30 and trace.get("returned") == 3
                     and trace.get("truncated") and trace["report_id"] == hashlib.sha256(cached).hexdigest()
                     and trace["status"] == "unchecked" and trace["result"]["active"]
-                    and "Demo_" in text and "Demo_" in select(cached, "scoped.results.3.text"))
+                    and "Demo_" in text and "Demo_" in select(cached, "scoped.results.3.text")
+                    and "source_report" not in first_structured
+                    and first_structured.get("status") == repeat_structured.get("status") == "unchecked"
+                    and first_structured == repeat_structured)
         size = len(json.dumps(tools, ensure_ascii=False).encode())
         model_size = sum(len(json.dumps({k:t[k] for k in ("name","description","inputSchema")}, ensure_ascii=False).encode()) for t in tools)
+        exchange_pairs = [(0, 0), (2, 1), (3, 2), (4, 3), (5, 4)]
+        exchange_bytes = sum(len(request_wire[request_index].encode()) + 1 +
+                             len(proc.stdout.splitlines()[reply_index].encode())
+                             for request_index, reply_index in exchange_pairs)
+        transport = [len(proc.stdout.splitlines()[i].encode()) for i in (2, 3)]
+        structured_bytes = [len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+                            for value in (first_structured, repeat_structured)]
+        instructions = ROOT / "AGENTS.md"
+        instructions_bytes = instructions.stat().st_size if instructions.exists() else 0
         ok = bool(trace_ok and template_ok) and proc.returncode == 0 and len(tools) == 11 and size < 15*1024 and model_size < 8*1024
         return {"expected": {"tool_count":11,"schema_bytes_below":8192,"listing_bytes_below":15360},
-                "actual": {"trace_bytes":trace_size,"repeat_bytes":len(repeat.encode()),"tool_count":len(tools),"schema_bytes":model_size,"listing_bytes":size}, "ok":ok,
+                "actual": {"trace_text_bytes":{"first":trace_size,"repeat":len(repeat.encode())},
+                           "structured_bytes":{"first":structured_bytes[0],"repeat":structured_bytes[1]},
+                           "full_transport_bytes":{"first":transport[0],"repeat":transport[1]},
+                           "tool_count":len(tools),"schema_bytes":model_size,"listing_bytes":size,
+                           "instructions_bytes":instructions_bytes,
+                           "aggregate_exchange_count":len(exchange_pairs),"aggregate_exchange_bytes":exchange_bytes}, "ok":ok,
                 "elapsed_ms":round(elapsed,3)}
 
     cases = [
@@ -286,6 +306,59 @@ def model_evidence(path):
         if not text:
             raise ValueError("MCP reply has no model-facing text")
     return text
+
+
+def measure_captures(paths):
+    """Report byte counts for serialized JSON requests without retaining their content."""
+    captures = []
+    for path in paths:
+        raw = Path(path).read_bytes()
+        if not raw.strip():
+            raise ValueError(f"empty capture: {path}")
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            byte_counts = []
+            for number, line in enumerate(raw.splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:
+                    if not isinstance(json.loads(line), dict):
+                        raise ValueError("expected request object")
+                except ValueError as exc:
+                    raise ValueError(f"invalid JSONL capture at line {number}: {path}") from exc
+                byte_counts.append(len(line))
+            if not byte_counts:
+                raise ValueError(f"no requests found in capture: {path}")
+        else:
+            if isinstance(parsed, dict):
+                byte_counts = [len(raw.strip())]
+            elif isinstance(parsed, list) and parsed and all(isinstance(item, dict) for item in parsed):
+                # Arrays are convenient capture bundles; count each contained request
+                # using its compact serialized form, without emitting the objects.
+                byte_counts = [len(json.dumps(item, ensure_ascii=False,
+                                              separators=(",", ":")).encode("utf-8"))
+                               for item in parsed]
+            else:
+                raise ValueError(f"capture must contain a JSON request or JSONL requests: {path}")
+        captures.append({"request_count": len(byte_counts),
+                         "serialized_request_bytes": byte_counts,
+                         "aggregate_bytes": sum(byte_counts)})
+    return {"capture_count": len(captures), "request_count": sum(c["request_count"] for c in captures),
+            "aggregate_request_bytes": sum(c["aggregate_bytes"] for c in captures),
+            "captures": captures,
+            "measurement": "serialized JSON bytes; no prompt text or token estimate is stored"}
+
+
+def capture(args):
+    if Path(args.output).resolve() in {Path(path).resolve() for path in args.files}:
+        raise ValueError("output must differ from the input captures")
+    report = {"schema": 1, "kind": "serialized_request_sizes",
+              "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              **measure_captures(args.files)}
+    _write(report, args.output)
+    print(f"bench capture: {report['request_count']} requests, {report['aggregate_request_bytes']} bytes; wrote {args.output}")
+    return 0
 
 
 def model(args):
@@ -403,6 +476,7 @@ def main(argv=None):
     p=subs.add_parser("smoke",aliases=["tools"],help="deterministic offline regression checks"); p.add_argument("--output",default="bench-results.json"); p.set_defaults(run=smoke)
     p.add_argument("--mechanics", action="store_true", help="include the SDK-backed source/Def exercise")
     p=subs.add_parser("model",help="optional local semantic task"); p.add_argument("--model",required=True); p.add_argument("--url"); p.add_argument("--evidence-file",help="RimKit lookup evidence text included in prompts"); p.add_argument("--timeout",type=float,default=120); p.add_argument("--output",default="bench-model.json"); p.set_defaults(run=model)
+    p=subs.add_parser("capture",help="measure serialized model requests in local JSON/JSONL captures"); p.add_argument("files",nargs="+",help="local JSON request or JSONL capture files"); p.add_argument("--output",default="bench-capture.json"); p.set_defaults(run=capture)
     p=subs.add_parser("compare",help="compare two benchmark JSON files"); p.add_argument("before"); p.add_argument("after"); p.add_argument("--max-ratio",type=float,default=1.5); p.add_argument("--output",default="bench-compare.json"); p.set_defaults(run=compare)
     p=subs.add_parser("report",help="render JSON as JSON, Markdown, or HTML"); p.add_argument("input"); p.add_argument("--format",choices=("json","markdown","html"),default="markdown"); p.add_argument("--output",default="bench-report.md"); p.set_defaults(run=report)
     args=parser.parse_args(argv)

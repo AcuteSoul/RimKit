@@ -91,11 +91,21 @@ class McpTests(unittest.TestCase):
              "params": {"name": "rimkit.list_templates",
                         "arguments": {"task": "thing-comp"}}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            env={"RIMKIT_STRUCTURED": "compact"},
         )
         content = replies[0]["result"]["structuredContent"]
         self.assertTrue(replies[0]["result"]["isError"])
         self.assertEqual(content["status"], "tool_failure")
+        self.assertNotIn("source_report", content)
+        self.assertTrue(content["report_id"])
         self.assertIn("--references", "\n".join(content["warnings"]))
+        _, legacy = self.run_server(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "rimkit.list_templates",
+                        "arguments": {"task": "thing-comp"}}},
+            env={"RIMKIT_STRUCTURED": ""},
+        )
+        self.assertIn("source_report", legacy[0]["result"]["structuredContent"])
         schema = next(item for item in replies[1]["result"]["tools"]
                       if item["name"] == "rimkit.list_templates")["inputSchema"]
         self.assertTrue({"references", "mods_config", "set"} <= set(schema["properties"]))

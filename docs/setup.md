@@ -105,7 +105,7 @@ tokens. Match the client configuration and inference server to the actual
 model. `RIMKIT_CONTEXT_TOKENS` only selects a [reply budget](mcp.md#reading-a-lookup).
 For example, set it to `8192` to request smaller lookup text.
 `rimcode` already sets `RIMKIT_REPLY_STYLE=brief`,
-`RIMKIT_INCREMENTAL=1` and `RIMKIT_MCP_TOOLSET=lookup` by default.
+`RIMKIT_STRUCTURED=compact`, `RIMKIT_INCREMENTAL=1` and `RIMKIT_MCP_TOOLSET=lookup` by default.
 Use `full_view: true` on a lookup if the previous reply has fallen out of
 context. For repeatable model experiments see [benchmarks](../bench/README.md).
 
