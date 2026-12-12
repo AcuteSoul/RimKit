@@ -32,3 +32,25 @@ These are bounded source scans, not C# or Harmony interpreters. Calls hidden in
 helpers, generated source, dynamic targets, conditional compilation, and
 indirect persistence can be missed. A reported risk needs review; a clean
 result does not establish runtime correctness or save/reload compatibility.
+
+## Following an implementation
+
+Build a static call index from DLLs you want to inspect. From the mod directory:
+
+```sh
+rimkit index index_build --request '{"assemblies":["1.6/Assemblies/Example.dll"],"output":".rimkit/index.json"}'
+rimkit trace . Example_Station --compact
+rimkit find -d Example_Station --effective --mod .
+```
+
+With `output` the build returns the index path and a short preview. The full
+records stay in the index. Failed or incomplete builds leave an existing file
+in place. Rebuild indexes created before direct DLL indexing retained IL calls.
+
+Trace resolves local XML parents before patch replay. Use the effective lookup
+to check whether profile patches change the class. The source scan matches
+qualified class names and records declared lifecycle methods with line numbers.
+For a Def, IL edges follow those methods by declaring type and member name.
+Overloads can share a name, so verify individual signatures. A stale input
+hash prevents the trace from using an old call graph. Calls through delegates,
+virtual dispatch and runtime Harmony patches need separate verification.

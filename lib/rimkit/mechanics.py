@@ -14,6 +14,8 @@ LIFECYCLE = {
     "JobDriver": ("TryMakePreToilReservations", "MakeNewToils"),
     "WorkGiver": ("HasJobOnThing", "JobOnThing", "PotentialWorkThingsGlobal"),
     "HediffComp": ("CompPostTick", "CompExposeData", "CompShouldRemove"),
+    "ThingWithComps": ("SpawnSetup", "Tick", "ExposeData", "PostMake"),
+    "Building": ("SpawnSetup", "Tick", "ExposeData", "DeSpawn"),
     "ThingComp": ("CompTick", "CompTickRare", "PostExposeData"),
     "GameComponent": ("GameComponentTick", "GameComponentOnGUI", "ExposeData"),
     "IncidentWorker": ("CanFireNowSub", "TryExecuteWorker"),
@@ -23,7 +25,44 @@ LIFECYCLE = {
     "RecipeWorker": ("ApplyOnPawn",),
     "ThinkTree": ("TryGiveJob", "TryIssueJobPackage"),
 }
-TYPE_DECL = re.compile(r"\bclass\s+(\w+)\s*(?:<[^>{}]+>)?\s*:\s*([^\n{]+)")
+
+_DECL = re.compile(r"\bclass\s+(\w+)\s*(?:<[^>{}]+>)?\s*(?::\s*([^{};]+))?\s*\{")
+_NAMESPACE = re.compile(r"\bnamespace\s+([\w.]+)\s*([;{])")
+_MEMBER = re.compile(r"\b[\w.<>,?\[\]]+\s+(\w+)\s*\([^;{}]*\)\s*(?:;|\{|=>)")
+
+
+def source_classes(body):
+    """Match class-level declarations only. Offsets refer to the unmasked source."""
+    code = _TOKENS.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), body)
+    stack, ends = [], {}
+    for brace in re.finditer(r"[{}]", code):
+        if brace[0] == "{":
+            stack.append(brace.start())
+        elif stack:
+            ends[stack.pop()] = brace.start()
+    namespaces = [(m.end(), len(code) if m[2] == ";" else ends.get(m.end()-1, 0), m[1])
+                  for m in _NAMESPACE.finditer(code)]
+    for decl in _DECL.finditer(code):
+        end = ends.get(decl.end()-1)
+        if end is None:
+            continue
+        name = decl[1]
+        base = re.split(r"[,<\s]", (decl[2] or "").strip())[0].split(".")[-1]
+        qualified = ".".join([ns for a, b, ns in namespaces if a <= decl.start() < b] + [name])
+        review = LIFECYCLE.get(base, ())
+        callbacks = []
+        # Skip method bodies, properties and nested types in one jump.
+        pos = decl.end()
+        while review and pos < end:
+            brace = code.find("{", pos, end)
+            stop = end if brace < 0 else brace + 1
+            for member in _MEMBER.finditer(code, pos, stop):
+                if member[1] in review and not member[0].startswith(("new ", "return ")):
+                    callbacks.append({"member": member[1], "line": code.count("\n", 0, member.start(1)) + 1})
+            pos = ends.get(brace, end) + 1
+        yield {"type": name, "qualified": qualified, "base": base,
+               "line": code.count("\n", 0, decl.start()) + 1,
+               "review": list(review), "callbacks": callbacks}
 
 
 def files(root, suffixes):
@@ -51,18 +90,16 @@ def mechanic_clues(root):
     rows = []
     for path in files(root, {".cs"}):
         body = text(path)
-        for match in TYPE_DECL.finditer(body):
-            name, bases = match.groups()
-            base = next((candidate for candidate in LIFECYCLE
-                         if re.search(r"\b" + re.escape(candidate) + r"\b", bases)), None)
-            if not base:
+        for cls in source_classes(body):
+            name, base = cls["type"], cls["base"]
+            if base not in LIFECYCLE:
                 continue
-            present = [method for method in LIFECYCLE[base]
-                       if re.search(r"\b" + re.escape(method) + r"\s*\(", body)]
             rows.append({"severity": "info", "code": "mechanic_lifecycle", "file": str(path),
-                         "line": body.count("\n", 0, match.start()) + 1,
-                         "type": name, "base": base, "callbacks_found": present,
-                         "review_callbacks": list(LIFECYCLE[base]),
+                         "line": cls["line"],
+                         "type": name, "qualified": cls["qualified"], "base": base,
+                         "callbacks_found": [item["member"] for item in cls["callbacks"]],
+                         "callback_declarations": cls["callbacks"],
+                         "review_callbacks": cls["review"],
                          "message": f"{name} extends {base}; review the listed lifecycle methods against its intended behavior."})
     return rows
 

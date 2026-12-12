@@ -17,7 +17,7 @@ COMMANDS = {
     "find": ("find", (), "look up API and XML, or -d NAME --effective|--impact"),
     "check": ("check", (), "check changed files, or: rimkit check cs|csproj|def|patch|mod FILE, conflicts, harmony|saves DIR"),
     "template": ("template", (), "a verified template and its checks: rimkit template TASK --version 1.6"),
-    "trace": ("trace", ("trace",), "read-only trace of a term in a mod: rimkit trace MOD TERM"),
+    "trace": ("trace", ("trace",), "read-only trace of a term in a mod: rimkit trace MOD TERM [--compact|--json]"),
     "note": ("notes", ("note",), "save a fact for the next session: rimkit note \"file:line what\""),
     "notes": ("notes", ("notes",), "print the mod's notes"),
     "lock": ("build", ("lock",), "pin game/Harmony DLLs: rimkit lock --output LOCK (rimkit build MODDIR does it)"),
@@ -87,18 +87,25 @@ def main(argv=None):
 
 def print_trace(row, status, warnings):
     """Show the useful part of a trace without repeating the source reports."""
-    import json
     from pathlib import Path
     print(f"{row['task']} [{status}]")
     for item in row.get("nearest_example", [])[:4]:
         print(f"  {Path(item['file']).name}:{item['line']}  {item['text'].strip()[:180]}")
-    for key in ("xml_class_links", "mechanics", "il_edges", "possible_owner", "caller", "exact_api"):
-        value = row.get(key)
-        if not value or isinstance(value, dict) and value.get("status") == "UNKNOWN":
-            continue
-        if isinstance(value, list):
-            value = value[:4]
-        print(f"{key}: {json.dumps(value, ensure_ascii=False)[:650]}")
+    for link in row.get("xml_class_links", [])[:5]:
+        if "class" in link:
+            origin = " via " + link["inherited_from"] if link.get("inherited_from") else ""
+            print(f"  {link['xml_field']} = {link['class']}{origin} [{link['status']}]")
+    owner = row.get("possible_owner", {})
+    if owner.get("status") == "INFERRED":
+        for cls in owner["value"][:3]:
+            print(f"  {cls['qualified']} [{owner['status']}] {Path(cls['file']).name}:{cls['line']}")
+            for cb in cls["callbacks"][:5]:
+                print(f"    {cb['member']} at line {cb['line']}")
+    edges = row.get("il_edges", [])
+    for edge in sorted(edges, key=lambda e: e["direction"] != "incoming")[:5]:
+        print(f"  {edge['from']} -> {edge['to']} [STATIC_IL]")
+    if len(edges) > 5:
+        print(f"  {len(edges) - 5} more call sites in --json")
     for note in dict.fromkeys([*warnings, *row.get("unknowns", [])]):
         print(f"? {note[:200]}")
     print("Use --json for source paths and evidence.")

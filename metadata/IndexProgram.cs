@@ -17,6 +17,16 @@ var types = new List<object>();
 var edges = new List<object>();
 var assemblyHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(args[0]))).ToLowerInvariant();
 
+var one = new OpCode[0x100];
+var two = new OpCode[0x100];
+foreach (var field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+{
+    if (field.GetValue(null) is not OpCode code) continue;
+    var value = unchecked((ushort)code.Value);
+    if (value < 0x100) one[value] = code;
+    else if ((value & 0xff00) == 0xfe00) two[value & 0xff] = code;
+}
+
 foreach (var handle in metadata.TypeDefinitions)
 {
     var definition = metadata.GetTypeDefinition(handle);
@@ -157,23 +167,25 @@ foreach (var handle in metadata.TypeDefinitions)
         if (method.RelativeVirtualAddress == 0)
             continue;
         var body = pe.GetMethodBody(method.RelativeVirtualAddress);
-        var il = body.GetILBytes();
+        var il = body.GetILContent();
         try
         {
-        foreach (var instruction in ReadInstructions(ImmutableArray.Create(il)))
+        foreach (var instruction in ReadInstructions(il))
         {
             if (instruction.Operand is not int token)
                 continue;
             EntityHandle target;
             try { target = MetadataTokens.EntityHandle(token); }
             catch { continue; }
-            string? kind = target.Kind switch
+            // ldftn takes an address, and a MemberReference can also refer
+            // to a field. Only actual call instructions establish call sites.
+            var op = instruction.OpCode;
+            string? kind = op.OperandType switch
             {
-                HandleKind.MethodDefinition or HandleKind.MemberReference or HandleKind.MethodSpecification => "calls",
-                HandleKind.FieldDefinition => instruction.OpCode == OpCodes.Stfld || instruction.OpCode == OpCodes.Stsfld
+                OperandType.InlineMethod when op == OpCodes.Call || op == OpCodes.Callvirt
+                    || op == OpCodes.Newobj || op == OpCodes.Jmp => "calls",
+                OperandType.InlineField => op == OpCodes.Stfld || op == OpCodes.Stsfld
                     ? "writes_field" : "reads_field",
-                HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification =>
-                    instruction.OpCode == OpCodes.Newobj ? "creates_type" : null,
                 _ => null
             };
             if (kind is null)
@@ -216,7 +228,7 @@ object Edge(string kind, (string type, string? member, int? token, string? signa
         status = to.type == "<unresolved>" ? "unresolved" : "exact",
         unknowns,
         evidence_id = "ev-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { kind, from, to, offset, assemblyHash })))).ToLowerInvariant()
+            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { kind, from = Identity(from), to = Identity(to), offset, assemblyHash })))).ToLowerInvariant()
     };
 
 object Identity((string type, string? member, int? token, string? signature) value) => new {
@@ -239,7 +251,7 @@ object Identity((string type, string? member, int? token, string? signature) val
         if (handle.Kind == HandleKind.MethodDefinition)
         {
             var method = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
-            var owner = FindOwner(reader, (MethodDefinitionHandle)handle, printer);
+            var owner = printer.GetTypeFromDefinition(reader, method.GetDeclaringType(), 0);
             var signature = method.DecodeSignature(printer, null);
             return TypeIdentity(owner, reader.GetString(method.Name), MetadataTokens.GetToken(handle),
                 $"{signature.ReturnType} {owner}.{reader.GetString(method.Name)}({string.Join(", ", signature.ParameterTypes)})");
@@ -247,7 +259,7 @@ object Identity((string type, string? member, int? token, string? signature) val
         if (handle.Kind == HandleKind.FieldDefinition)
         {
             var field = reader.GetFieldDefinition((FieldDefinitionHandle)handle);
-            var owner = FindFieldOwner(reader, (FieldDefinitionHandle)handle, printer);
+            var owner = printer.GetTypeFromDefinition(reader, field.GetDeclaringType(), 0);
             return TypeIdentity(owner, reader.GetString(field.Name), MetadataTokens.GetToken(handle));
         }
         if (handle.Kind == HandleKind.MemberReference)
@@ -273,33 +285,8 @@ object Identity((string type, string? member, int? token, string? signature) val
     return TypeIdentity("<unresolved>", null, MetadataTokens.GetToken(handle));
 }
 
-string FindOwner(MetadataReader reader, MethodDefinitionHandle target, TypeNames printer)
-{
-    foreach (var handle in reader.TypeDefinitions)
-        if (reader.GetTypeDefinition(handle).GetMethods().Contains(target))
-            return printer.GetTypeFromDefinition(reader, handle, 0);
-    return "<unresolved>";
-}
-
-string FindFieldOwner(MetadataReader reader, FieldDefinitionHandle target, TypeNames printer)
-{
-    foreach (var handle in reader.TypeDefinitions)
-        if (reader.GetTypeDefinition(handle).GetFields().Contains(target))
-            return printer.GetTypeFromDefinition(reader, handle, 0);
-    return "<unresolved>";
-}
-
 IEnumerable<(int Offset, OpCode OpCode, object? Operand)> ReadInstructions(ImmutableArray<byte> bytes)
 {
-    var one = new OpCode[0x100];
-    var two = new OpCode[0x100];
-    foreach (var field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
-    {
-        if (field.GetValue(null) is not OpCode code) continue;
-        var value = unchecked((ushort)code.Value);
-        if (value < 0x100) one[value] = code;
-        else if ((value & 0xff00) == 0xfe00) two[value & 0xff] = code;
-    }
     for (var index = 0; index < bytes.Length;)
     {
         var offset = index;
@@ -319,8 +306,9 @@ IEnumerable<(int Offset, OpCode OpCode, object? Operand)> ReadInstructions(Immut
                 operand = BitConverter.ToInt32(bytes.Slice(index, 4).ToArray()); index += 4; break;
             default:
                 var size = op.OperandType switch {
-                    OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
-                    OperandType.InlineI or OperandType.InlineBrTarget => 4,
+                    OperandType.ShortInlineI or OperandType.ShortInlineVar or OperandType.ShortInlineBrTarget => 1,
+                    OperandType.InlineI or OperandType.InlineBrTarget or OperandType.InlineString
+                        or OperandType.InlineTok or OperandType.InlineSig => 4,
                     OperandType.InlineVar => 2,
                     OperandType.InlineI8 or OperandType.InlineR => 8,
                     OperandType.ShortInlineR => 4,
@@ -328,7 +316,7 @@ IEnumerable<(int Offset, OpCode OpCode, object? Operand)> ReadInstructions(Immut
                         4 + 4 * BitConverter.ToInt32(bytes.Slice(index, 4).ToArray()),
                     _ => 0
                 };
-                if (index + size > bytes.Length) yield break;
+                if (size < 0 || size > bytes.Length - index) yield break;
                 index += size; break;
         }
         yield return (offset, op, operand);

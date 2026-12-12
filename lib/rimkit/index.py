@@ -71,7 +71,8 @@ def method_signature(type_name, row):
 
 
 def exact_index(request):
-    paths = request.get("assemblies", [])
+    paths = list(request.get("assemblies", []))
+    dependencies = []
     records = []
     unknowns = []
     for value in paths:
@@ -94,6 +95,9 @@ def exact_index(request):
                 capture_output=True, text=True, timeout=120)
             if proc.returncode == 0:
                 imported = read_json(temporary)
+                if imported.get("assembly_sha256") != digest or file_hash(path) != digest:
+                    return error("rimkit.index_build", "stale_index", "assembly changed during indexing")
+                records.extend(imported.get("edges", []))
                 for typ in imported.get("types", []):
                     for kind, field in (("method", "methods"), ("field", "fields")):
                         for member in typ.get(field, []):
@@ -128,16 +132,20 @@ def exact_index(request):
         if not path.is_file():
             unknowns.append("metadata index missing: " + str(path))
             continue
-        data = read_json(path)
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        input_hash = digest_bytes(raw)
         if not isinstance(data, dict) or not isinstance(data.get("types"), list):
             unknowns.append("malformed metadata index: " + str(path))
             continue
         assembly = Path(data.get("assembly", "")).resolve()
         assembly_hash = data.get("assembly_sha256")
-        if assembly.is_file() and file_hash(assembly) != assembly_hash:
+        if data.get("assembly") and (not assembly.is_file() or file_hash(assembly) != assembly_hash):
             return error("rimkit.index_build", "stale_index",
                          "metadata index assembly hash no longer matches",
                          unknowns=["rebuild the metadata index"])
+        if assembly.is_file():
+            dependencies.append(str(assembly))
         for typ in data["types"]:
             if not isinstance(typ, dict):
                 continue
@@ -170,7 +178,7 @@ def exact_index(request):
                         "assembly_path": str(assembly) if assembly else None,
                         "assembly_sha256": assembly_hash,
                         "input_path": str(path),
-                        "input_sha256": file_hash(path),
+                        "input_sha256": input_hash,
                     }
                     records.append(row)
         for edge in data.get("edges", []):
@@ -191,18 +199,32 @@ def exact_index(request):
     result = {
         "schema": INDEX_SCHEMA, "kind": "exact",
         "game_version": "1.6", "tool_schema_version": INDEX_SCHEMA,
-        "manifest": manifest(paths + request.get("metadata_indexes", [])),
+        "manifest": manifest(paths + dependencies + request.get("metadata_indexes", [])),
         "records": records,
         "unknowns": unknowns,
     }
     if destination:
+        if not records or unknowns:
+            return error("rimkit.index_build", "tool_failure" if records else "not_found",
+                         "incomplete build; existing index left unchanged", unknowns=unknowns)
+        if str(Path(destination).resolve()) in {item["path"] for item in result["manifest"]}:
+            return error("rimkit.index_build", "invalid_input", "output must differ from index inputs")
         Path(destination).parent.mkdir(parents=True, exist_ok=True)
-        Path(destination).write_text(json.dumps(result, indent=2) + "\n")
+        stream = tempfile.NamedTemporaryFile(mode="w", dir=Path(destination).parent,
+                                             encoding="utf-8", delete=False)
+        temporary = Path(stream.name)
+        try:
+            with stream:
+                json.dump(result, stream, separators=(",", ":"))
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+    visible = records[:4 if destination else MAX_MATCHES]
     return envelope("rimkit.index_build", "found" if records else "not_found",
-                    results=records[:MAX_MATCHES],
-                    evidence=[row["evidence_id"] for row in records if "evidence_id" in row],
-                    available=len(records), truncated=len(records) > MAX_MATCHES,
-                    unknowns=unknowns, index=result)
+                    results=visible,
+                    evidence=[row["evidence_id"] for row in visible if "evidence_id" in row],
+                    available=len(records), truncated=len(records) > len(visible),
+                    unknowns=unknowns, **({"index_path": str(destination)} if destination else {"index": result}))
 
 
 def load_index(request):
@@ -210,6 +232,8 @@ def load_index(request):
     if not path.is_file():
         return None, error("rimkit.index_status", "not_found", str(path))
     data = read_json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("records"), list):
+        return None, error("rimkit.index_status", "stale_index", "invalid index structure")
     status = freshness(data, request.get("inputs", []))
     return data, envelope("rimkit.index_status", status, results=[{
         "index": str(path), "schema": data.get("schema"),
@@ -224,7 +248,8 @@ def query_records(request, operation="rimkit.graph_query"):
         return status
     query = str(request.get("query", "")).casefold()
     rows = [row for row in data.get("records", [])
-            if query in json.dumps(row, ensure_ascii=False).casefold()]
+            if (operation != "rimkit.find_il_edges" or row.get("source_kind") == "metadata_il")
+            and query in json.dumps(row, ensure_ascii=False).casefold()]
     return envelope(operation, "found" if rows else "not_found",
                     results=rows[:MAX_MATCHES],
                     evidence=[r["evidence_id"] for r in rows if "evidence_id" in r],
@@ -475,18 +500,24 @@ def context_pack(request):
         if isinstance(item, dict):
             packs.append(item)
     unique = {}
-    for row in packs:
+    for row in sorted(packs, key=lambda item: item.get("priority", 99)):
         identity = json.dumps({
             "evidence_id": row.get("evidence_id"),
             "source_path": row.get("source_path"),
             "file_path": row.get("file_path"),
             "line_range": row.get("line_range"),
         }, sort_keys=True)
+        if not row.get("evidence_id") and not row.get("line_range"):
+            identity = json.dumps(row, sort_keys=True)
         unique.setdefault(identity, row)
     packs = sorted(unique.values(), key=lambda row: (row.get("priority", 99),
                                                      row.get("evidence_id", ""),
                                                      row.get("source_path", row.get("file_path", ""))))
-    limit = min(MAX_BYTES, max(1, int(request.get("max_bytes", MAX_BYTES))))
+    default_limit = MAX_BYTES
+    if "RIMKIT_CONTEXT_TOKENS" in os.environ or "RIMKIT_REPLY_BYTES" in os.environ:
+        from rimkit.compact import reply_limit
+        default_limit = reply_limit("rimkit.trace", linked=bool(request.get("relations")))
+    limit = min(MAX_BYTES, max(1, int(request.get("max_bytes", default_limit))))
     selected, relations = [], []
     unknowns = list(request.get("unknowns", []))
     truncated = False

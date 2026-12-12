@@ -27,104 +27,154 @@ def lookup(operation, *args):
         return error(operation, "tool_failure", f"rimkit find {' '.join(args)}: {exc}")
 
 
-def xml_class_links(context, mod, term):
-    """Return Def implementation links from active load folders only."""
-    context_rows = context.get("results", [])
-    details = context_rows[0] if context_rows and isinstance(context_rows[0], dict) else {}
-    root = Path(details.get("root", mod)).expanduser()
-    folders = details.get("load_folders", [])
-    scopes = [root / folder for folder in folders] if folders else [root]
-    if not any(scope.is_dir() for scope in scopes):
+def xml_class_links(context, term, issues):
+    """Trace declarations through local raw XML. Profile patches are separate."""
+    from rimkit.defschema import Inheritance
+    from rimkit.effective import _ancestor_names
+    rows = context.get("results", [])
+    if not rows:
         return []
-    links = []
-    implementation_fields = {"class", "thingClass", "workerClass", "driverClass",
-                             "jobDriverClass", "hediffClass", "compClass", "giverClass", "recipeWorkerClass"}
+    root = Path(rows[0]["root"])
     paths = {}
-    for scope in scopes:
-        folder = scope / "Defs"
-        for path in folder.rglob("*.xml"):
-            paths.setdefault(path.relative_to(folder), path)
-    for path in sorted(paths.values()):
+    for scope in rows[0].get("load_folders", ["."]):
+        folder = root / scope / "Defs"
+        for path in sorted(folder.rglob("*.xml")):
+            if not path.name.startswith("."):
+                paths.setdefault(path.relative_to(folder), path)
+    tree = etree.Element("Defs")
+    sources = {}
+    targets = []
+    for path in paths.values():
         try:
-            tree = etree.parse(str(path), etree.XMLParser(resolve_entities=False, no_network=True))
+            doc = etree.parse(str(path), etree.XMLParser(resolve_entities=False, no_network=True))
         except (OSError, etree.XMLSyntaxError):
+            issues.append(f"XML links incomplete: cannot read {path.name}")
             continue
-        for node in tree.getroot():
-            name = (node.findtext("defName") or "").strip()
-            if name != term:
+        if doc.getroot().tag != "Defs":
+            issues.append(f"XML links incomplete: {path.name} has no Defs root")
+            continue
+        for node in list(doc.getroot()):
+            if not isinstance(node.tag, str):
                 continue
-            def_name_node = node.find("defName")
-            links.append({"defName": name, "def_type": node.tag,
-                          "file": str(path),
-                          "line": def_name_node.sourceline if def_name_node is not None else node.sourceline,
-                          "status": "exact_xml"})
-            impls = []
-            if node.get("Class"):
-                impls.append(("/@Class", node.get("Class"), node.sourceline))
-            for child in node.iter():
-                if child is node:
-                    continue
-                if child.tag in implementation_fields and (child.text or "").strip():
-                    impls.append((child.tag, (child.text or "").strip(), child.sourceline))
-                if child.tag == "li" and child.get("Class"):
-                    impls.append(("li/@Class", child.get("Class"), child.sourceline))
-            for field, cls, line in impls:
-                links.append({"defName": name, "def_type": node.tag,
-                              "xml_field": field, "class": cls, "file": str(path),
-                              "line": line, "status": "exact_xml"})
+            match = (node.findtext("defName") or "").strip() == term
+            if node.get("Name") or match:
+                sources[node] = str(path)
+                tree.append(node)
+            if match:
+                targets.append(node)
+    if len(targets) > 1:
+        issues.append(f"multiple local Defs named {term}; inspect candidates before choosing an owner")
+    inheritance = Inheritance(tree)
+    links = []
+    fields = {"class", "thingClass", "workerClass", "driverClass", "jobDriverClass",
+              "hediffClass", "compClass", "giverClass", "recipeWorkerClass"}
+    for node in targets:
+        common = {"defName": term, "def_type": node.tag}
+        links.append(dict(common, file=sources[node], line=node.find("defName").sourceline, status="exact_xml"))
+        try:
+            _ancestor_names(tree, node)
+            resolved = inheritance.get(node)
+        except (ValueError, RecursionError) as exc:
+            issues.append(f"local inheritance unresolved: {exc}")
+            resolved = node
+        for child in resolved.iter():
+            if child.tag in fields and (child.text or "").strip():
+                field, cls = child.tag, child.text.strip()
+            elif child.get("Class"):
+                field, cls = ("/@Class" if child is resolved else child.tag + "/@Class"), child.get("Class")
+            else:
+                continue
+            parent = inheritance.origin.get(child)
+            source = inheritance.named[parent] if parent else node
+            # Merged nodes can retain a parent line number after an override.
+            # Locate the actual declaration in its original source document.
+            original = next((el for el in source.iter() if el.tag == child.tag and
+                             (el.get("Class") == cls if field.endswith("@Class")
+                              else (el.text or "").strip() == cls)), None)
+            links.append(dict(common, xml_field=field, **{"class": cls},
+                              file=sources[source], line=original.sourceline if original is not None else None,
+                              status="inherited_xml" if parent else "exact_xml",
+                              **({"inherited_from": parent} if parent else {})))
     return links
 
 
-def source_bindings(context, links, term):
-    """Match XML implementation names to local declarations; short names can collide."""
-    from rimkit.mechanics import TYPE_DECL, LIFECYCLE, files, text
-    wanted = {link["class"].split(".")[-1] for link in links if "class" in link}
-    wanted.add(term.split(".")[0])
+def source_bindings(context, links, term, issues):
+    """A C# declaration is a lead. Never join two namespaces by short name."""
+    from rimkit.mechanics import source_classes, files
+    wanted = {link["class"].split(",")[0].strip() for link in links if "class" in link}
+    if not links:
+        wanted.update((term, term.rpartition(".")[0]))
+    wanted.discard("")
     candidates = []
     roots = context["results"][0].get("sources", []) if context["results"] else []
+    short = {n.split(".")[-1] for n in wanted}
+    if not short:
+        return []
     for path in sorted({p for root in roots for p in files(Path(root), {".cs"})}):
-        body = text(path)
-        for match in TYPE_DECL.finditer(body):
-            name, bases = match.groups()
-            if name not in wanted:
-                continue
-            base = bases.split(",")[0].strip().split(".")[-1]
-            candidates.append({"type": name, "base": base, "file": str(path),
-                               "line": body.count("\n", 0, match.start()) + 1,
-                               "review": list(LIFECYCLE.get(base, ()))})
+        try:
+            body = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            issues.append(f"source unavailable: {path.name}")
+            continue
+        if not any(n in body for n in short):
+            continue
+        for cls in source_classes(body):
+            if cls["qualified"] in wanted or cls["type"] in wanted:
+                if cls["base"] or links:
+                    candidates.append(dict(cls, file=str(path)))
+    for name in wanted:
+        if len({c["qualified"] for c in candidates if c["type"] == name}) > 1:
+            issues.append(f"ambiguous short type {name}; use a namespace-qualified class")
     return candidates
 
 
-def il_callers(context, mod, term):
-    """Only incoming call edges from a fresh local index qualify as callers."""
+def call_edges(context, term, links, bindings, issues):
+    """Follow incoming and outgoing static calls for the matched callbacks."""
     from rimkit.index import load_index
     rows = context.get("results", [])
-    root = Path(rows[0]["root"]) if rows else Path(mod)
+    if not rows:
+        return []
+    root = Path(rows[0]["root"])
     path = Path(os.environ.get("RIMKIT_INDEX_FILE") or root / ".rimkit/index.json")
     if not path.is_file():
         return []
     try:
         index, status = load_index({"index": str(path)})
-        if not index or status["status"] != "found":
+        if not index or status["status"] != "found" or not index.get("manifest"):
+            issues.append("IL index stale or missing input hashes; rebuild before tracing calls")
             return []
+        if links and any(note.startswith(("ambiguous short type", "multiple local Defs")) for note in issues):
+            return []
+        callbacks = {(cls["qualified"], cb["member"]) for cls in bindings for cb in cls["callbacks"]}
+        def matches(identity):
+            name, member = identity["type"], identity["member"]
+            if links:
+                return (name, member) in callbacks
+            return term in (member, name, f"{name}.{member}", f"{name.split('.')[-1]}.{member}")
+
         hits = []
         for edge in index.get("records", []):
             if (edge.get("source_kind") != "metadata_il" or edge.get("status") != "exact"
                     or edge.get("kind") != "calls"):
                 continue
-            target = edge["to"]
-            name = target.get("type", "")
-            member = target.get("member")
-            if term in (member, name, f"{name}.{member}", f"{name.split('.')[-1]}.{member}"):
-                hits.append({"from": edge["from"]["signature"], "to": target["signature"], "type": name,
-                             "evidence_id": edge["evidence_id"]})
+            src, dst = edge["from"], edge["to"]
+            incoming = matches(dst)
+            if incoming or matches(src):
+                hits.append({"from": src["signature"], "to": dst["signature"],
+                             "type": (dst if incoming else src)["type"],
+                             "direction": "incoming" if incoming else "outgoing",
+                             "status": "STATIC_IL", "evidence_id": edge["evidence_id"]})
         return hits
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        issues.append("unreadable IL index; rebuild before tracing calls")
         return []
 
 
 def main():
-    args = [arg for arg in sys.argv[1:] if arg != "--json"]
+    short = "--compact" in sys.argv[1:]
+    args = [arg for arg in sys.argv[1:] if arg not in ("--json", "--compact")]
+    if short and "--json" in sys.argv[1:]:
+        return emit(error("rimcode.trace", "invalid_input", "choose --compact or --json"), 2)
     operation = "rimcode.trace"
     if len(args) != 3 or args[0] != "trace" or not all(arg.strip() for arg in args[1:]):
         if "--json" not in sys.argv[1:]:
@@ -148,20 +198,20 @@ def main():
     cs_examples = [row for row in matches if row.get("source_kind") == "mod_source"]
     # Keep both kinds of evidence visible in the first three compact hits.
     examples = cs_examples[:1] + xml_examples[:1] + cs_examples[1:3] + xml_examples[1:3]
-    links = xml_class_links(context, mod, term)
-    bindings = source_bindings(context, links, term)
-    edges = il_callers(context, mod, term)
-    unknowns = [
-        "behavior owner was not established by an exact API lookup",
-        "nearest working patch was not established",
-        "invariant requires task-specific evidence",
-        *context["unknowns"], *scoped["unknowns"],
-    ]
-    if not edges:
-        unknowns.append("caller was not established by scoped text search or an available metadata IL graph")
+    unknowns = []
+    links = xml_class_links(context, term, unknowns)
+    bindings = source_bindings(context, links, term, unknowns)
+    edges = call_edges(context, term, links, bindings, unknowns)
+    callers = list(dict.fromkeys(edge["from"] for edge in edges if edge["direction"] == "incoming"))
+    if links:
+        unknowns.append("local XML before patches; use --effective for profile replay")
     if edges:
-        unknowns = [u for u in unknowns if not u.startswith(("caller ", "IL owner"))]
         unknowns.append("static IL calls do not establish execution in the game")
+    if not callers:
+        unknowns.append("caller was not established by scoped text search or an available metadata IL graph")
+    unknowns.extend([*context["unknowns"], *scoped["unknowns"],
+                     "behavior owner was not established by an exact API lookup",
+                     "nearest working patch was not established", "invariant requires task-specific evidence"])
     checked = list(dict.fromkeys(context.get("checked_sources", []) + scoped.get("checked_sources", [])))
     ids = list(dict.fromkeys(context["evidence"] + scoped["evidence"]))
     ids.extend(e["evidence_id"] for e in edges)
@@ -169,11 +219,11 @@ def main():
         "task": f"trace {mod} {term}",
         **{field: {"status": "UNKNOWN", "value": None} for field in
            ("possible_owner", "caller", "exact_api", "source_def_xml", "proposed_file")},
-        **({"source_def_xml": {"status": "EXACT", "value": links}} if links else {}),
-        **({"possible_owner": {"status": "STATIC_IL", "value": list(dict.fromkeys(
-               edge["type"] for edge in edges if edge["type"]))},
-            "caller": {"status": "STATIC_IL", "value": [edge.get("from") for edge in edges]}} if edges else {}),
-        **({"possible_owner": {"status": "INFERRED", "value": bindings}} if bindings and not edges else {}),
+        **({"source_def_xml": {"status": "EXACT", "value": [row for row in links
+                                                            if row["status"] == "exact_xml"]}} if links else {}),
+        **({"caller": {"status": "STATIC_IL", "value": callers}} if callers else {}),
+        **({"possible_owner": {"status": "INFERRED", "value": bindings}} if bindings else {}),
+        "il_edges": edges,
         "xml_class_links": links,
         "nearest_example": examples,
         "example_sources": {"csharp": len(cs_examples), "xml": len(xml_examples)},
@@ -184,15 +234,26 @@ def main():
         "unknowns": unknowns,
     }
     status = next((report["status"] for report in (context, scoped) if not report["ok"]), "unchecked")
-    if "--json" not in sys.argv and sys.argv[0] == "rimkit trace":
+    if status == "not_found" and context["ok"] and (links or bindings or edges):
+        status = "unchecked"
+    if not short and "--json" not in sys.argv and sys.argv[0] == "rimkit trace":
         from rimkit.cli import print_trace
         print_trace(result, status, context["warnings"] + scoped["warnings"])
         return 1
-    return emit(envelope(
+    report = envelope(
         operation, status, results=[result], evidence=ids, unknowns=unknowns,
         warnings=context["warnings"] + scoped["warnings"], checked_sources=checked,
         truncated=context["truncated"] or scoped["truncated"] or len(matches) > len(examples),
-        context=context, scoped=scoped))
+        context=context, scoped=scoped)
+    if short:
+        from rimkit.compact import compact, safe_json
+        from rimkit.evidence import cache_root, save_report
+        report["command_exit_code"] = int(not report["ok"])
+        _, key = save_report(cache_root() / "mcp-trace", json.dumps(report))
+        view = compact(dict(report, result=report, operation="rimkit.trace", report_id=key))
+        print(safe_json(view))
+        return report["command_exit_code"]
+    return emit(report)
 
 
 if __name__ == "__main__":
