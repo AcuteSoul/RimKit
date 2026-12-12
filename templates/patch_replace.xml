@@ -1,21 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Root is <Patch>. Each change is <Operation Class="PatchOperationX">. xpath starts at /Defs/ and selects by defName.
-     Operations: Add, Replace, Remove, Set, Insert, AttributeAdd/Set/Remove, Sequence, Conditional, FindMod, Test.
-     Check: rwcheck patch thisfile.xml  (fails if xpath matches nothing in game data) -->
+<!-- Check raw Steel first. This example requires its own statBases/MarketValue. -->
 <Patch>
-  <!-- Value written in the def itself: patch the def. -->
   <Operation Class="PatchOperationReplace">
     <xpath>/Defs/ThingDef[defName="Steel"]/statBases/MarketValue</xpath>
-    <value>
-      <MarketValue>3.0</MarketValue>
-    </value>
+    <value><MarketValue>3.0</MarketValue></value>
   </Operation>
-  <!-- INHERITED value (Steel has no <stackLimit>; it comes from ParentName="ResourceBase"):
-       patch the abstract parent by @Name, or use PatchOperationAdd on the child. Check with: rwfind -d Steel -->
-  <Operation Class="PatchOperationReplace">
-    <xpath>/Defs/ThingDef[@Name="ResourceBase"]/stackLimit</xpath>
-    <value>
-      <stackLimit>150</stackLimit>
-    </value>
+  <!-- Decide before inheritance. Override only Steel, even when it shares a parent. -->
+  <Operation Class="PatchOperationConditional">
+    <xpath>/Defs/ThingDef[defName="Steel"]/stackLimit</xpath>
+    <match Class="PatchOperationReplace">
+      <xpath>/Defs/ThingDef[defName="Steel"]/stackLimit</xpath>
+      <value><stackLimit>150</stackLimit></value>
+    </match>
+    <nomatch Class="PatchOperationAdd">
+      <xpath>/Defs/ThingDef[defName="Steel"]</xpath>
+      <value><stackLimit>150</stackLimit></value>
+    </nomatch>
   </Operation>
 </Patch>

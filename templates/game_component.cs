@@ -14,9 +14,9 @@ namespace MyMod
         {
             int now = Find.TickManager.TicksGame;
             if (now - lastFiredTick < 60000) return;
-            lastFiredTick = now;
             Map map = Find.CurrentMap;
             if (map == null) return;
+            lastFiredTick = now;
             Messages.Message("Colonists: " + map.mapPawns.FreeColonistsCount, MessageTypeDefOf.NeutralEvent, false);
         }
 

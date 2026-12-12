@@ -15,7 +15,7 @@
     "rimkit": {
       "type": "local",
       "command": ["{env:RIMKIT_PYTHON}", "{env:RIMKIT_ROOT}/bin/rimkit-mcp"],
-      "environment": { "RIMKIT_INCREMENTAL": "{env:RIMKIT_INCREMENTAL}", "RIMKIT_MCP_TOOLSET": "{env:RIMKIT_MCP_TOOLSET}" },
+      "environment": { "RIMKIT_REPLY_STYLE": "{env:RIMKIT_REPLY_STYLE}", "RIMKIT_INCREMENTAL": "{env:RIMKIT_INCREMENTAL}", "RIMKIT_MCP_TOOLSET": "{env:RIMKIT_MCP_TOOLSET}" },
       "enabled": true
     }
   },

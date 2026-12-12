@@ -58,7 +58,7 @@ append-only audit file under `$XDG_CACHE_HOME/rimkit/mcp/` (or
 
 MCP lookup text, `rimkit trace MOD TERM --compact` and the initial trace in
 `rimcode patch` use the same compact view. Set `RIMKIT_CONTEXT_TOKENS` to
-the model's context window. This hint controls reply sizes only. It does
+the model's context window. This hint selects the byte budget and default style for standalone calls. It does
 not change the server or OpenCode context window. The default is 32768.
 
 | UTF-8 byte limit | ≤8192 tokens | Default | ≥65536 tokens |
@@ -70,7 +70,7 @@ not change the server or OpenCode context window. The default is 32768.
 
 `RIMKIT_REPLY_BYTES` sets an optional lower ceiling (minimum 1200 bytes).
 The MCP `trace` argument `max_bytes` (1200–16384) can tighten a single
-reply. The compact view prioritizes warnings, one example, implementation
+reply. The `compact` style prioritizes warnings, one example, implementation
 and caller links, then additional hits. The number of snippets ranges from
 one to six. Byte limits apply to the model text, excluding transport framing.
 If either environment variable is set, `build_context_pack` also uses the
@@ -99,6 +99,34 @@ Clients may separately retain the CLI envelope in `structuredContent`. Above
   redirect `rimkit evidence ID --full` to a file. The ID is the SHA-256 of
   the cached bytes. A producer may itself have capped its search.
 
+### Small-model replies
+
+`rimcode` defaults to `RIMKIT_REPLY_STYLE=brief`. Standalone MCP and
+`rimkit trace --compact` also select this style when the supplied context
+hint is 8192 tokens or smaller. Set `RIMKIT_REPLY_STYLE=compact` to keep
+the detailed field layout, including at 8K. Both styles use the same
+byte ceilings, cached reports, exit codes and evidence levels.
+
+For linked traces, read `result.declared_xml`, `references` and `inferred`
+first. Each source group names the class, file, line and enclosing method
+when known. A question mark means the method or line was unresolved.
+`via` marks inherited XML. An external reference might resolve in another
+mod or Core. Only text snippets count toward `returned`, so a useful trace
+can have zero snippets. Check `active`, warnings and unknowns before acting.
+`next` suggests a review step. It carries no evidence of a passed check.
+
+With incremental text enabled, a single changed call at a stable site
+can appear as `result.inferred_change`. Read `previous` and `current`
+directly. The new source takes precedence. A more complex edit gets a
+fresh bounded view. No list merging is needed in brief style. Repeating
+the same lookup can still return `unchanged`. Use `full_view: true` to
+recover a missing baseline.
+
+In both styles `rimkit.list_templates` returns the fragment name, what it
+provides, work left to implement, review guidance and adaptation slots.
+Retrieve the complete adapted code with `rimkit evidence ID --select content`
+using the report ID. Never paste a clipped fragment into a mod.
+
 ### Repeated lookups
 
 `rimcode` sets `RIMKIT_INCREMENTAL=1`. Set it to `0` for independent replies.
@@ -112,7 +140,7 @@ evidence still describe the current call, subject to their own size limits.
   compaction. This still respects the byte cap.
 - `delta: unchanged` reuses the previous view, including its warnings.
   Zero returned rows here means nothing had to be resent.
-- For `delta: changed`, match `based_on` to the prior report ID. Replace
+- In `compact` style for `delta: changed`, match `based_on` to the prior report ID. Replace
   supplied fields inside `result`, drop keys in `removed` and replace each
   zero-based row in `replace_at`. For example, `mechanics.1` replaces the
   second group, including its actions. Use the new warnings and unknowns.

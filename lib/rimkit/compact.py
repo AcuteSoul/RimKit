@@ -2,6 +2,8 @@
 
 import json
 import os
+
+from rimkit import brief as model_view
 from pathlib import Path
 
 
@@ -32,8 +34,14 @@ def reply_limit(operation, *, linked=False, max_bytes=None):
 def compact(payload, *, max_bytes=None):
     report = payload.get("result") or {}
     trace = payload["operation"] == "rimkit.trace"
+    simple = model_view.enabled()
+    template = payload["operation"] == "rimkit.list_templates" and report.get("task")
     rows = report.get("results", [])
     record = rows[0] if trace and rows else {}
+    if template:
+        rows = [{"task": template, "file": Path(report["template"]).name,
+                 "provides": report["provides"], "must_implement": report["must_implement"],
+                 "review": report["adaptation_checks"], "slots": report["adaptable"]}]
     linked = any(record.get(k) for k in ("xml_class_links", "il_edges", "mechanics")) or (
         record.get("possible_owner", {}).get("status") == "INFERRED")
     budget = reply_limit(payload["operation"], linked=linked, max_bytes=max_bytes)
@@ -60,16 +68,21 @@ def compact(payload, *, max_bytes=None):
             return "..." + text[start:start + limit - 6] + "..."
         return text[:limit - 3] + "..."
 
-    def shorten(value):
+    def shorten(value, field=None):
         if isinstance(value, dict):
-            return {k: shorten(location(v) if root and k == "file" and isinstance(v, str) else v)
+            return {k: shorten(location(v) if root and k == "file" and isinstance(v, str) else v, k)
                     for k, v in value.items() if k not in
                     {"provenance", "evidence", "evidence_id", "evidence_ids", "checked_sources",
                      "assembly_sha256", "input_sha256", "source_report", "file_sha256"}}
         if isinstance(value, list):
             count = 4 if small else 16 if detailed else 8
+            # Keep final toils visible after reservation, failures and movement.
+            if simple and field == "actions":
+                count = max(8, count)
             if len(value) > count:
                 out["truncated"] = True
+                if simple and field == "actions":
+                    return [shorten(row) for row in value[:count-2]] + ["...", shorten(value[-1])]
             return [shorten(row) for row in value[:count]]
         return clip(value, min(1600, budget // 5)) if isinstance(value, str) else value
 
@@ -106,6 +119,13 @@ def compact(payload, *, max_bytes=None):
         count = 1 if small else 6 if detailed else 3
         rows = [dict(file=r["file"], line=r["line"], text=clip(r["text"], 120 if small else 300 if detailed else 180, term))
                 for r in snippets[:count]]
+    if template:
+        out["truncated"] = True
+        include("next", "rimkit evidence ID --select content (ID = report_id)")
+    if simple:
+        step = model_view.next_step(payload, report, record)
+        if step:
+            include("next", step)
     if "evidence_levels" in report:
         brief["verified"] = [k for k, passed in report["evidence_levels"].items() if passed]
     for key in ("repair", "schema_source", "lookup", "error", "output_tail"):
@@ -115,6 +135,10 @@ def compact(payload, *, max_bytes=None):
         if payload.get(key) and not (key == "warnings" and payload[key] == [report.get("error")]):
             out[key] = []
             for item in payload[key][:(2 if small else 6 if detailed else 4)]:
+                if simple and trace and key == "unknowns":
+                    item = {"local XML before patches; use --effective for profile replay": "XML before patches",
+                            "caller was not established by scoped text search or an available metadata IL graph":
+                            "caller unknown"}.get(item, item)
                 out[key].append(clip(str(item), 135 if small else 240))
                 if not fits():
                     out[key].pop()
@@ -141,6 +165,23 @@ def compact(payload, *, max_bytes=None):
         out["returned"] -= 1
         out["truncated"] = True
         return False
+
+    if simple and trace and (record.get("xml_class_links") or record.get("mechanics")):
+        xml, groups, refs = model_view.trace_rows(record, location)
+        out["truncated"] = True
+        if xml:
+            include("declared_xml", xml)
+        if groups:
+            include("inferred", groups)
+        if refs:
+            include("references", refs)
+        if record.get("il_edges"):
+            include("il_edges", record["il_edges"][:2])
+        if not groups and record.get("possible_owner", {}).get("value"):
+            include("possible_owner", record["possible_owner"])
+        if rows and (not groups or "inferred" not in brief):
+            append_hit(rows[0])
+        return out
 
     # Reserve one example. Spend the next bytes on why it matters before
     # showing more grep hits, review suggestions or duplicate call sites.
@@ -231,6 +272,17 @@ class SessionViews:
             delta = {k: current[k] for k in ("operation", "ok", "status", "command_exit_code",
                                              "report_id", "available")}
             delta.update(delta="unchanged", truncated=True, returned=0, result={"results": []})
+        elif model_view.enabled():
+            # Never ask a small model to reconstruct a list or merge a diff.
+            change = model_view.action_change(old, new)
+            if not change:
+                return current
+            summary = {"inferred_change": change}
+            if "next" in new:
+                summary["next"] = new["next"]
+            if "active" in new:
+                summary["active"] = new["active"]
+            delta = dict(current, result=summary, delta="changed", returned=0, truncated=True)
         else:
             changed = {k: v for k, v in new.items() if k not in old or old[k] != v}
             removed = sorted(old.keys() - new.keys())

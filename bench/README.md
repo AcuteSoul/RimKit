@@ -112,3 +112,19 @@ A smaller repeat measures text savings only. To assess understanding, give
 the model a trace and a later changed row. Check the current condition,
 the distinction between checking and making a reservation, and whether
 the answer separates source evidence from observed gameplay.
+
+### Comparing short trace replies
+
+The existing smoke cases check both branches of the child-only stack
+override, the previous and current job names after a single change, and
+whether a routed template reaches the MCP text with useful guidance.
+
+For a model comparison, keep the same mod, question and window hint.
+Capture one trace, change one failure condition without moving its line,
+then issue the same trace in the same MCP session. Request the job-driver
+template. Repeat with a fresh session for the other reply style. Ask the
+model to explain assignment, reservation, interruption and completion,
+then identify the missing pieces for a recurring job. Check that the model
+distinguishes the supplied template from the observed mod and separates
+source changes from behavior in the game. Compare the total prompt and
+each reply separately. A short empty template reply is a failed lookup.

@@ -13,14 +13,14 @@ namespace MyMod
         protected override bool CanFireNowSub(IncidentParms parms)
         {
             Map map = parms.target as Map;
-            return map != null && map.mapPawns.FreeColonistsSpawnedCount > 0;
+            return map != null && base.CanFireNowSub(parms) && map.mapPawns.FreeColonistsSpawnedCount > 0;
         }
 
         // Return true only when the incident really happened; false lets the storyteller retry.
         protected override bool TryExecuteWorker(IncidentParms parms)
         {
             Map map = parms.target as Map;
-            if (map == null)
+            if (!CanFireNowSub(parms))
                 return false;
             int colonists = map.mapPawns.FreeColonistsSpawnedCount;
             // letterLabel/letterText/letterDef come from the IncidentDef.

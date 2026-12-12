@@ -87,7 +87,7 @@ DESCRIPTIONS = {
     "rimkit.check": "Check C# against DLLs, Def fields, raw patch XPath or mod folders. Review repair hints before editing.",
     "rimkit.inspect_patch_effect": "Replay a patch file over the profile's Defs and show which nodes change.",
     "rimkit.read_log": "Group errors in a Player.log with a category and the next step.",
-    "rimkit.list_templates": "Verified templates for a task and the lookups/checks they need.",
+    "rimkit.list_templates": "Get a starter fragment by task. Review missing work. Read code with rimkit evidence ID --select content.",
     "rimkit.build": "Deterministic C# build with a pinned reference lock into a separate stage.",
     "rimkit.stage": "Package a build and the source mod into a loadable 1.6 mod folder.",
     "rimkit.test": "Load a mod in an isolated headless game and triage the log (game must be closed).",

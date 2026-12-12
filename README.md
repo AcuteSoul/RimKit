@@ -147,6 +147,7 @@ RimKit. All are optional when the defaults find your installation.
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
 | `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`/tmp/opencode/rimkit` under `rimcode`, OpenCode's sandbox) | generated indexes and reports |
 | `RIMKIT_CONTEXT_TOKENS` | 32768 | window hint for [adaptive lookup replies](docs/mcp.md#reading-a-lookup) |
+| `RIMKIT_REPLY_STYLE` | `brief` in rimcode or at ≤8K, otherwise `compact` | [small-model replies and source changes](docs/mcp.md#small-model-replies) |
 | `RIMKIT_INCREMENTAL` | 1 via rimcode, otherwise off | [send changes on repeated MCP lookups](docs/mcp.md#repeated-lookups) |
 | `RIMKIT_REPLY_BYTES` | unset | optional lower byte ceiling for compact replies |
 | `RIMKIT_MCP_TOOLSET` | `lookup` | MCP tools offered: `lookup`, `work` (+ build/stage/test), `full` |

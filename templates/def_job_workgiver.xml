@@ -11,6 +11,7 @@
     <defName>MyMod_Inspect</defName>
     <label>inspect buildings</label>
     <giverClass>MyMod.WorkGiver_Inspect</giverClass>
+    <scanThings>true</scanThings>
     <workType>Hauling</workType>
     <verb>inspect</verb>
     <gerund>inspecting</gerund>

@@ -63,9 +63,19 @@ class G : WorkGiver_Scanner {
                    for cls in classes}
         members["actions"] = [[step.get("in"), step["action"], step.get("job")]
                               for cls in classes for step in cls["steps"]]
+        from rimkit.brief import action_change, trace_rows
+        def observed(job):
+            source = body.replace("JobDefOf.Bench", "JobDefOf." + job)
+            giver = next(c for c in source_classes(source, signals=True) if c["type"] == "G")
+            record = {"mechanics": [{"from": "Demo.G", "file": "fixture.cs", "actions": giver["steps"]}]}
+            return {"inferred": trace_rows(record, str)[1]}
+
+        change = action_change(observed("Bench"), observed("Survey")) or {}
+        members["job_change"] = [change.get("previous"), change.get("current")]
         actual = {"lookup": any("Read(int id)" in x[1] for x in hits), **members}
         expected = {"lookup": True, "Demo.A": ["Tick"], "Demo.B": ["ExposeData"],
                     "Demo.G": ["HasJobOnThing", "JobOnThing"],
+                    "job_change": ["JobMaker.MakeJob job=Bench", "JobMaker.MakeJob job=Survey"],
                     "actions": [["HasJobOnThing", "CanReserve", None], ["JobOnThing", "JobMaker.MakeJob", "Bench"]]}
         return {"expected": expected, "actual": actual, "ok": actual == expected}
 
@@ -85,6 +95,19 @@ class G : WorkGiver_Scanner {
                '<value><stackLimit>110</stackLimit></value></Operation></Patch>')
         wrong = xml.replace("Add", "Replace").replace("]</xpath>", "]/stackLimit</xpath>")
         ok = patch_matches(xml, "Fiber", 110) and not patch_matches(wrong, "Fiber", 110)
+        # Exercise both paths of the shipped patch on shared-parent siblings.
+        patch = etree.parse(str(ROOT / "templates/patch_replace.xml")).getroot()
+        for own in ("", "<stackLimit>10</stackLimit>"):
+            defs = etree.fromstring((
+                '<Defs><ThingDef Name="ResourceBase"><stackLimit>75</stackLimit></ThingDef>'
+                '<ThingDef ParentName="ResourceBase"><defName>Steel</defName>'
+                '<statBases><MarketValue>1</MarketValue></statBases>' + own + '</ThingDef>'
+                '<ThingDef ParentName="ResourceBase"><defName>Other</defName></ThingDef></Defs>').encode())
+            for op in patch.findall("Operation"):
+                check.check_operation(op, {"merged": defs}, None, None)
+            ok = ok and (defs[0].findtext("stackLimit") == "75"
+                         and [n.text for n in defs[1].findall("stackLimit")] == ["150"]
+                         and defs[2].find("stackLimit") is None)
         return {"expected": True, "actual": ok, "ok": ok}
 
     def diagnostic_case():
@@ -105,7 +128,7 @@ class G : WorkGiver_Scanner {
             f"<ThingDef><defName>Demo_{n}</defName></ThingDef>" for n in range(30)) + "\n</Defs>")
         config = game / "ModsConfig.xml"
         config.write_text("<ModsConfigData><version>1.6</version><activeMods><li>bench.example</li></activeMods></ModsConfigData>")
-        env.update(RIMKIT_INCREMENTAL="1", RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
+        env.update(RIMKIT_INCREMENTAL="1", RIMKIT_REPLY_STYLE="brief", RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
                    RIMWORLD_GAME=str(game), RIMWORLD_MODSCONFIG=str(config),
                    RIMWORLD_WORKSHOP=str(game / "Empty"), RIMKIT_INDEX_FILE=str(game / "absent"))
         requests = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}},
@@ -114,6 +137,8 @@ class G : WorkGiver_Scanner {
                     {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
                         "name":"rimkit.trace","arguments":{"mod":"bench.example","term":"Demo_"}}}]
         requests.append(dict(requests[-1], id=4))
+        requests.append({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
+            "name": "rimkit.list_templates", "arguments": {"task": "translation-keyed"}}})
         start = time.perf_counter()
         proc = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input="".join(json.dumps(x)+"\n" for x in requests),
                               capture_output=True, text=True, timeout=15, env=env)
@@ -122,6 +147,9 @@ class G : WorkGiver_Scanner {
         tools = rows[1]["result"]["tools"]
         text = rows[2]["result"]["content"][0]["text"]
         repeat = rows[3]["result"]["content"][0]["text"]
+        template = json.loads(rows[4]["result"]["content"][0]["text"])
+        template_ok = (template["returned"] == 1 and template["result"]["results"][0]["must_implement"]
+                       and "content" in template["result"]["next"])
         trace = json.loads(text)
         from rimkit.evidence import select
         cached = next(Path(cache.name).glob(f"rimkit/mcp/mcp-*/{trace['report_id']}.json")).read_bytes()
@@ -134,7 +162,7 @@ class G : WorkGiver_Scanner {
                     and "Demo_" in text and "Demo_" in select(cached, "scoped.results.3.text"))
         size = len(json.dumps(tools, ensure_ascii=False).encode())
         model_size = sum(len(json.dumps({k:t[k] for k in ("name","description","inputSchema")}, ensure_ascii=False).encode()) for t in tools)
-        ok = bool(trace_ok) and proc.returncode == 0 and len(tools) == 11 and size < 15*1024 and model_size < 8*1024
+        ok = bool(trace_ok and template_ok) and proc.returncode == 0 and len(tools) == 11 and size < 15*1024 and model_size < 8*1024
         return {"expected": {"tool_count":11,"schema_bytes_below":8192,"listing_bytes_below":15360},
                 "actual": {"trace_bytes":trace_size,"repeat_bytes":len(repeat.encode()),"tool_count":len(tools),"schema_bytes":model_size,"listing_bytes":size}, "ok":ok,
                 "elapsed_ms":round(elapsed,3)}

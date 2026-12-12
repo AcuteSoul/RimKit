@@ -388,6 +388,7 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(Path(report["template"]).name, entry["file"])
                 self.assertEqual(report["task"], task)
                 self.assertTrue(report["adaptation_checks"])
+                self.assertTrue(report["provides"] and report["must_implement"])
                 if entry.get("xml") == "language":
                     self.assertEqual(report["required_checks"], [])
                     continue
@@ -411,7 +412,11 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         root = ElementTree.fromstring(json.loads(result.stdout)["content"])
         self.assertEqual(root.findtext("./Operation/value/MarketValue"), "4.25")
-        self.assertEqual(root.findall("./Operation")[1].findtext("./value/stackLimit"), "150")
+        switch = root.findall("./Operation")[1]
+        for branch, kind in (("match", "Replace"), ("nomatch", "Add")):
+            self.assertEqual(switch.find(branch).get("Class"), "PatchOperation" + kind)
+            self.assertEqual(switch.findtext(branch + "/value/stackLimit"), "150")
+        self.assertTrue(all('defName="Steel"' in path.text for path in root.iter("xpath")))
 
 
     def test_rejects_missing_or_mismatched_dependencies(self):

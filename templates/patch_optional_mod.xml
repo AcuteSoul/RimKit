@@ -5,9 +5,12 @@
 <Patch>
   <Operation Class="PatchOperationFindMod">
     <mods><li>Biotech</li></mods>
-    <match Class="PatchOperationAdd">
-      <xpath>/Defs/ThingDef[defName="Steel"]/statBases</xpath>
-      <value><Beauty>0</Beauty></value>
+    <match Class="PatchOperationConditional">
+      <xpath>/Defs/ThingDef[defName="Steel"]/statBases/Beauty</xpath>
+      <nomatch Class="PatchOperationAdd">
+        <xpath>/Defs/ThingDef[defName="Steel"]/statBases</xpath>
+        <value><Beauty>0</Beauty></value>
+      </nomatch>
     </match>
   </Operation>
 </Patch>

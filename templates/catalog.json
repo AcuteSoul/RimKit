@@ -17,6 +17,8 @@
   "source_packages": [],
   "templates": {
     "thing-comp": {
+      "provides": "Saved counter and rare tick callback.",
+      "must_implement": "Attach properties to a ThingWithComps with Rare ticking. Replace the message with the intended effect.",
       "file": "comp.cs",
       "versions": ["1.6"],
       "lookup": ["Verse.ThingComp", "Verse.CompProperties"],
@@ -24,6 +26,8 @@
       "checks": ["Check the owning ThingDef's comps and tickerType, and preserve the save key for existing saves."]
     },
     "game-component": {
+      "provides": "Saved game-wide timer using the current map.",
+      "must_implement": "Choose map scope and interval. Avoid scanning all maps each tick.",
       "file": "game_component.cs",
       "versions": ["1.6"],
       "lookup": ["Verse.GameComponent", "Verse.Game"],
@@ -31,6 +35,8 @@
       "checks": ["Keep the constructor that takes Game and check save/load via ExposeData."]
     },
     "harmony-postfix": {
+      "provides": "Harmony startup and a logging postfix.",
+      "must_implement": "Choose a unique Harmony ID and verify the exact target and signature.",
       "file": "harmony_postfix.cs",
       "versions": ["1.6"],
       "mods": ["brrainz.harmony"],
@@ -38,6 +44,8 @@
       "checks": ["Use the selected DLL to verify the target overload and original argument names. Specify parameter types if the target has overloads."]
     },
     "stat-part": {
+      "provides": "Stat modifier and matching explanation.",
+      "must_implement": "Register on the target StatDef. Keep the condition identical in value and explanation.",
       "file": "stat_part.cs",
       "versions": ["1.6"],
       "lookup": ["RimWorld.StatPart", "RimWorld.StatRequest"],
@@ -45,6 +53,8 @@
       "checks": ["Look up the target StatDef and verify its parts XML before registering the StatPart."]
     },
     "mod-settings": {
+      "provides": "Saved slider and settings window.",
+      "must_implement": "Connect the setting to gameplay and reuse any existing Mod subclass.",
       "file": "mod_settings.cs",
       "versions": ["1.6"],
       "lookup": ["Verse.Mod", "Verse.ModSettings", "Verse.Listing_Standard"],
@@ -52,6 +62,8 @@
       "checks": ["Check the Mod constructor and settings UI signatures against the selected DLL. Preserve save keys for existing settings."]
     },
     "melee-weapon": {
+      "provides": "XML example only.",
+      "must_implement": "Check inherited fields and installed data before adapting.",
       "file": "def_melee_weapon.xml",
       "versions": ["1.6"],
       "xml": "def",
@@ -60,14 +72,18 @@
       "checks": ["Verify the abstract parent, crafting station, tags and texture against the selected game data."]
     },
     "patch-replace": {
+      "provides": "Replaces a raw child field and adds or replaces a child override before inheritance.",
+      "must_implement": "Inspect raw target and statBases. Keep unrelated siblings unchanged.",
       "file": "patch_replace.xml",
       "versions": ["1.6"],
       "xml": "patch",
-      "core_defs": ["Steel", "ResourceBase"],
+      "core_defs": ["Steel"],
       "adapt": {"market_value": "3.0", "stack_limit": "150"},
-      "checks": ["Check each XPath against raw Def XML. Match an abstract parent by @Name when replacing an inherited value."]
+      "checks": ["Check raw XPath matches, then compare effective values on target and sibling."]
     },
     "patch-add-if-missing": {
+      "provides": "Conditional Add for an absent field.",
+      "must_implement": "Verify the raw container exists. An inherited field is absent before inheritance.",
       "file": "patch_add_if_missing.xml",
       "versions": ["1.6"],
       "xml": "patch",
@@ -76,6 +92,8 @@
       "checks": ["The test xpath and the nomatch xpath must point at the same Def; check both against raw Def XML."]
     },
     "patch-optional-mod": {
+      "provides": "Conditional Add gated by a display name.",
+      "must_implement": "Set the exact About name and check the raw container.",
       "file": "patch_optional_mod.xml",
       "versions": ["1.6"],
       "xml": "patch",
@@ -84,6 +102,8 @@
       "checks": ["FindMod takes display names from About.xml <name>, not packageIds. Check the patch with the profile that has the mod active and with one that has not."]
     },
     "hediff": {
+      "provides": "Severity decay and two stages.",
+      "must_implement": "Choose thresholds and an application source. Register any custom component explicitly.",
       "file": "def_hediff.xml",
       "versions": ["1.6"],
       "xml": "def",
@@ -92,6 +112,8 @@
       "checks": ["Compare stages and comps with a real HediffDef. A comp from hediff_comp.cs needs hediffClass HediffWithComps."]
     },
     "hediff-comp": {
+      "provides": "Added event and saved counter.",
+      "must_implement": "Attach properties to a HediffWithComps Def. Choose the event effect.",
       "file": "hediff_comp.cs",
       "versions": ["1.6"],
       "lookup": ["Verse.HediffComp", "Verse.HediffCompProperties"],
@@ -99,13 +121,17 @@
       "checks": ["Check the override signatures against the selected DLL. Preserve the save key for existing saves."]
     },
     "job-driver": {
+      "provides": "Saved one-shot request. Scanner checks pending component and CanReserve. Driver reserves, walks, waits, then clears pending on success.",
+      "must_implement": "Pair job-defs. Attach the component only to eligible buildings. Supply Request() and the actual work effect. For periodic work save the deadline and advance it only on success.",
       "file": "job_driver.cs",
       "versions": ["1.6"],
       "lookup": ["Verse.AI.JobDriver", "RimWorld.WorkGiver_Scanner", "Verse.AI.Toils_General"],
       "adapt": {"prefix": "MyMod", "job": "Inspect"},
-      "checks": ["Keep HasJobOnThing, reservations and the toils' fail conditions in step, or the job is reissued every tick. The JobDef defName in JobOnThing must exist."]
+      "checks": ["Check target and due state before issue and during work. Cancellation must leave work due. Check contention and reload."]
     },
     "job-defs": {
+      "provides": "JobDef and WorkGiverDef for thing scanning.",
+      "must_implement": "Pair job-driver with matching prefix and job slots. Choose work type and priority. Attach the target component separately.",
       "file": "def_job_workgiver.xml",
       "versions": ["1.6"],
       "xml": "def",
@@ -114,6 +140,8 @@
       "checks": ["driverClass and giverClass must name the classes from job_driver.cs; workType must be a real WorkTypeDef."]
     },
     "incident": {
+      "provides": "Map eligibility and a letter.",
+      "must_implement": "Pair incident-def and recheck eligibility at execution.",
       "file": "incident_worker.cs",
       "versions": ["1.6"],
       "lookup": ["RimWorld.IncidentWorker", "RimWorld.IncidentParms", "RimWorld.LetterDefOf"],
@@ -121,6 +149,8 @@
       "checks": ["TryExecuteWorker returns true only when the incident happened; the IncidentDef workerClass must name this class (incident-def)."]
     },
     "incident-def": {
+      "provides": "Storyteller category, target and letter.",
+      "must_implement": "Pair incident with the same prefix and incident slots. Choose trigger frequency.",
       "file": "def_incident.xml",
       "versions": ["1.6"],
       "xml": "def",
@@ -129,6 +159,8 @@
       "checks": ["workerClass must name the class from incident_worker.cs; category and targetTags must be real Defs."]
     },
     "translation-keyed": {
+      "provides": "Keyed language strings.",
+      "must_implement": "Use the correct language folder and preserve all placeholders.",
       "file": "lang_keyed.xml",
       "versions": ["1.6"],
       "xml": "language",
@@ -136,6 +168,8 @@
       "checks": ["Keys need the mod prefix and must match the C# Translate() calls; arguments are {0}, {1}…"]
     },
     "translation-definjected": {
+      "provides": "Def field translations.",
+      "must_implement": "Use a matching DefInjected folder and real field paths.",
       "file": "lang_definjected.xml",
       "versions": ["1.6"],
       "xml": "language",
@@ -143,6 +177,8 @@
       "checks": ["The folder is the Def class and the key is defName.field; check the defName and the field path against the Def."]
     },
     "mod-extension": {
+      "provides": "Extension class and null-safe accessor.",
+      "must_implement": "Attach via mod-extension-patch and call the accessor from gameplay.",
       "file": "def_mod_extension.cs",
       "versions": ["1.6"],
       "lookup": ["Verse.DefModExtension", "Verse.Def"],
@@ -150,6 +186,8 @@
       "checks": ["GetModExtension returns null when the Def has no extension; keep the fallback."]
     },
     "mod-extension-patch": {
+      "provides": "Extension registration on a target Def.",
+      "must_implement": "Pair mod-extension. Avoid registering the same extension twice.",
       "file": "patch_mod_extension.xml",
       "versions": ["1.6"],
       "xml": "patch",
@@ -158,6 +196,8 @@
       "checks": ["Class must name the extension class from def_mod_extension.cs with its namespace."]
     },
     "optional-content": {
+      "provides": "Package-gated Def.",
+      "must_implement": "Select the actual package ID. Guard references in dependent content as well.",
       "file": "def_may_require.xml",
       "versions": ["1.6"],
       "xml": "def",

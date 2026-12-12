@@ -1,12 +1,17 @@
 # Templates
 
-Templates are minimal fragments, not standalone loadable mods. Start a mod
+Templates are starter fragments for an existing mod. Start a mod
 with `rimkit new DIR --package author.mod [--csharp]`, then copy the closest
 fragment into it. `rimkit template TASK` prints the fragment with the
 lookups and checks it needs; `--set KEY=VALUE` renames its slots (for
 example `--set prefix=GlowLamps`). Inside a mod, C# templates use the lock
 that `rimkit build MODFOLDER` wrote; XML templates use the game's own
 ModsConfig.xml unless you pass `--mods-config`.
+
+Read `provides` for the supplied behavior, `must_implement` for remaining
+work and `adaptation_checks` for review. The MCP summary calls the latter
+`review`. Routing checks prerequisites. Compile and test the adapted mod
+separately.
 
 | Task | File | What it shows |
 |---|---|---|
@@ -17,7 +22,7 @@ ModsConfig.xml unless you pass `--mods-config`.
 | `mod-settings` | `mod_settings.cs` | `Mod` + `ModSettings` window |
 | `hediff-comp` | `hediff_comp.cs` | `HediffComp` + `HediffCompProperties` |
 | `hediff` | `def_hediff.xml` | `HediffDef` with stages and a vanilla comp |
-| `job-driver` | `job_driver.cs` | `JobDriver` + `WorkGiver_Scanner` |
+| `job-driver` | `job_driver.cs` | one pending request per eligible building, scanner and driver |
 | `job-defs` | `def_job_workgiver.xml` | `JobDef` + `WorkGiverDef` for the driver |
 | `incident` | `incident_worker.cs` | `IncidentWorker`: when it may fire, what it does, a letter |
 | `incident-def` | `def_incident.xml` | `IncidentDef` for the worker |
@@ -25,7 +30,7 @@ ModsConfig.xml unless you pass `--mods-config`.
 | `mod-extension-patch` | `patch_mod_extension.xml` | `PatchOperationAddModExtension` |
 | `melee-weapon` | `def_melee_weapon.xml` | craftable `ThingDef` with a parent |
 | `optional-content` | `def_may_require.xml` | `MayRequire` on a Def and on a list item |
-| `patch-replace` | `patch_replace.xml` | `PatchOperationReplace` |
+| `patch-replace` | `patch_replace.xml` | replace a raw value and override a child field without editing siblings |
 | `patch-add-if-missing` | `patch_add_if_missing.xml` | `PatchOperationConditional` |
 | `patch-optional-mod` | `patch_optional_mod.xml` | `PatchOperationFindMod` |
 | `translation-keyed` | `lang_keyed.xml` | `Languages/*/Keyed` strings for C# |
@@ -44,13 +49,38 @@ rimkit check --profile /path/to/ModsConfig.xml patch templates/patch_optional_mo
 named mod or DLC. The translation templates have no Def schema; only their
 XML is checked. Static checks do not prove in-game loading or behavior.
 
-Status: the original templates were checked against a local 1.6
-installation. `hediff_comp.cs`, `def_hediff.xml`, `job_driver.cs`,
-`def_job_workgiver.xml`, `def_mod_extension.cs`, `patch_mod_extension.xml`,
-`def_may_require.xml`, the translation templates, `incident_worker.cs`,
-`def_incident.xml` and `logic-test/` have not been compiled or loaded in the
-game yet: check them with `rimkit check` on an installation
-before relying on them.
+## A job that runs once per request
+
+Use the same adaptations for both fragments.
+
+```sh
+rimkit template job-driver --set prefix=Demo --set job=Service
+rimkit template job-defs --set prefix=Demo --set job=Service
+```
+
+Add `<li Class="Demo.CompProperties_Service"/>` to the intended building's
+`comps`. A building starts with no work pending. Call `Request()` on its
+`Demo.CompService` from your own event or schedule. Multiple requests
+coalesce. The scanner checks eligibility and whether a pawn can reserve
+the building. The driver attempts the reservation, rechecks the target
+and waits. Put the real work effect before `Complete()` in the final toil.
+Leave the request pending if the effect fails or work is interrupted.
+Test with competing pawns and a save/reload during work.
+
+For a periodic task, persist the next deadline on the building as well.
+Advance it only after successful completion. The example supplies no
+schedule. Its wait duration only controls how long the pawn spends working.
+
+## Scope of XML changes
+
+`patch-replace` expects a raw MarketValue under Steel's statBases. It
+checks whether stackLimit is present on that child before inheritance,
+then replaces or adds it there. Verify the effective target and a sibling
+after adapting. `patch-optional-mod` checks for existing Beauty before
+adding it and expects raw statBases on the selected child.
+
+The current examples still need verification against the installed 1.6
+assemblies, the selected mod profile and in-game behavior.
 
 ## Checks for pure C# logic
 

@@ -140,6 +140,7 @@ def route(task, version, references=None, config=None, settings=()):
         "schema": 1, "task": key, "template": str(path),
         "game_version": version, "target_framework": build_profile["target_framework"],
         "dependencies": dependencies, "required_checks": commands, "adaptation_checks": template["checks"],
+        "provides": template["provides"], "must_implement": template["must_implement"],
         "adaptable": list(template["adapt"]), "content": content,
     }
 
