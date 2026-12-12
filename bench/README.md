@@ -103,3 +103,12 @@ Archived results predate this change, so historical totals should not be treated
 as directly comparable to a fresh run. The architecture benchmark uses separate
 worktrees and compares baseline with grounded editing; `game: null` means no
 in-game acceptance was run.
+
+The offline smoke run also checks which scanner callback contains each
+action, including an expression-bodied method. Its MCP session repeats
+the same lookup with incremental text enabled and records `trace_bytes`
+and `repeat_bytes`. These counts exclude structured content and the prompt.
+A smaller repeat measures text savings only. To assess understanding, give
+the model a trace and a later changed row. Check the current condition,
+the distinction between checking and making a reservation, and whether
+the answer separates source evidence from observed gameplay.

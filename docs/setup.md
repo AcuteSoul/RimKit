@@ -169,3 +169,21 @@ it.
 For local examples, use the active profile and installed local Mods; add the
 Workshop root and source-package `Source/` folders (`rimkit find --context PACKAGE`) explicitly when needed. Generated
 Indexes and reports belong under `$RIMKIT_SCRATCH`.
+
+## Session notes
+
+Run `rimkit note --source Source/Work.cs "35 CanReserve checks the target"`
+inside a mod. The source path is relative to the shell's working directory
+and must resolve inside that mod. The notebook stores its mod-relative path
+and SHA-256. Plain `rimkit note "open question"` still works.
+
+At startup `rimcode` reads the nearest mod's notebook. For `rimcode patch`
+it uses the resolved target mod. It creates a temporary instruction file
+for OpenCode and removes it when the launcher exits. Preview it with
+`rimkit notes --brief` or change the preview size with `--limit BYTES`.
+The newest entries fit first, up to 1600 UTF-8 bytes by default.
+
+A changed or missing file gives `STALE`. Untracked notes say `unverified`.
+An unchanged source hash says nothing about dependencies, load order or
+gameplay. Reread relevant files before relying on old observations.
+The full notebook remains available through `rimkit notes`.

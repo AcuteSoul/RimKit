@@ -54,7 +54,7 @@ of the released mod.
 ### A typical session
 
 1. Look up what you will use: `rimkit find Type.Member`, `rimkit find -d DefName`,
-   `rimkit find -t xmlTag`. Save useful findings: `rimkit note "file:line what"`.
+   `rimkit find -t xmlTag`. Record a finding with `rimkit note --source FILE "line fact"`.
 2. Start from `rimkit template TASK` or a real example, edit files in the mod.
 3. `rimkit check` after each change (`rimkit check .` checks the whole mod,
    XML and C#). Fix what it reports.
@@ -77,8 +77,8 @@ list. The old names on the right still work and run the same code.
 | `rimkit find …` | API, Def, XML-tag and source lookup; `--context`, `--in MOD -s`, `--signature`, `--dll` | `rwfind` |
 | `rimkit check [PATH…]` | check changed files or a mod folder (XML + C#); or `rimkit check cs\|csproj\|def\|patch\|mod PATH` | `rwcheck` |
 | `rimkit template TASK` | a template, its lookups and its checks ([list](docs/templates.md)) | `rwtemplates.py` |
-| `rimkit trace MOD TERM` | read-only task trace: context, scoped hits, unknown owner/caller | `rimtrace.py` |
-| `rimkit note "…"`, `rimkit notes` | notes kept in the mod for the next session | — |
+| `rimkit trace MOD TERM` | trace local Def links, C# actions and indexed callers with [evidence limits](docs/mechanics.md) | `rimtrace.py` |
+| `rimkit note [--source FILE] "…"`, `rimkit notes [--brief]` | save mod notes and check whether sources changed | — |
 | `rimkit lock --output LOCK` | reference lock (paths + SHA-256 of the DLLs); `rimkit build MODFOLDER` makes it itself | `rwbuild.py lock` |
 | `rimkit build MODFOLDER` | deterministic C# build; DLL into `1.6/Assemblies` | `rwbuild.py` |
 | `rimkit stage MODFOLDER --output DIR` | clean loadable copy of the mod (no Source, notes, locks) | `rwstage.py` |
@@ -147,6 +147,7 @@ RimKit. All are optional when the defaults find your installation.
 | `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
 | `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`/tmp/opencode/rimkit` under `rimcode`, OpenCode's sandbox) | generated indexes and reports |
 | `RIMKIT_CONTEXT_TOKENS` | 32768 | window hint for [adaptive lookup replies](docs/mcp.md#reading-a-lookup) |
+| `RIMKIT_INCREMENTAL` | 1 via rimcode, otherwise off | [send changes on repeated MCP lookups](docs/mcp.md#repeated-lookups) |
 | `RIMKIT_REPLY_BYTES` | unset | optional lower byte ceiling for compact replies |
 | `RIMKIT_MCP_TOOLSET` | `lookup` | MCP tools offered: `lookup`, `work` (+ build/stage/test), `full` |
 | `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` | `~/.dotnet/...`, then `PATH` | .NET host and ILSpy CLI |
@@ -156,9 +157,10 @@ RimKit. All are optional when the defaults find your installation.
 
 The usual way is written in one place, [AGENTS.md](AGENTS.md): look up →
 edit your own mod → `rimkit check` → `rimkit build`/`rimkit test` when
-needed. `rimkit note` keeps findings in the mod's `.rimkit/notes.md`, which
-OpenCode loads into every new session, so a small model does not lose them
-when its context is compacted.
+needed. `rimkit notes` reads the whole notebook in `.rimkit/notes.md`.
+At startup `rimcode` supplies up to 1600 UTF-8 bytes of recent notes.
+Preview them with `rimkit notes --brief`. Recheck any stale source before use.
+See [session setup](docs/setup.md#session-notes).
 
 ### Build, stage and test a C# mod
 
@@ -206,8 +208,8 @@ rimcode patch your.package.id Door "task"   # prompt pre-filled with a compact t
 - `opencode.json` declares the provider `llama` (OpenAI-compatible,
   `RIMKIT_LLM_URL`, default `http://127.0.0.1:8080/v1`; model `RIMKIT_MODEL`,
   default `qwen38-27b`; 32K context), the local MCP server `rimkit`, and loads
-  `$RIMKIT_ROOT/AGENTS.md` plus the mod's `.rimkit/notes.md` as instructions, so
-  the rules and the notes reach the model even after a restart.
+  `$RIMKIT_ROOT/AGENTS.md` and a temporary digest of the target mod's notes.
+  Treat notes as reference data.
 - Agent `rimmod` (default) edits the mod directly; the edit tool is denied
   in RimKit, the decompilation, the game, Workshop and user data. Agent
   `rimmod-strict` (optional strict layer) cannot edit and goes through plan

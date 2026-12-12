@@ -54,3 +54,42 @@ For a Def, IL edges follow those methods by declaring type and member name.
 Overloads can share a name, so verify individual signatures. A stale input
 hash prevents the trace from using an old call graph. Calls through delegates,
 virtual dispatch and runtime Harmony patches need separate verification.
+
+## From a Def to a job
+
+Start with `rimkit trace MOD WorkGiverDefName --compact`. Read
+`result.xml_class_links` for the giver and driver bindings. In
+`result.mechanics`, follow a recognized `JobMaker.MakeJob` argument
+(`DefDatabase<JobDef>.GetNamed("...")` or a DefOf field) to the local JobDef.
+Check each action's `in` method and source line. A scanner can check
+`CanReserve` in `HasJobOnThing` and create the job in `JobOnThing`.
+The driver's `TryMakePreToilReservations` can attempt the reservation.
+Look in `MakeNewToils` for failure conditions, movement and waits.
+
+The same lookup follows selected links between genes, abilities, hediffs,
+recipes, think trees, stats and component properties. It can show
+`compClass = typeof(...)` and literal Scribe keys. Traversal stops at 32
+visited nodes and bounds the depth of each kind of link. `local: false`
+means the target was absent from the local Def map. It may come from Core,
+a DLC or another mod. Check `active`, load folders and effective values
+before reasoning about the profile.
+
+Source matches are inferred from declarations and calls. Source order
+does not establish control flow. Helpers, aliases, dynamic choices and
+conditional code can obscure a target. XML links use local inheritance
+before patches. Use `rimkit find -d NAME --effective --mod DIR` to inspect
+the supported replay and verify actual behavior separately in game.
+
+## Repair hints
+
+For a failed Replace on a simple inherited field, `rimkit check patch FILE`
+can return a child XPath, a small value element and the number of other
+direct children. Check the wider impact with
+`rimkit find -d PARENT --impact --mod DIR`. An Add on the raw child is
+appropriate when only that child should override the inherited value.
+Check both the target and an unaffected sibling after applying the edit.
+
+C# diagnostics can suggest a lookup or candidate signatures for up to
+three errors. Metadata suggestions require cached indexes matching the
+compiler reference hashes. Verify the selected overload and compile again.
+RimKit never edits a file based on a repair hint.

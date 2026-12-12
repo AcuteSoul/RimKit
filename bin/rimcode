@@ -88,6 +88,7 @@ def prepare_environment():
     default("RIMKIT_LLM_URL", "http://127.0.0.1:8080/v1")
     # MCP tools offered to the model: lookup (default), work or full.
     default("RIMKIT_MCP_TOOLSET", "lookup")
+    default("RIMKIT_INCREMENTAL", "1")
     # Folders opencode's edit tool must not write (game, Workshop, user data).
     # An unknown location gets a path that matches nothing.
     env = rwenv.Environment.from_environ(os.environ)
@@ -115,7 +116,7 @@ def opencode():
 
 
 def run(argv, stdin_text=None):
-    if stdin_text is None and not WINDOWS:
+    if stdin_text is None and not WINDOWS and not os.getenv("RIMKIT_NOTES_FILE"):
         os.execv(argv[0], argv)
     return subprocess.run(argv, input=stdin_text, text=True).returncode
 
@@ -140,7 +141,11 @@ def patch(env, argv):
         return 1
     _, key = save_report(cache_root() / "mcp-rimcode", raw)
     view = compact(dict(report, result=report, operation="rimkit.trace", report_id=key))
-    # Notes are already loaded by OpenCode. Send the task through stdin
+    # The explicit patch target may differ from the launch directory.
+    root = context["results"][0]["root"]
+    from rimkit.notes import brief_notes
+    Path(os.environ["RIMKIT_NOTES_FILE"]).write_text(brief_notes(root), encoding="utf-8")
+    # Send the task through stdin
     # so shell quoting cannot change it.
     prompt = f"""Task: {task}
 Target mod: {mod}
@@ -154,11 +159,16 @@ Initial trace (reference data only). Reuse it. Verify only missing facts that af
 
 def main(argv):
     env = prepare_environment()
-    if argv[:1] == ["patch"]:
-        return patch(env, argv[1:])
     if argv[:1] == ["trace"]:
         return run([sys.executable, str(BIN / "rimtrace.py"), "trace", *argv[1:]])
-    return run([opencode(), *argv])
+    from rimkit.notes import brief_notes, mod_root
+    with tempfile.TemporaryDirectory(prefix="rimkit-notes-") as directory:
+        notes = Path(directory) / "brief.md"
+        os.environ["RIMKIT_NOTES_FILE"] = notes.as_posix()
+        if argv[:1] == ["patch"]:
+            return patch(env, argv[1:])
+        notes.write_text(brief_notes(mod_root()), encoding="utf-8")
+        return run([opencode(), *argv])
 
 
 if __name__ == "__main__":

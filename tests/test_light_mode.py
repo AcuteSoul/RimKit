@@ -99,7 +99,7 @@ class ClientExampleTests(unittest.TestCase):
 
     def test_opencode_config(self):
         config = json.loads((ROOT / "oc-home/opencode/opencode.json").read_text())
-        self.assertIn(".rimkit/notes.md", config["instructions"])
+        self.assertIn("{env:RIMKIT_NOTES_FILE}", config["instructions"])
         self.assertEqual(config["mcp"]["rimkit"]["environment"]["RIMKIT_MCP_TOOLSET"], "{env:RIMKIT_MCP_TOOLSET}")
         edit = config["permission"]["edit"]
         for name in ("RIMKIT_ROOT", "RIMKIT_DECOMP", "RIMKIT_PROTECT_GAME",
@@ -176,6 +176,14 @@ class NotesTests(unittest.TestCase):
         self.assertEqual(notes.count("stackLimit"), 1)
         self.assertIn("BaseItem", self.rimkit("notes").stdout)
         self.assertEqual((self.mod / ".rimkit/.gitignore").read_text(), "*\n")
+        source = self.mod / "Patches/One.xml"
+        source.write_text("<Patch/>")
+        self.assertEqual(self.rimkit("note", "--source", "One.xml", "empty patch").returncode, 0)
+        self.assertIn("[source unchanged: Patches/One.xml]", self.rimkit("notes", "--brief").stdout)
+        source.write_text("<Patch>changed</Patch>")
+        brief = self.rimkit("notes", "--brief", "--limit", "60").stdout
+        self.assertIn("[STALE: Patches/One.xml]", brief)
+        self.assertLessEqual(len(brief.encode()), 60)
         self.rimkit("notes", "--clear")
         self.assertFalse((self.mod / ".rimkit/notes.md").exists())
 

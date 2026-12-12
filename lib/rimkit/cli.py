@@ -101,6 +101,17 @@ def print_trace(row, status, warnings):
             print(f"  {cls['qualified']} [{owner['status']}] {Path(cls['file']).name}:{cls['line']}")
             for cb in cls["callbacks"][:5]:
                 print(f"    {cb['member']} at line {cb['line']}")
+    for step in row.get("mechanics", [])[:10]:
+        path = Path(step["file"]).name
+        if "actions" in step:
+            for signal in step["actions"][:8]:
+                arg = signal.get("job") or signal.get("target") or signal.get("key") or ""
+                member = "." + signal["in"] if "in" in signal else ""
+                print(f"  {step['from']}{member} -> {signal['action']} {arg} [{step['status']}] {path}:{signal['line']}")
+        else:
+            amount = " = " + step["value"] if "value" in step else ""
+            print(f"  {step['from']} -> {step['field']} -> {step['to']}{amount} "
+                  f"[{step['status']}] {path}:{step['line']}")
     edges = row.get("il_edges", [])
     for edge in sorted(edges, key=lambda e: e["direction"] != "incoming")[:5]:
         print(f"  {edge['from']} -> {edge['to']} [STATIC_IL]")

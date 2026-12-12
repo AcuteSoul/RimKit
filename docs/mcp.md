@@ -99,6 +99,28 @@ Clients may separately retain the CLI envelope in `structuredContent`. Above
   redirect `rimkit evidence ID --full` to a file. The ID is the SHA-256 of
   the cached bytes. A producer may itself have capped its search.
 
+### Repeated lookups
+
+`rimcode` sets `RIMKIT_INCREMENTAL=1`. Set it to `0` for independent replies.
+Standalone MCP servers opt in with `1`. Each call runs the tool again.
+One server keeps the 24 most recent compact views keyed by tool and arguments.
+Only the text response can be incremental. The structured response and raw
+evidence still describe the current call, subject to their own size limits.
+
+- With no baseline, a changed success/status, or a smaller independent view,
+  read the answer normally. Use `full_view: true` to restore context after
+  compaction. This still respects the byte cap.
+- `delta: unchanged` reuses the previous view, including its warnings.
+  Zero returned rows here means nothing had to be resent.
+- For `delta: changed`, match `based_on` to the prior report ID. Replace
+  supplied fields inside `result`, drop keys in `removed` and replace each
+  zero-based row in `replace_at`. For example, `mechanics.1` replaces the
+  second group, including its actions. Use the new warnings and unknowns.
+  A newer source observation supersedes the older one even when gameplay
+  remains unverified.
+- `report_changed` means the underlying report changed without a visible
+  result change. Inspect the new evidence ID for hidden details.
+
 ### Actions
 
 Build, stage, test, accept, plan, dry-run, apply, rollback and receipt tools

@@ -10,12 +10,12 @@
   },
   "model": "llama/{env:RIMKIT_MODEL}",
   "default_agent": "rimmod",
-  "instructions": ["{env:RIMKIT_ROOT}/AGENTS.md", ".rimkit/notes.md"],
+  "instructions": ["{env:RIMKIT_ROOT}/AGENTS.md", "{env:RIMKIT_NOTES_FILE}"],
   "mcp": {
     "rimkit": {
       "type": "local",
       "command": ["{env:RIMKIT_PYTHON}", "{env:RIMKIT_ROOT}/bin/rimkit-mcp"],
-      "environment": { "RIMKIT_MCP_TOOLSET": "{env:RIMKIT_MCP_TOOLSET}" },
+      "environment": { "RIMKIT_INCREMENTAL": "{env:RIMKIT_INCREMENTAL}", "RIMKIT_MCP_TOOLSET": "{env:RIMKIT_MCP_TOOLSET}" },
       "enabled": true
     }
   },

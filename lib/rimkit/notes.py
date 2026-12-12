@@ -1,8 +1,7 @@
 """Small helpers that save a small model steps: a notebook and a file checker.
 
-  rimkit note "text"         append a line to MOD/.rimkit/notes.md (a fact with
-                             file:line, or an open question)
-  rimkit notes [--clear]     print the notes (or delete them)
+  rimkit note [--source FILE] "text"   append a fact or open question to MOD/.rimkit/notes.md
+  rimkit notes [--brief | --clear]     read recent notes, print all or clear
   rimkit check [PATH ...]    run the matching rimkit check for each path: Patch XML ->
                              patch, Defs XML -> def, .cs -> cs of its whole project
                              folder, mod folder -> mod plus its C# projects,
@@ -10,8 +9,7 @@
                              files Git reports as changed under the current folder.
 
 MOD is the nearest folder upwards with About/About.xml, else the current
-folder. rimcode's OpenCode config loads .rimkit/notes.md as an instruction
-file, so notes survive a compacted context or a new session.
+folder. rimcode supplies a bounded digest of .rimkit/notes.md at startup.
 """
 
 import argparse
@@ -22,11 +20,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-from rimkit.report import FAILURE_STATUSES, emit, envelope
+from rimkit.report import FAILURE_STATUSES, emit, envelope, file_hash
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
 NOTES = Path(".rimkit") / "notes.md"
 HEADER = "# Notes (rimkit note)\n\n"
+SOURCE_MARKER = re.compile(r"^(.*) \[source: (.+); sha256=([0-9a-f]{64})\]$")
 
 
 def mod_root(start=None):
@@ -40,15 +39,29 @@ def notes_file():
 
 def cmd_note(args):
     text = " ".join(args.text).strip()
-    if not text or "\n" in text:
+    if not text or len(text.splitlines()) != 1:
         raise ValueError("a note is one non-empty line")
     path = notes_file()
     path.parent.mkdir(exist_ok=True)
-    (path.parent / ".gitignore").write_text("*\n", encoding="utf-8")
+    ignore = path.parent / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="utf-8")
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    if f"- {text}" not in lines:
+    rendered = text
+    if args.source:
+        root = mod_root().resolve()
+        source = Path(args.source).expanduser().resolve()
+        try:
+            relative = source.relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError("--source must be a file inside the mod")
+        if not source.is_file():
+            raise ValueError("--source must be an existing file inside the mod")
+        fingerprint = file_hash(source)
+        rendered += f" [source: {relative}; sha256={fingerprint}]"
+    if f"- {rendered}" not in lines:
         with path.open("a", encoding="utf-8") as stream:
-            stream.write(("" if lines else HEADER) + f"- {text}\n")
+            stream.write(("" if lines else HEADER) + f"- {rendered}\n")
     print(f"noted in {path}")
     return 0
 
@@ -59,8 +72,58 @@ def cmd_notes(args):
         path.unlink(missing_ok=True)
         print(f"cleared {path}")
         return 0
+    if args.brief:
+        print(brief_notes(mod_root(), limit=args.limit), end="")
+        return 0
     print(path.read_text(encoding="utf-8").rstrip() if path.is_file() else f"no notes in {path}")
     return 0
+
+
+def brief_notes(root, limit=1600):
+    """Return recent notebook lines, annotating proof-backed notes when stale.
+
+    The result is UTF-8 byte bounded. Legacy/freeform notes remain intact and
+    are labeled unverified because they carry no source fingerprint.
+    """
+    root = Path(root).resolve()
+    path = root / NOTES
+    if not path.is_file():
+        return ""
+    if limit <= 0:
+        return ""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    chosen, fingerprints, seen = [], {}, set()
+    remaining = limit
+    for line in reversed(lines):
+        if not line.strip() or line.startswith("#"):
+            continue
+        match = SOURCE_MARKER.match(line[2:]) if line.startswith("- ") else None
+        if match:
+            text, source_name, expected = match.groups()
+            if (source_name, text) in seen:
+                continue
+            seen.add((source_name, text))
+            if source_name not in fingerprints:
+                try:
+                    source = (root / source_name).resolve()
+                    source.relative_to(root)
+                    if not source.is_file():
+                        raise ValueError("not a file")
+                    fingerprints[source_name] = file_hash(source)
+                except (ValueError, OSError, RuntimeError):
+                    fingerprints[source_name] = None
+            state = "source unchanged" if fingerprints[source_name] == expected else "STALE"
+            line = f"- [{state}: {source_name}] {text}"
+        else:
+            line = "- [unverified] " + line.removeprefix("- ")
+        size = len(line.encode()) + 1
+        if size > remaining:
+            if remaining >= 5:
+                chosen.append(line.encode()[:remaining-4].decode("utf-8", "ignore") + "...")
+            break
+        chosen.append(line)
+        remaining -= size
+    return "".join(line + "\n" for line in reversed(chosen))
 
 
 def check_argv(path):
@@ -150,7 +213,12 @@ def run_one(path, extra, argv=None):
     problems = [] if ok else ([w for w in report.get("warnings", [])
                                if w and not re.fullmatch(r"\d+ problem\(s\)", w)]
                               or [report.get("error") or report.get("status", "failed")])
-    return {"path": str(path), "ok": ok, "status": report.get("status"), "command": ["rwcheck", *argv],
+    errors = [d for d in report.get("diagnostics", []) if d.get("severity") == "error"]
+    if errors:
+        problems = [f"{d['file']}:{d.get('line') or '?'} {d['code']} {d['message']}" for d in errors]
+    repair = report.get("repair") or (errors[0].get("repair") if errors else None)
+    return {"path": str(path), "ok": ok, "status": report.get("status"),
+            **({"repair": repair} if repair else {}), "command": ["rwcheck", *argv],
             "unknowns": report.get("unknowns", []), "warnings": report.get("warnings", []),
             "evidence_levels": report.get("evidence_levels", {}),
             "problems": problems[:5], "evidence": report.get("evidence", [])}
@@ -204,6 +272,8 @@ def cmd_check(args):
         mark = "ok  " if r["ok"] and r["status"] != "skipped" else ("skip" if r["ok"] else "FAIL")
         detail = f": {r['problems'][0]}" if r["problems"] else ""
         print(f"{mark} {r['path']}{detail}")
+        if r.get("repair"):
+            print("     Review " + json.dumps(r["repair"], ensure_ascii=False))
         for note in r.get("unknowns", [])[:2]:
             print(f"     unchecked: {note}")
     print(f"next: fix {failed[0]['path']} and run rimkit check again" if failed else
@@ -217,9 +287,13 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     note = sub.add_parser("note", help="append a line to .rimkit/notes.md")
+    note.add_argument("--source", help="fingerprint an existing file inside the mod")
     note.add_argument("text", nargs="+")
     notes = sub.add_parser("notes", help="print the notes")
-    notes.add_argument("--clear", action="store_true")
+    mode = notes.add_mutually_exclusive_group()
+    mode.add_argument("--clear", action="store_true")
+    mode.add_argument("--brief", action="store_true", help="print bounded recent notes with stale source labels")
+    notes.add_argument("--limit", type=int, default=1600, help="maximum UTF-8 bytes for --brief")
     check = sub.add_parser("check", help="run the matching rimkit check for each path")
     check.add_argument("paths", nargs="*")
     check.add_argument("--with-source", action="append", default=[], metavar="PKG")

@@ -213,6 +213,12 @@ found count and returned count, and set the envelope's `truncated` flag.
 `rimtrace` retains its context and scoped lookup reports, checked paths and
 evidence IDs. Lexical matches are leads. Owner, caller, exact API and proposed
 file remain `UNKNOWN` when the trace cannot establish them.
+`results[0].mechanics` groups typed XML references and inferred C# actions
+by origin. An action can carry an enclosing callback in `in`. XML patch
+failures and individual compiler diagnostics can include a `repair` hint.
+These additions do not change verification levels or exit codes.
+[Incremental MCP text](mcp.md#repeated-lookups) is a presentation option
+and does not change the stored CLI report.
 
 ## Assemble a receipt
 

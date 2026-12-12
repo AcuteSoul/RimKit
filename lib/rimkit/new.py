@@ -90,7 +90,7 @@ RimWorld {version} mod. Shared rules: `$RIMKIT_ROOT/AGENTS.md`.
 
 - XML Defs: `{version}/Defs/`, patches: `{version}/Patches/`.{csharp}
 - Check the finished change: `rimkit check` (changed files) or `rimkit check .` (whole mod, C# included).
-- Keep only lasting facts: `rimkit note "file:line what it shows"`.
+- Recheck stale notes. Record lasting facts with `rimkit note --source FILE "line fact"`.
 """
 
 CSHARP_LINE = """

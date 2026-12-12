@@ -53,11 +53,20 @@ def _smoke_cases():
         body = """namespace Demo {
 class A : Building { public void Tick() { ExposeData(); } }
 class B : Building { public void ExposeData() {} }
+class G : WorkGiver_Scanner {
+    bool HasJobOnThing() => pawn.CanReserve(t);
+    Job JobOnThing() { /* Reserve(t); */ return JobMaker.MakeJob(JobDefOf.Bench, t); }
+}
 }"""
+        classes = list(source_classes(body, signals=True))
         members = {cls["qualified"]: [cb["member"] for cb in cls["callbacks"]]
-                   for cls in source_classes(body)}
+                   for cls in classes}
+        members["actions"] = [[step.get("in"), step["action"], step.get("job")]
+                              for cls in classes for step in cls["steps"]]
         actual = {"lookup": any("Read(int id)" in x[1] for x in hits), **members}
-        expected = {"lookup": True, "Demo.A": ["Tick"], "Demo.B": ["ExposeData"]}
+        expected = {"lookup": True, "Demo.A": ["Tick"], "Demo.B": ["ExposeData"],
+                    "Demo.G": ["HasJobOnThing", "JobOnThing"],
+                    "actions": [["HasJobOnThing", "CanReserve", None], ["JobOnThing", "JobMaker.MakeJob", "Bench"]]}
         return {"expected": expected, "actual": actual, "ok": actual == expected}
 
     def profile_case():
@@ -96,7 +105,7 @@ class B : Building { public void ExposeData() {} }
             f"<ThingDef><defName>Demo_{n}</defName></ThingDef>" for n in range(30)) + "\n</Defs>")
         config = game / "ModsConfig.xml"
         config.write_text("<ModsConfigData><version>1.6</version><activeMods><li>bench.example</li></activeMods></ModsConfigData>")
-        env.update(RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
+        env.update(RIMKIT_INCREMENTAL="1", RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
                    RIMWORLD_GAME=str(game), RIMWORLD_MODSCONFIG=str(config),
                    RIMWORLD_WORKSHOP=str(game / "Empty"), RIMKIT_INDEX_FILE=str(game / "absent"))
         requests = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}},
@@ -104,6 +113,7 @@ class B : Building { public void ExposeData() {} }
                     {"jsonrpc":"2.0","id":2,"method":"tools/list"},
                     {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
                         "name":"rimkit.trace","arguments":{"mod":"bench.example","term":"Demo_"}}}]
+        requests.append(dict(requests[-1], id=4))
         start = time.perf_counter()
         proc = subprocess.run([sys.executable, str(ROOT / "bin/rimkit-mcp")], input="".join(json.dumps(x)+"\n" for x in requests),
                               capture_output=True, text=True, timeout=15, env=env)
@@ -111,12 +121,14 @@ class B : Building { public void ExposeData() {} }
         rows = [json.loads(line) for line in proc.stdout.splitlines()]
         tools = rows[1]["result"]["tools"]
         text = rows[2]["result"]["content"][0]["text"]
+        repeat = rows[3]["result"]["content"][0]["text"]
         trace = json.loads(text)
         from rimkit.evidence import select
         cached = next(Path(cache.name).glob(f"rimkit/mcp/mcp-*/{trace['report_id']}.json")).read_bytes()
         cache.cleanup()
         trace_size = len(text.encode())
-        trace_ok = (trace_size <= 3900 and trace.get("available") == 30 and trace.get("returned") == 3
+        trace_ok = (len(repeat.encode()) < trace_size and json.loads(repeat).get("delta") == "unchanged"
+                    and trace_size <= 3900 and trace.get("available") == 30 and trace.get("returned") == 3
                     and trace.get("truncated") and trace["report_id"] == hashlib.sha256(cached).hexdigest()
                     and trace["status"] == "unchecked" and trace["result"]["active"]
                     and "Demo_" in text and "Demo_" in select(cached, "scoped.results.3.text"))
@@ -124,7 +136,7 @@ class B : Building { public void ExposeData() {} }
         model_size = sum(len(json.dumps({k:t[k] for k in ("name","description","inputSchema")}, ensure_ascii=False).encode()) for t in tools)
         ok = bool(trace_ok) and proc.returncode == 0 and len(tools) == 11 and size < 15*1024 and model_size < 8*1024
         return {"expected": {"tool_count":11,"schema_bytes_below":8192,"listing_bytes_below":15360},
-                "actual": {"trace_bytes":trace_size,"tool_count":len(tools),"schema_bytes":model_size,"listing_bytes":size}, "ok":ok,
+                "actual": {"trace_bytes":trace_size,"repeat_bytes":len(repeat.encode()),"tool_count":len(tools),"schema_bytes":model_size,"listing_bytes":size}, "ok":ok,
                 "elapsed_ms":round(elapsed,3)}
 
     cases = [

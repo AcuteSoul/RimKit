@@ -18,7 +18,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rwenv  # noqa: E402  (stdlib-only helper next to this file)
 from rimkit.evidence import cache_root, save_report  # noqa: E402
-from rimkit.compact import compact, safe_json  # noqa: E402
+from rimkit.compact import SessionViews, compact, safe_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
@@ -83,8 +83,8 @@ DESCRIPTIONS = {
     "rimkit.find_def": "Real Def XML for a defName or abstract Name (Core, DLCs, source packages; mod limits it to one mod).",
     "rimkit.find_signature": "Exact DLL signatures including private overloads. Use the fully qualified type from find_type.",
     "rimkit.decompile_member": "Bounded decompiled C# of one member of a type in a DLL.",
-    "rimkit.trace": "Start here for mod behavior. unchecked can include useful hits. INFERRED is a lead, STATIC_IL is a call site only.",
-    "rimkit.check": "rwcheck a file: cs compiles against the game DLLs, def checks fields on the Def class, patch checks XPath matches, mod checks About/LoadFolders.",
+    "rimkit.trace": "Trace Def → class → actions. unchecked can include useful hits. INFERRED and STATIC_IL do not prove execution.",
+    "rimkit.check": "Check C# against DLLs, Def fields, raw patch XPath or mod folders. Review repair hints before editing.",
     "rimkit.inspect_patch_effect": "Replay a patch file over the profile's Defs and show which nodes change.",
     "rimkit.read_log": "Group errors in a Player.log with a category and the next step.",
     "rimkit.list_templates": "Verified templates for a task and the lookups/checks they need.",
@@ -181,6 +181,8 @@ def validate_schema(value, spec, label="arguments"):
             raise ValueError(f"{label} must be a bounded array")
         for index, item in enumerate(value):
             validate_schema(item, spec.get("items", {}), f"{label}[{index}]")
+    if spec.get("type") == "boolean" and type(value) is not bool:
+        raise ValueError(f"{label} must be a boolean")
     if spec.get("type") == "integer" and (type(value) is not int or
                                            value < spec.get("minimum", -2**63) or value > spec.get("maximum", 2**63-1)):
         raise ValueError(f"{label} must be a bounded integer")
@@ -197,6 +199,13 @@ PATH = {"type": "string", "minLength": 1, "maxLength": 4096,
         "description": "Existing path under an approved RimKit/game/cache root; traversal and symlink escape are rejected."}
 
 def tool_schema(name):
+    result = input_schema(name)
+    if name in LOOKUP and os.environ.get("RIMKIT_INCREMENTAL") == "1":
+        result["properties"]["full_view"] = {"type": "boolean"}
+    return result
+
+
+def input_schema(name):
     if name == "rimkit.check_release":
         return schema({"package": PATH, "manifest": PATH, "previous": PATH}, ("package",))
     if name == "rimkit.get_context":
@@ -326,6 +335,7 @@ def descriptors():
 
 class Server:
     def __init__(self):
+        self.views = SessionViews() if os.environ.get("RIMKIT_INCREMENTAL") == "1" else None
         self.session = "mcp-" + uuid.uuid4().hex
         cache = cache_root()
         cache.mkdir(parents=True, exist_ok=True)
@@ -721,7 +731,10 @@ def main():
                 result = server.command(name, arguments)
             cap = arguments.get("max_bytes") if name == "rimkit.trace" and isinstance(arguments, dict) else None
             view = server.compact(name, result, cap if type(cap) is int and 1200 <= cap <= 16384 else None)
-            text = safe_json({k: v for k, v in view.items() if k != "source_report"})
+            visible = view
+            if server.views and name in LOOKUP and isinstance(arguments, dict):
+                visible = server.views.update(arguments, view)
+            text = safe_json({k: v for k, v in visible.items() if k != "source_report"})
             if len(safe_json(result).encode()) > MAX_BYTES:
                 result = dict(view, truncated=True)
             elif view is not result:

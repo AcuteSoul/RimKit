@@ -386,7 +386,7 @@ def resolve_inheritance(tree):
 TOP_STEP = re.compile(r"^/?/?(?:Defs/)?([A-Za-z_][\w.]*)")
 
 
-def inherited_hint(tree, xpath):
+def inherited_hint(tree, xpath, *, replacing=True):
     """Message when XPATH matches only after ParentName inheritance, else None.
 
     Only Defs with the XPath's first element name (or all, if that cannot be
@@ -428,7 +428,9 @@ def inherited_hint(tree, xpath):
     parent, (top_tag, steps) = next(iter(owners.items()))
     target = f'Defs/{top_tag}[@Name="{parent}"]' + "".join(f"/{s}" for s in steps)
     others = [name for name in owners if name != parent]
+    advice = ("for one child use PatchOperationAdd on the raw child with the named field inside value. "
+              if replacing and len(steps) == 1 and len(nodes) == 1 else "")
     return (f"after ParentName inheritance it matches {len(nodes)} node(s) inherited from "
             f"{parent!r}{' (also ' + ', '.join(map(repr, others)) + ')' if others else ''}; "
-            f"for one child use PatchOperationAdd on the raw child with the named field inside value. "
+            f"{advice}"
             f"Only patch the parent ({target}) if all affected children should change")

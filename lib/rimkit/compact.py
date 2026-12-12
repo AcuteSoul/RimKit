@@ -34,7 +34,7 @@ def compact(payload, *, max_bytes=None):
     trace = payload["operation"] == "rimkit.trace"
     rows = report.get("results", [])
     record = rows[0] if trace and rows else {}
-    linked = any(record.get(k) for k in ("xml_class_links", "il_edges")) or (
+    linked = any(record.get(k) for k in ("xml_class_links", "il_edges", "mechanics")) or (
         record.get("possible_owner", {}).get("status") == "INFERRED")
     budget = reply_limit(payload["operation"], linked=linked, max_bytes=max_bytes)
     small = budget <= 2600
@@ -108,11 +108,11 @@ def compact(payload, *, max_bytes=None):
                 for r in snippets[:count]]
     if "evidence_levels" in report:
         brief["verified"] = [k for k, passed in report["evidence_levels"].items() if passed]
-    for key in ("schema_source", "lookup", "error"):
+    for key in ("repair", "schema_source", "lookup", "error", "output_tail"):
         if report.get(key):
             include(key, report[key])
     for key in ("warnings", "unknowns"):
-        if payload.get(key):
+        if payload.get(key) and not (key == "warnings" and payload[key] == [report.get("error")]):
             out[key] = []
             for item in payload[key][:(2 if small else 6 if detailed else 4)]:
                 out[key].append(clip(str(item), 135 if small else 240))
@@ -151,13 +151,30 @@ def compact(payload, *, max_bytes=None):
         if links:
             links = sorted(links, key=lambda row: "class" not in row)
             include("xml_class_links", links[:1])
+        mechanics = record.get("mechanics", [])
+        if mechanics:
+            # Show causal leads before scalar modifiers. Put each class's
+            # actions together so their file path is paid for just once.
+            def order(step):
+                actions = step.get("actions", ())
+                if any(a.get("job") or a.get("target") for a in actions):
+                    return 0
+                return 1 if actions else 2
+            include("mechanics", sorted(mechanics, key=order))
         owner = record.get("possible_owner", {})
         if owner.get("status") == "INFERRED" and owner.get("value"):
             samples = owner["value"]
+            if mechanics:
+                samples = [{key: value for key, value in sample.items() if key not in ("type", "review")}
+                           for sample in samples]
             count = 1 if small else 6 if detailed else 2
             if len(samples) > count:
                 out["truncated"] = True
-            include("possible_owner", dict(owner, value=samples[:count]))
+            while count and samples:
+                include("possible_owner", dict(owner, value=samples[:count]))
+                if "possible_owner" in brief:
+                    break
+                count = min(count - 1, len(samples) - 1)
         for key in ("caller", "exact_api"):
             value = record.get(key)
             if value and value.get("status") != "UNKNOWN":
@@ -172,7 +189,12 @@ def compact(payload, *, max_bytes=None):
     else:
         for key in ("diagnostics", "alternatives", "unchecked_operations", "hotspots",
                     "patch_history", "suggestions", "output", "levels"):
-            if report.get(key):
+            if key == "patch_history" and report.get("repair") and not payload["ok"]:
+                # The repair already describes the rejected operation.
+                if report.get(key):
+                    out["truncated"] = True
+                continue
+            if report.get(key) and not (key == "diagnostics" and report[key] == rows):
                 include(key, report[key])
     for row in rows[1:]:
         if not append_hit(row):
@@ -180,3 +202,55 @@ def compact(payload, *, max_bytes=None):
     if out["returned"] < out["available"]:
         out["truncated"] = True
     return out
+
+
+class SessionViews:
+    """Bounded, process-local memory of delivered text. Always run the producer first."""
+
+    def __init__(self):
+        self.recent = {}
+
+    def update(self, args, current):
+        # Exclude display options from the command itself, but never compare
+        # views made with different byte caps or across different tools.
+        key = (current["operation"], safe_json({k: v for k, v in args.items() if k != "full_view"}))
+        previous = self.recent.pop(key, None)
+        if current["status"] in {"tool_failure", "source_missing", "stale_index", "profile_missing"}:
+            return current
+        self.recent[key] = current
+        if len(self.recent) > 24:
+            del self.recent[next(iter(self.recent))]
+        if args.get("full_view") or previous is None:
+            return current
+        if any(previous[k] != current[k] for k in ("ok", "status", "command_exit_code")):
+            return current
+
+        old, new = previous["result"], current["result"]
+        if previous == current:
+            # Repeated warnings and uncertainty are not claims of success.
+            delta = {k: current[k] for k in ("operation", "ok", "status", "command_exit_code",
+                                             "report_id", "available")}
+            delta.update(delta="unchanged", truncated=True, returned=0, result={"results": []})
+        else:
+            changed = {k: v for k, v in new.items() if k not in old or old[k] != v}
+            removed = sorted(old.keys() - new.keys())
+            # Only replace specific rows when their positions are stable.
+            # Added or removed items require a replacement of the whole list.
+            replace_at = {}
+            for key, items in list(changed.items()):
+                prior = old.get(key)
+                if isinstance(items, list) and isinstance(prior, list) and len(items) == len(prior):
+                    changes = {f"{key}.{i}": item for i, item in enumerate(items) if item != prior[i]}
+                    if 0 < len(changes) < len(items):
+                        replace_at.update(changes)
+                        del changed[key]
+            # Each changed reply carries the current warnings and unknowns.
+            delta = dict(current, delta="changed", based_on=previous["report_id"],
+                         result=changed, removed=removed, truncated=True,
+                         returned=len(changed.get("results", [])))
+            if replace_at:
+                delta["replace_at"] = replace_at
+                delta["returned"] += sum(k.startswith("results.") for k in replace_at)
+            elif not changed and not removed:
+                delta["delta"] = "report_changed"
+        return delta if len(safe_json(delta).encode()) < len(safe_json(current).encode()) else current

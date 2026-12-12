@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,13 +28,11 @@ def lookup(operation, *args):
         return error(operation, "tool_failure", f"rimkit find {' '.join(args)}: {exc}")
 
 
-def xml_class_links(context, term, issues):
+def local_defs(context, issues):
     """Trace declarations through local raw XML. Profile patches are separate."""
-    from rimkit.defschema import Inheritance
-    from rimkit.effective import _ancestor_names
     rows = context.get("results", [])
     if not rows:
-        return []
+        return etree.Element("Defs"), {}, {}
     root = Path(rows[0]["root"])
     paths = {}
     for scope in rows[0].get("load_folders", ["."]):
@@ -43,7 +42,7 @@ def xml_class_links(context, term, issues):
                 paths.setdefault(path.relative_to(folder), path)
     tree = etree.Element("Defs")
     sources = {}
-    targets = []
+    definitions = {}
     for path in paths.values():
         try:
             doc = etree.parse(str(path), etree.XMLParser(resolve_entities=False, no_network=True))
@@ -56,76 +55,141 @@ def xml_class_links(context, term, issues):
         for node in list(doc.getroot()):
             if not isinstance(node.tag, str):
                 continue
-            match = (node.findtext("defName") or "").strip() == term
-            if node.get("Name") or match:
+            name = (node.findtext("defName") or "").strip()
+            if node.get("Name") or name:
                 sources[node] = str(path)
                 tree.append(node)
-            if match:
-                targets.append(node)
-    if len(targets) > 1:
-        issues.append(f"multiple local Defs named {term}; inspect candidates before choosing an owner")
-    inheritance = Inheritance(tree)
+            if name:
+                definitions.setdefault((node.tag, name), []).append(node)
+    return tree, sources, definitions
+
+
+def declarations(node, name, tree, sources, inheritance, issues):
+    from rimkit.effective import _ancestor_names
+    from rimkit.flow import xml_steps
     links = []
     fields = {"class", "thingClass", "workerClass", "driverClass", "jobDriverClass",
-              "hediffClass", "compClass", "giverClass", "recipeWorkerClass"}
-    for node in targets:
-        common = {"defName": term, "def_type": node.tag}
-        links.append(dict(common, file=sources[node], line=node.find("defName").sourceline, status="exact_xml"))
-        try:
-            _ancestor_names(tree, node)
-            resolved = inheritance.get(node)
-        except (ValueError, RecursionError) as exc:
-            issues.append(f"local inheritance unresolved: {exc}")
-            resolved = node
-        for child in resolved.iter():
-            if child.tag in fields and (child.text or "").strip():
-                field, cls = child.tag, child.text.strip()
-            elif child.get("Class"):
-                field, cls = ("/@Class" if child is resolved else child.tag + "/@Class"), child.get("Class")
-            else:
-                continue
-            parent = inheritance.origin.get(child)
-            source = inheritance.named[parent] if parent else node
-            # Merged nodes can retain a parent line number after an override.
-            # Locate the actual declaration in its original source document.
-            original = next((el for el in source.iter() if el.tag == child.tag and
-                             (el.get("Class") == cls if field.endswith("@Class")
-                              else (el.text or "").strip() == cls)), None)
-            links.append(dict(common, xml_field=field, **{"class": cls},
-                              file=sources[source], line=original.sourceline if original is not None else None,
-                              status="inherited_xml" if parent else "exact_xml",
-                              **({"inherited_from": parent} if parent else {})))
-    return links
+              "hediffClass", "compClass", "giverClass", "recipeWorkerClass", "geneClass", "abilityClass", "verbClass", "jobClass"}
+    common = {"defName": name, "def_type": node.tag}
+    links.append(dict(common, file=sources[node], line=node.find("defName").sourceline, status="exact_xml"))
+    try:
+        _ancestor_names(tree, node)
+        resolved = inheritance.get(node)
+    except (ValueError, RecursionError) as exc:
+        issues.append(f"local inheritance unresolved: {exc}")
+        resolved = node
+    for child in resolved.iter():
+        if child.tag in fields and (child.text or "").strip():
+            field, cls = child.tag, child.text.strip()
+        elif child.get("Class"):
+            field, cls = ("/@Class" if child is resolved else child.tag + "/@Class"), child.get("Class")
+        else:
+            continue
+        parent = inheritance.origin.get(child)
+        source = inheritance.named[parent] if parent else node
+        # Merged nodes can retain a parent line number after an override.
+        # Locate the actual declaration in its original source document.
+        original = next((el for el in source.iter() if el.tag == child.tag and
+                         (el.get("Class") == cls if field.endswith("@Class")
+                          else (el.text or "").strip() == cls)), None)
+        links.append(dict(common, xml_field=field, **{"class": cls},
+                          file=sources[source], line=original.sourceline if original is not None else None,
+                          status="inherited_xml" if parent else "exact_xml",
+                          **({"inherited_from": parent} if parent else {})))
+    return links, list(xml_steps(resolved, name, inheritance, sources, node))
 
 
-def source_bindings(context, links, term, issues):
-    """A C# declaration is a lead. Never join two namespaces by short name."""
+def trace_flow(context, term, issues):
+    """Expand only typed local dependencies, never arbitrary XML string matches."""
+    from rimkit.defschema import Inheritance
     from rimkit.mechanics import source_classes, files
-    wanted = {link["class"].split(",")[0].strip() for link in links if "class" in link}
-    if not links:
-        wanted.update((term, term.rpartition(".")[0]))
-    wanted.discard("")
-    candidates = []
+    tree, sources, definitions = local_defs(context, issues)
+    inheritance = Inheritance(tree)
     roots = context["results"][0].get("sources", []) if context["results"] else []
-    short = {n.split(".")[-1] for n in wanted}
-    if not short:
-        return []
-    for path in sorted({p for root in roots for p in files(Path(root), {".cs"})}):
+    paths = sorted({p for root in roots for p in files(Path(root), {".cs"})})
+    classes, pending, visited = {}, [], set()
+    links, bindings, steps = [], [], []
+    selected = [key for key in definitions if key[1] == term]
+    for key in selected:
+        pending.append(("def", key, 0))
+    if not selected:
+        pending.append(("class", term, 0))
+        if "." in term:
+            pending.append(("class", term.rpartition(".")[0], 0))
+
+    # Cheap prefilter for large mods. Parse only files declaring a reachable
+    # class, even when a driver lives in a separate file from its giver.
+    candidates_by_type, parsed = {}, set()
+    for path in paths:
         try:
             body = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             issues.append(f"source unavailable: {path.name}")
             continue
-        if not any(n in body for n in short):
+        for short in set(re.findall(r"\bclass\s+(\w+)", body)):
+            candidates_by_type.setdefault(short, []).append((path, body))
+
+    def candidates(name):
+        short = name.split(".")[-1]
+        for path, body in candidates_by_type.get(short, ()):
+            if path in parsed:
+                continue
+            parsed.add(path)
+            for cls in source_classes(body, signals=True):
+                classes.setdefault(cls["type"], []).append(dict(cls, file=str(path)))
+        return [row for row in classes.get(short, ()) if name in (short, row["qualified"])]
+
+    # Def -> giver -> JobDef -> driver, or Def -> props -> comp.
+    while pending and len(visited) < 32:
+        kind, key, depth = pending.pop(0)
+        if (kind, key) in visited:
             continue
-        for cls in source_classes(body):
-            if cls["qualified"] in wanted or cls["type"] in wanted:
-                if cls["base"] or links:
-                    candidates.append(dict(cls, file=str(path)))
-    for name in wanted:
-        if len({c["qualified"] for c in candidates if c["type"] == name}) > 1:
-            issues.append(f"ambiguous short type {name}; use a namespace-qualified class")
-    return candidates
+        visited.add((kind, key))
+        if kind == "def":
+            nodes = definitions.get(key, [])
+            if len(nodes) > 1:
+                issues.append(f"multiple local Defs named {key[0]}/{key[1]}; cannot follow unique owner")
+                continue
+            if not nodes:
+                continue
+            rows, refs = declarations(nodes[0], key[1], tree, sources, inheritance, issues)
+            links.extend(rows)
+            for row in rows:
+                if row.get("class"):
+                    pending.append(("class", row["class"].split(",")[0].strip(), depth + 1))
+            for ref in refs:
+                target = tuple(ref["to"].split("/", 1))
+                ref["local"] = target in definitions
+                steps.append(ref)
+                if ref["local"] and depth < 2:
+                    pending.append(("def", target, depth + 1))
+        else:
+            matches = candidates(key)
+            if len({c["qualified"] for c in matches}) > 1:
+                issues.append(f"ambiguous short type {key}; use a namespace-qualified class")
+                continue
+            for cls in matches:
+                if not cls["base"] and not selected:
+                    continue
+                binding = {k: v for k, v in cls.items() if k != "steps"}
+                if binding in bindings:
+                    continue
+                bindings.append(binding)
+                signals = cls["steps"]
+                if signals:
+                    steps.append({"from": cls["qualified"], "status": "INFERRED",
+                                  "file": cls["file"], "actions": signals})
+                for signal in signals:
+                    if signal.get("job"):
+                        target = ("JobDef", signal["job"])
+                        signal["local"] = target in definitions
+                        if depth < 3 and signal["local"]:
+                            pending.append(("def", target, depth + 1))
+                    if signal.get("target") and depth < 3:
+                        pending.append(("class", signal["target"], depth + 1))
+    if pending:
+        issues.append("mechanics traversal capped at 32 nodes; narrow the trace")
+    return links, bindings, steps
 
 
 def call_edges(context, term, links, bindings, issues):
@@ -199,8 +263,7 @@ def main():
     # Keep both kinds of evidence visible in the first three compact hits.
     examples = cs_examples[:1] + xml_examples[:1] + cs_examples[1:3] + xml_examples[1:3]
     unknowns = []
-    links = xml_class_links(context, term, unknowns)
-    bindings = source_bindings(context, links, term, unknowns)
+    links, bindings, steps = trace_flow(context, term, unknowns)
     edges = call_edges(context, term, links, bindings, unknowns)
     callers = list(dict.fromkeys(edge["from"] for edge in edges if edge["direction"] == "incoming"))
     if links:
@@ -223,6 +286,7 @@ def main():
                                                             if row["status"] == "exact_xml"]}} if links else {}),
         **({"caller": {"status": "STATIC_IL", "value": callers}} if callers else {}),
         **({"possible_owner": {"status": "INFERRED", "value": bindings}} if bindings else {}),
+        "mechanics": steps,
         "il_edges": edges,
         "xml_class_links": links,
         "nearest_example": examples,

@@ -12,7 +12,19 @@ from rimkit.report import emit, envelope, error
 
 LIFECYCLE = {
     "JobDriver": ("TryMakePreToilReservations", "MakeNewToils"),
-    "WorkGiver": ("HasJobOnThing", "JobOnThing", "PotentialWorkThingsGlobal"),
+    "WorkGiver": ("ShouldSkip", "NonScanJob", "HasJobOnThing", "JobOnThing", "PotentialWorkThingsGlobal"),
+    "WorkGiver_Scanner": ("ShouldSkip", "PotentialWorkThingsGlobal", "HasJobOnThing",
+                          "HasJobOnCell", "JobOnThing", "JobOnCell"),
+    "ThinkNode_JobGiver": ("TryGiveJob",),
+    "ThinkNode_Conditional": ("Satisfied",),
+    "StatWorker": ("GetValueUnfinalized", "FinalizeValue", "ShouldShowFor"),
+    "StatPart": ("TransformValue", "ExplanationPart"),
+    "Gene": ("PostAdd", "PostRemove", "Tick", "ExposeData"),
+    "Ability": ("Activate", "AbilityTick", "ExposeData"),
+    "CompAbilityEffect": ("Apply", "Valid", "CanApplyOn"),
+    "HediffWithComps": ("PostAdd", "Tick", "PostRemoved", "ExposeData"),
+    "HediffCompProperties": (),
+    "CompProperties": (),
     "HediffComp": ("CompPostTick", "CompExposeData", "CompShouldRemove"),
     "ThingWithComps": ("SpawnSetup", "Tick", "ExposeData", "PostMake"),
     "Building": ("SpawnSetup", "Tick", "ExposeData", "DeSpawn"),
@@ -28,10 +40,10 @@ LIFECYCLE = {
 
 _DECL = re.compile(r"\bclass\s+(\w+)\s*(?:<[^>{}]+>)?\s*(?::\s*([^{};]+))?\s*\{")
 _NAMESPACE = re.compile(r"\bnamespace\s+([\w.]+)\s*([;{])")
-_MEMBER = re.compile(r"\b[\w.<>,?\[\]]+\s+(\w+)\s*\([^;{}]*\)\s*(?:;|\{|=>)")
+_MEMBER = re.compile(r"\b[\w.<>,?\[\]]+\s+(\w+)\s*\([^;{}]*?\)\s*(?:;|\{|=>)")
 
 
-def source_classes(body):
+def source_classes(body, *, signals=False):
     """Match class-level declarations only. Offsets refer to the unmasked source."""
     code = _TOKENS.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), body)
     stack, ends = [], {}
@@ -50,7 +62,7 @@ def source_classes(body):
         base = re.split(r"[,<\s]", (decl[2] or "").strip())[0].split(".")[-1]
         qualified = ".".join([ns for a, b, ns in namespaces if a <= decl.start() < b] + [name])
         review = LIFECYCLE.get(base, ())
-        callbacks = []
+        callbacks, scopes = [], []
         # Skip method bodies, properties and nested types in one jump.
         pos = decl.end()
         while review and pos < end:
@@ -58,9 +70,19 @@ def source_classes(body):
             stop = end if brace < 0 else brace + 1
             for member in _MEMBER.finditer(code, pos, stop):
                 if member[1] in review and not member[0].startswith(("new ", "return ")):
+                    if signals:
+                        opening = member.end() - 1
+                        if code[opening] == "{":
+                            scopes.append((opening, ends.get(opening, opening), member[1]))
+                        elif code[opening] == ">":
+                            scopes.append((opening, code.find(";", opening, end), member[1]))
                     callbacks.append({"member": member[1], "line": code.count("\n", 0, member.start(1)) + 1})
             pos = ends.get(brace, end) + 1
-        yield {"type": name, "qualified": qualified, "base": base,
+        extra = {}
+        if signals:
+            from rimkit.flow import source_steps
+            extra["steps"] = source_steps(body, code, decl.end(), end, scopes)
+        yield {"type": name, "qualified": qualified, "base": base, **extra,
                "line": code.count("\n", 0, decl.start()) + 1,
                "review": list(review), "callbacks": callbacks}
 

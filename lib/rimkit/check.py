@@ -26,6 +26,7 @@ import contextlib
 from collections import ChainMap, defaultdict
 from dataclasses import dataclass
 import io
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -74,10 +75,14 @@ class CheckFailure(ValueError):
         self.code = code
 
 
-def fail(msg, status="invalid_input", code=1):
+def fail(msg, status="invalid_input", code=1, repair=None):
     if json_output:
-        raise CheckFailure(msg, status, code)
+        failure = CheckFailure(msg, status, code)
+        failure.repair = repair
+        raise failure
     print("FAIL " + msg)
+    if repair:
+        print("Review " + json.dumps(repair, ensure_ascii=False))
     sys.exit(code)
 
 
@@ -107,6 +112,13 @@ def report_build(proc, success, inputs, source_paths=None, dll_hashes=None, hint
         diagnostics.append(dict(severity=severity, code=code, file=origin,
                                 line=int(line_number) if line_number else None,
                                 column=int(column) if column else None, message=message))
+    if proc.returncode and diagnostics:
+        from rimkit.diagnostics import compiler_advice
+        try:
+            compiler_advice(diagnostics, dll_hashes or {})
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            # Malformed optional metadata must never hide the compiler error.
+            compiler_advice(diagnostics, {})
     if json_output:
         passed = []
         if proc.returncode == 0:
@@ -145,6 +157,8 @@ def report_build(proc, success, inputs, source_paths=None, dll_hashes=None, hint
                 if d["column"] is not None:
                     where += f':{d["column"]}'
             print(f'{where} {d["code"]} {d["message"]}')
+            if d.get("repair"):
+                print("Review " + json.dumps(d["repair"], ensure_ascii=False))
         if not diagnostics:
             print(output[-1000:])
         print("FAIL build failed")
@@ -733,9 +747,12 @@ def apply_static(operation, data, visit, select, replacements):
         matched = bool(nodes)
         if kind != "Conditional":
             if not matched:
-                hint = rwschema.inherited_hint(tree, xpath)
-                raise ValueError(f"XPath matches nothing in raw Defs: {xpath}"
-                                 + (f"; {hint}" if hint else ""))
+                hint = rwschema.inherited_hint(tree, xpath, replacing=kind == "Replace")
+                from rimkit.diagnostics import patch_advice
+                failure = ValueError(f"XPath matches nothing in raw Defs: {xpath}"
+                                     + (f"; {hint}" if hint else ""))
+                failure.repair = patch_advice(tree, operation, xpath, hint)
+                raise failure
             if kind != "Test":
                 mutate_static(kind, operation, nodes, replacements)
             return
@@ -822,7 +839,9 @@ def check_operation(operation, data, history, source):
         issue = exc
         if str(exc).startswith("line "):
             raise
-        raise type(exc)(f"line {operation.sourceline}: {exc}") from exc
+        located = type(exc)(f"line {operation.sourceline}: {exc}")
+        located.repair = getattr(exc, "repair", None)
+        raise located from exc
     finally:
         select(None)
         if state is not None:
@@ -884,7 +903,7 @@ def cmd_patch(args):
                     sys.exit(2)
                 if patch_history is not None and prior_unchecked:
                     fail(f"cannot verify input after incomplete profile replay: {exc}", "unchecked", 2)
-                fail(str(exc))
+                fail(str(exc), repair=getattr(exc, "repair", None))
         if candidate:
             break
         prior_unchecked = patch_history.uncertain
@@ -990,7 +1009,10 @@ def cmd_mod(args):
                             cmd_def([str(path)])
                 except CheckFailure as exc:
                     problem = capture.getvalue().strip().splitlines()
-                    errs.append(f"{os.path.relpath(path, d)}: {problem[0] if problem else exc}")
+                    detail = next((msg for msg in problem if not msg.startswith("warn ")), str(exc))
+                    if getattr(exc, "repair", None):
+                        detail += " Review " + json.dumps(exc.repair, ensure_ascii=False)
+                    errs.append(f"{os.path.relpath(path, d)}: {detail}")
                 except SystemExit as exc:
                     detail = capture.getvalue().strip().splitlines()
                     errs.append(f"{os.path.relpath(path, d)}: " + (detail[-1] if detail else "check failed"))
@@ -1010,6 +1032,8 @@ def json_static_check(command, args):
         payload = error(json_operation, exc.status, str(exc), exit_code=None, diagnostics=[],
                         error=str(exc))
         payload["warnings"].extend(output.getvalue().splitlines())
+        if getattr(exc, "repair", None):
+            payload["repair"] = exc.repair
         if command == "def":
             payload["unknowns"] = list(dict.fromkeys(def_unknowns))
             payload["schema_source"] = def_schema_source
