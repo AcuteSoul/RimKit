@@ -17,6 +17,7 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Acceptance evidence and packaged DLL provenance | `lib/rimkit/accept.py` | observed version, selected DLL, retained log, exact Pickle result and linked save/reload report |
 | Game-state observations | `acceptance/RuntimeProbe`, validated by `lib/rimkit/accept.py` | process version, actual mod order, map, advancing ticks and Def sample |
 | Player.log grouping and next steps | `lib/rimkit/log.py` | `rimkit log [LOG]`, `--show`, `--diff` |
+| Local field access, save bindings and mechanics review | `lib/rimkit/state.py`, `analysis/` | Roslyn in the selected SDK and hashed source snapshots |
 | Typed Def links and C# action sites | `lib/rimkit/trace.py`, `flow.py`, `mechanics.py` | [Mechanics](mechanics.md) |
 | Targeted XML and compiler feedback | `lib/rimkit/diagnostics.py`, `check.py` | raw Defs and cached compiler reference metadata |
 | Notes kept for the next session; matching check per changed file | `lib/rimkit/notes.py` (`rimkit note/notes/check`) | `.rimkit/notes.md`, `tests.test_light_mode` |

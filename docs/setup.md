@@ -11,7 +11,7 @@ generated indexes outside this repository.
 | Python ≥ 3.9 | every `rimkit` command | `graphlib` is used by `rimkit test`; tested with 3.13 |
 | `lxml` (Python) | `rimkit find`, `rimkit check`, `rimkit test`, `rimkit accept`, `rimplan.py`, `rimapply.py`, index | `pip install lxml`; only `rimkit-mcp` itself is stdlib-only |
 | ripgrep (`rg`) | `rimkit find -s`, `rimkit find --in`, `rimkit trace` | must be on `PATH` |
-| .NET SDK 8+ | `rimkit check cs/csproj`, `rimkit find --signature`, `rwpeindex.py`, `rimkit build` | found via `RIMKIT_DOTNET`, then `~/.dotnet/dotnet`, then `dotnet` on `PATH`; `rimkit build --dotnet` overrides |
+| .NET SDK 8+ | `rimkit state`, C# mechanics review, `rimkit check cs/csproj`, `rimkit find --signature`, `rwpeindex.py`, `rimkit build` | found via `RIMKIT_DOTNET`, then `~/.dotnet/dotnet`, then `dotnet` on `PATH`; `rimkit build --dotnet` overrides |
 | `ilspycmd` 8.2 | `rimkit find --dll`, decompiled snapshot | `RIMKIT_ILSPYCMD`, then `~/.dotnet/tools/ilspycmd`, then `PATH`; see [decompilation.md](decompilation.md) |
 | RimWorld 1.6 (+ DLC and mods as needed) | every game/profile lookup and check | external, never committed |
 | Pickle 1.6 runtime (`RimWorks.Pickle.dll`) | named scenarios in `rimkit test`/`rimkit accept` | optional |

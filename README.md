@@ -78,6 +78,8 @@ list. The old names on the right still work and run the same code.
 | `rimkit check [PATH…]` | check changed files or a mod folder (XML + C#); or `rimkit check cs\|csproj\|def\|patch\|mod PATH` | `rwcheck` |
 | `rimkit template TASK` | a template, its lookups and its checks ([list](docs/templates.md)) | `rwtemplates.py` |
 | `rimkit examples MECHANIC [--in DIR] [--uses ACTION]` | find [C# examples](docs/mechanics.md#find-source-examples) with callback and call sites | — |
+| `rimkit state MOD FIELD [--type TYPE]` | trace [field and property accesses](docs/mechanics.md#inspect-local-state), direct guards and Scribe keys | — |
+| `rimkit check mechanics MOD` | [review local risks](docs/mechanics.md#review-mechanics) in C# and XML without launching the game | — |
 | `rimkit trace MOD TERM` | trace local Def links, C# actions and indexed callers with [evidence limits](docs/mechanics.md) | `rimtrace.py` |
 | `rimkit note [--source FILE] "…"`, `rimkit notes [--brief]` | save mod notes and check whether sources changed | — |
 | `rimkit lock --output LOCK` | reference lock (paths + SHA-256 of the DLLs); `rimkit build MODFOLDER` makes it itself | `rwbuild.py lock` |
@@ -123,7 +125,7 @@ that the commands above do not need. It is offered only through the agent
 |---|---|
 | Python ≥ 3.9 with `lxml` | everything (`requirements.txt`; `rimkit-mcp` itself is stdlib-only) |
 | ripgrep (`rg`) | `rimkit find -s`, `rimkit find --in`, `rimkit trace` |
-| .NET SDK 8+ | `rimkit check cs`, `rimkit find --signature`, `rimkit build` |
+| .NET SDK 8+ | `rimkit state`, C# mechanics review, `rimkit check cs`, `rimkit find --signature`, `rimkit build` |
 | `ilspycmd` 8.2 | `rimkit decomp`, `rimkit find --dll` |
 | RimWorld 1.6 (+ DLC and mods as needed) | every profile lookup and game check |
 | Pickle 1.6 runtime | optional, named in-game scenarios |
@@ -243,7 +245,7 @@ See [docs/mcp.md](docs/mcp.md), [docs/mcp-tools.md](docs/mcp-tools.md),
 Generated files, game-derived data, local model state, reports, release
 manifests and build products stay outside Git, below `$RIMKIT_SCRATCH`
 (default `<system temp>/rimkit`, an MCP-allowed root) or
-`$XDG_CACHE_HOME/rimkit/`. `decomp/`, `bench/.runs/`, `metadata/bin|obj` and
+`$XDG_CACHE_HOME/rimkit/`. `decomp/`, `bench/.runs/`, `metadata/bin|obj`, `analysis/bin|obj` and
 OpenCode's `node_modules` are ignored.
 
 ## Documentation

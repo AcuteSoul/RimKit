@@ -14,7 +14,10 @@ rimkit bench report bench-results.json --format html --output bench-report.html
 rimkit bench compare before.json after.json --max-ratio 1.5
 ```
 
-CI runs only the deterministic smoke suite. MCP listing limits are 11 lookup
+CI runs `rimkit bench smoke --mechanics`. The extra case uses the installed
+.NET SDK 8+ Roslyn compiler on a temporary mod. It checks eight review
+signals alongside field shadowing, partial classes and save bindings.
+The default smoke command remains available without the SDK or game. MCP listing limits are 11 lookup
 tools, under 8 KiB for names/descriptions/schemas, and under 15 KiB for the full
 listing. The same call sequence checks that a 30-hit trace returns three examples, a report ID and at most 3900 UTF-8 bytes of model text. Timing is recorded for trend comparisons, not hard-gated in CI because
 shared runners are noisy.
@@ -44,7 +47,7 @@ or the installed game's full Def schema.
 
 ## Understanding compact replies
 
-`rimkit bench understand` gives a model one fixed, closed-book exercise with
+By default `rimkit bench understand` gives a model a fixed, closed-book exercise with
 synthetic RimWorld XML and compact trace/check excerpts. Its ten checks cover
 raw versus inherited fields, the two complete XML patches, sibling effects,
 class declaration, activation, evidence limits, truncation and a Harmony
@@ -76,6 +79,33 @@ the requested keys and JSON types. A model that writes `active` instead of
 `profile` loses that point even if the boolean is correct. The cases share one
 response and its elapsed time. The CI smoke run checks the XML grader and
 source callback extraction locally without calling any model.
+
+### Mechanics exercise
+
+Use `--scenario mechanics` for a separate ten-part exercise on shadowed
+fields, a cancelled job, successful completion, Scribe, tick dispatch and
+a shared XML parent. The answer must distinguish calls such as `Reserve`
+from the callbacks containing them. Only the exact requested JSON types
+and names receive credit.
+
+```sh
+rimkit bench understand --scenario mechanics --export task.txt
+rimkit bench understand --scenario mechanics --answers answer.json --output score.json
+```
+
+For a paired run, supply `--evidence-file FILE` on both export and grading,
+or when querying a configured model. Use observations from the same
+synthetic exercise. The file is included in the prompt, so review it
+before sending to a model endpoint. Keep the exercise and instructions
+constant and use separate fresh sessions. Reports record the evidence
+size and digest. `bench compare` rejects different exercises.
+
+[Three recorded Luna runs](results/luna-mechanics.json) used low reasoning
+effort and fresh sessions. Each scored 8/10. The baseline and first summary
+missed parameter shadowing and the sibling override. With explicit notes
+on both, those answers were correct but the model supplied the enclosing
+method names instead of the two calls. There was no net score improvement.
+The record includes exact answers, observations and prompt hashes.
 
 ### Luna pilot
 

@@ -14,9 +14,10 @@ COMMANDS = {
     "doctor": ("doctor", (), "what RimKit found and how to fix what is missing"),
     "decomp": ("decomp", (), "decompile the game DLL for rimkit find -s"),
     "env": ("env", (), "print a resolved path: rimkit env game|managed_dir|data|…"),
+    "state": ("state", (), "show field reads, writes and Scribe bindings: rimkit state MOD FIELD [--type TYPE]"),
     "examples": ("examples", (), "source examples by mechanic: rimkit examples jobs [--in DIR] [--uses Reserve]"),
     "find": ("find", (), "look up API and XML, or -d NAME --effective|--impact"),
-    "check": ("check", (), "check changed files, or: rimkit check cs|csproj|def|patch|mod FILE, conflicts, harmony|saves DIR"),
+    "check": ("check", (), "check changed files, or: rimkit check cs|csproj|def|patch|mod FILE, conflicts, harmony|saves|mechanics DIR"),
     "template": ("template", (), "a starter fragment and its checks: rimkit template TASK --version 1.6"),
     "trace": ("trace", ("trace",), "read-only trace of a term in a mod: rimkit trace MOD TERM [--compact|--json]"),
     "note": ("notes", ("note",), "save a fact for the next session: rimkit note \"file:line what\""),
@@ -73,8 +74,12 @@ def main(argv=None):
     module, front, _ = COMMANDS[name]
     if name == "find" and {"--effective", "--impact"} & set(rest):
         module = "effective"
-    if name == "check" and not CHECK_MODES & set(rest):
+    if name == "check":
         mode = next((arg for arg in rest if arg != "--json"), None)
+        if mode == "mechanics":
+            rest.remove(mode)
+            return run_module("state", rest, prog="rimkit check mechanics")
+    if name == "check" and not CHECK_MODES & set(rest):
         if mode in {"conflicts", "harmony", "saves"}:
             if rest[0] == "--json":
                 rest = [*rest[1:], "--json"]

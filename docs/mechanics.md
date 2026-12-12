@@ -132,3 +132,66 @@ C# diagnostics can suggest a lookup or candidate signatures for up to
 three errors. Metadata suggestions require cached indexes matching the
 compiler reference hashes. Verify the selected overload and compile again.
 RimKit never edits a file based on a repair hint.
+
+## Inspect local state
+
+```sh
+rimkit state ./MyMod pending
+rimkit state ./MyMod pending --type Demo.CompService --limit 12 --json
+rimkit state ./MyMod Pending
+```
+
+Supply a field or property name with the original capitalization. If several
+types declare the name, select a fully qualified owner with `--type`.
+The report identifies direct reads, writes, combined access such as `++`,
+`out` and `ref` uses, and conventional `Scribe_*.Look(ref field, key)`
+bindings. A constant key is shown when resolvable. A nearby `if` or
+`else` can explain a reset. This is a lexical guard, not a proof of
+reachability. Assignments to same-name parameters and locals within the
+owner are marked `excluded`. A property getter can read an underlying
+field. Query the property separately to see its callers.
+
+For C# analysis, RimKit builds its own helper in `analysis/` on first use
+with the Roslyn libraries bundled in .NET SDK 8+. It parses a snapshot
+without building the mod or loading its analyzers, assemblies or scripts.
+It treats files as one project using default preprocessor settings.
+Aliases through references, reflection, generation, project-specific
+symbols, indirect calls and missing dependencies can hide access sites.
+Unresolved same-name references and syntax errors make the report partial.
+
+## Review mechanics
+
+```sh
+rimkit check mechanics ./MyMod
+rimkit check mechanics author.mymod --json
+```
+
+This optional review leaves the standard `rimkit check` workflow unchanged.
+Each signal is a reason to inspect the named source location. In particular,
+a helper or an inherited implementation can supply behavior outside the
+matched body.
+
+| Signal | Trigger and follow-up |
+|---|---|
+| `travel_wait_only` | A simple driver only moves and waits. Locate the successful effect and check whether work can be issued again. |
+| `reservation_only` | The scanner returns only a reservation or reachability probe. Check other target filters and cancellation conditions. |
+| `ticker_mismatch` | An explicit local ThingDef ticker and the linked component callbacks appear inconsistent. Verify inherited dispatch and effective XML. |
+| `tick_add_hediff` | Direct AddHediff call at the start of a tick callback. Check repeat application, stacking and removal. |
+| `reused_save_key` | Repeated constant key in direct Scribe calls in the same save method. Check scope and compatibility with older saves. |
+| `stat_multiplier_label` | The only literal multiplier applied to a ref parameter differs from the only simple x-number explanation. Check the displayed value. |
+| `tick_collection_copy` | A tick method copies a recognized map collection. Review the actual frequency and whether a guard already limits it. |
+| `shared_parent_patch` | A direct replace or remove targets a named local parent with multiple descendants. Compare child overrides and effective values. |
+
+Both commands accept a source directory or installed package ID. A mod
+directory uses its local 1.6 folders with only its own package assumed
+active. Use an installed package ID to include profile-dependent folder
+selection. Standalone directories use their C# tree and local `Defs/` and
+`Patches/`. The XML checks do not replay patches or resolve external
+parents. Use `rimkit find -d NAME --effective --mod DIR` to investigate.
+
+`--limit` bounds returned sites (default 20, maximum 100). `--json`
+includes source hashes, evidence IDs, counts, warnings and limitations.
+Exit 0 means the selected member was found or the review raised no signals.
+Exit 1 includes ambiguous or missing input, incomplete analysis, SDK failure
+and findings needing review. Check `status` for the distinction. Invalid
+arguments exit 2. A clean static review cannot verify gameplay.

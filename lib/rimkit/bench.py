@@ -189,8 +189,76 @@ class Decoy : WorkGiver_Scanner {
     return cases
 
 
+def _mechanics_case():
+    """Exercise real source binding and XML links without any game assemblies."""
+    from rimkit.state import inspect
+    source = """namespace Demo;
+class Props : CompProperties { public Props() { compClass = typeof(Service); } }
+partial class Service : ThingComp {
+    bool pending;
+    public void Request() => pending = true;
+    void Debug(bool pending) { pending = false; }
+    public void CompTickRare() { /* pending = false; */ }
+    void PostExposeData() { Scribe_Values.Look(ref pending, "serviceDue", false); }
+}
+class Safe : ThingComp {
+    void CompTick() { if (Due()) pawn.health.AddHediff(h); }
+    void PostExposeData() { Scribe_Values.Look(ref a, "same"); }
+}
+class Driver : JobDriver {
+    IEnumerable<Toil> MakeNewToils() {
+        yield return Toils_Goto.GotoThing(Target);
+        yield return Toils_General.Wait(120).WithProgressBarToilDelay(Target);
+    }
+}
+class Scan : WorkGiver_Scanner { bool HasJobOnThing() => pawn.CanReserve(t); }
+class Effect : HediffComp { void CompPostTick() { pawn.health.AddHediff(h); } }
+class Cache : MapComponent { void MapComponentTick() { var x = map.mapPawns.AllPawnsSpawned.ToList(); } }
+class Bonus : StatPart {
+    void TransformValue(ref float value) { value *= 1.5f; }
+    string ExplanationPart() => "Gold: x1.1";
+}
+class Save : ThingComp { void PostExposeData() {
+    Scribe_Values.Look(ref a, "same"); Scribe_Values.Look(ref b, "same");
+} }
+"""
+    with tempfile.TemporaryDirectory(prefix="rimkit-mechanics-") as temp:
+        root = Path(temp)
+        for folder in ("Defs", "Patches"):
+            (root / folder).mkdir()
+        (root / "Work.cs").write_text(source, encoding="utf-8")
+        (root / "Other.cs").write_text(
+            "namespace Demo; partial class Service { void Finish() { if (pending) this.pending = false; } }",
+            encoding="utf-8")
+        (root / "Defs/A.xml").write_text("""<Defs>
+<ThingDef Name="P" Abstract="True"><stackLimit>20</stackLimit></ThingDef>
+<ThingDef ParentName="P"><defName>A</defName><tickerType>Normal</tickerType>
+<comps><li Class="Demo.Props"/></comps></ThingDef>
+<ThingDef ParentName="P"><defName>B</defName><stackLimit>50</stackLimit></ThingDef>
+</Defs>""", encoding="utf-8")
+        (root / "Patches/P.xml").write_text("""<Patch><Operation Class="PatchOperationReplace">
+<xpath>/Defs/ThingDef[@Name="P"]/stackLimit</xpath><value><stackLimit>40</stackLimit></value>
+</Operation></Patch>""", encoding="utf-8")
+        state = inspect(root, "pending")
+        review = inspect(root)
+    expected = {"excluded": 1, "writes": ["false", "true"], "reads": 1, "keys": ["serviceDue"],
+                "codes": sorted(["ticker_mismatch", "shared_parent_patch", "travel_wait_only",
+                                 "reservation_only", "reused_save_key", "tick_collection_copy",
+                                 "tick_add_hediff", "stat_multiplier_label"])}
+    actual = {"excluded": sum(r["kind"] == "excluded" for r in state["results"]),
+              "writes": sorted(r["value"] for r in state["results"] if r["kind"] == "write"),
+              "reads": sum(r["kind"] == "read" for r in state["results"]),
+              "keys": [r.get("value") for r in state["results"] if r["kind"] == "scribe"],
+              "codes": sorted(r["code"] for r in review["results"])}
+    return {"ok": actual == expected and state["ok"] and not review["warnings"], "expected": expected,
+            "actual": actual, "warnings": state["warnings"] + review["warnings"]}
+
+
+
 def smoke(args):
     cases = _smoke_cases()
+    if args.mechanics:
+        cases.append(_timed("mechanics_fixture", _mechanics_case, "mechanics"))
     report = {"schema":1,"kind":"smoke","created_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "python":sys.version.split()[0],"platform":sys.platform,"cases":cases,
               "summary":{"passed":sum(c["ok"] for c in cases),"total":len(cases),
@@ -333,6 +401,7 @@ def main(argv=None):
     from rimkit.understanding import register
     register(subs)
     p=subs.add_parser("smoke",aliases=["tools"],help="deterministic offline regression checks"); p.add_argument("--output",default="bench-results.json"); p.set_defaults(run=smoke)
+    p.add_argument("--mechanics", action="store_true", help="include the SDK-backed source/Def exercise")
     p=subs.add_parser("model",help="optional local semantic task"); p.add_argument("--model",required=True); p.add_argument("--url"); p.add_argument("--evidence-file",help="RimKit lookup evidence text included in prompts"); p.add_argument("--timeout",type=float,default=120); p.add_argument("--output",default="bench-model.json"); p.set_defaults(run=model)
     p=subs.add_parser("compare",help="compare two benchmark JSON files"); p.add_argument("before"); p.add_argument("after"); p.add_argument("--max-ratio",type=float,default=1.5); p.add_argument("--output",default="bench-compare.json"); p.set_defaults(run=compare)
     p=subs.add_parser("report",help="render JSON as JSON, Markdown, or HTML"); p.add_argument("input"); p.add_argument("--format",choices=("json","markdown","html"),default="markdown"); p.add_argument("--output",default="bench-report.md"); p.set_defaults(run=report)

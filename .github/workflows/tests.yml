@@ -28,7 +28,7 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
       - name: Offline benchmark smoke
-        run: python bin/rimkit bench smoke --output ${{ runner.temp }}/rimkit-bench.json
+        run: python bin/rimkit bench smoke --mechanics --output ${{ runner.temp }}/rimkit-bench.json
         env:
           PYTHONUTF8: "1"
           TMP: ${{ runner.temp }}

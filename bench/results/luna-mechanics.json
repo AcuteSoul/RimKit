@@ -1,0 +1,107 @@
+{
+  "model": "gpt-6-luna",
+  "reasoning_effort": "low",
+  "scenario": "mechanics",
+  "instructions_commit": "2f52728a56d6539afd76cd90512e42b0aa5d1bd1",
+  "runs": [
+    {
+      "variant": "baseline",
+      "prompt_sha256": "f161300d0297a3ec21841996c45c214b69d177fc10db648f26399cd857ff5da5",
+      "exercise_sha256": "db0b8a2c2ab3655f44dbeb8e61f9a9fb997cdc81751be943e660baa64923364d",
+      "extra_observations": "",
+      "answer": {
+        "pending": [
+          false,
+          false,
+          false
+        ],
+        "probe": "CanReserve",
+        "reserve": "Reserve",
+        "key": "serviceDue",
+        "period_proven": false,
+        "repeat_risk": true,
+        "ticker_review": true,
+        "runtime_proven": false,
+        "limits": [
+          40,
+          50
+        ],
+        "siblings": true
+      },
+      "failed": [
+        "pending",
+        "siblings"
+      ],
+      "summary": {
+        "passed": 8,
+        "total": 10
+      }
+    },
+    {
+      "variant": "first_summary",
+      "prompt_sha256": "3ee473825fca3e0f595b2e30335332dd14bc40abe25e9e0d81b4de0478a775c9",
+      "exercise_sha256": "db0b8a2c2ab3655f44dbeb8e61f9a9fb997cdc81751be943e660baa64923364d",
+      "extra_observations": "Owner Service\nSource/Example.cs:2  declaration  false\nSource/Example.cs:3  write Service.Request() true\nSource/Example.cs:5  write Service.Complete() false\nSource/Example.cs:6  scribe Service.PostExposeData() serviceDue\nDefs/Types.xml:5  Demo_Timer uses Normal, but Rare declares CompTickRare. Verify the effective ticker and dispatch. (see Source/Example.cs:8)\nPatches/P.xml:1  P has 2 local descendants including A, B. Check effective values and child overrides. (see Defs/Types.xml:2)\nEffective Def: <ThingDef> A\n  stackLimit = 40: inherited from P\nEffective Def: <ThingDef> B\n  stackLimit = 50: defined on B\n",
+      "answer": {
+        "pending": [
+          false,
+          false,
+          false
+        ],
+        "probe": "CanReserve",
+        "reserve": "Reserve",
+        "key": "serviceDue",
+        "period_proven": false,
+        "repeat_risk": true,
+        "ticker_review": true,
+        "runtime_proven": false,
+        "limits": [
+          40,
+          50
+        ],
+        "siblings": true
+      },
+      "failed": [
+        "pending",
+        "siblings"
+      ],
+      "summary": {
+        "passed": 8,
+        "total": 10
+      }
+    },
+    {
+      "variant": "explicit_shadow_and_override",
+      "prompt_sha256": "41ab75ca92b46f628949a31fad5399c78df21400b3f766f3e2cc17f88f778dc6",
+      "exercise_sha256": "db0b8a2c2ab3655f44dbeb8e61f9a9fb997cdc81751be943e660baa64923364d",
+      "extra_observations": "Owner Service\nSource/Example.cs:2  declaration false\nSource/Example.cs:3  write Service.Request() true\nSource/Example.cs:4  Service.Debug(bool) writes a same-name parameter. Service.pending is unchanged by this assignment.\nSource/Example.cs:5  write Service.Complete() false\nSource/Example.cs:6  scribe Service.PostExposeData() serviceDue\nDefs/Types.xml:5  Demo_Timer uses Normal, but Rare declares CompTickRare. Verify the effective ticker and dispatch. (see Source/Example.cs:8)\nPatches/P.xml:1  P has 2 local descendants. Local stackLimit override on B. Compare effective values before assuming all change. (see Defs/Types.xml:2)\nEffective Def: <ThingDef> A\n  stackLimit = 40: inherited from P\nEffective Def: <ThingDef> B\n  stackLimit = 50: defined on B\n",
+      "answer": {
+        "pending": [
+          true,
+          true,
+          false
+        ],
+        "probe": "HasJobOnThing",
+        "reserve": "TryMakePreToilReservations",
+        "key": "serviceDue",
+        "period_proven": false,
+        "repeat_risk": true,
+        "ticker_review": true,
+        "runtime_proven": false,
+        "limits": [
+          40,
+          50
+        ],
+        "siblings": false
+      },
+      "failed": [
+        "probe",
+        "reserve"
+      ],
+      "summary": {
+        "passed": 8,
+        "total": 10
+      }
+    }
+  ]
+}

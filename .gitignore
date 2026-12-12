@@ -3,6 +3,7 @@
 /docs/local/
 /bench/.runs/
 /.agent-scratch/
+/analysis/bin/
 /metadata/bin/
 /metadata/obj/
 /oc-home/opencode/node_modules/
