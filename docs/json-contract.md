@@ -160,6 +160,12 @@ roots. `source_missing` marks a missing corpus and `profile_missing` a
 missing or unusable selected profile. `-f` preserves the string array in
 `results` and provides the corresponding source evidence in `matches`.
 
+Parser version 4 keeps the same group IDs when searching a snapshot with
+`--grep TERM`. It searches each captured event. `count` counts matches,
+`total_count` counts all events in that group and `occurrence` identifies
+the first matching event. Inspect a specific event with `--show G1 --occurrence 2`.
+The 80-line event cap still applies. Filtered diffs compare matching counts.
+
 `rwlog` exposes `groups` as an alias of `results`, `input_hash` as an
 alias of `input_sha256`, `parser_version`, `snapshot_id` and
 `session_start_line`. The content-derived snapshot ID ties the parser output
@@ -313,7 +319,9 @@ prove inspected package bytes only; they do not prove runtime or publication.
 
 `bin/rimkit-mcp` negotiates MCP protocol `2025-11-25` (with the older local
 OpenCode-compatible versions accepted). For a normal tool response,
-`structuredContent` can include the original RimKit report under
+With `RIMKIT_STRUCTURED=compact`, lookup `structuredContent` is a current
+compact view even when text is a delta. This is the `rimcode` default.
+With the standalone server defaults, `structuredContent` can include the original RimKit report under
 `source_report`, plus `operation`, `status`, `ok`,
 `command_exit_code`, `evidence`, `unknowns`, `warnings`, `truncated`,
 `mutating`, and report hash/path fields. MCP `isError` is derived from the

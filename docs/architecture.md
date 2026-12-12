@@ -9,6 +9,10 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Deterministic C# build and compiler inputs | `lib/rimkit/build.py` | versioned reference lock, staging `manifest.json`, `tests.test_build_templates` |
 | Loadable 1.6 mod packaging | `lib/rimkit/stage.py` | source and output hashes, atomic publication, `rimkit check mod` |
 | Validate Defs and replay supported XML patches | `lib/rimkit/check.py` | `rimkit check def`, `rimkit check --json --history patch`, `rimkit check mod` |
+| Def queries, patch starters and resource checks | `queries.py` and `resources.py` use `effective.py` replay and `defschema.py` inheritance | `rimkit find -d NAME --field FIELD`, `rimkit blueprint`, `rimkit check resources` |
+| Load-order scenarios | `compatibility.py` builds in-memory `modprofile.Profile` variants | `rimkit check compatibility` |
+| Metadata, IL relations and migration reports | `metadata/`, `typeindex.py`, `peindex.py`, `index.py`, `relations.py` and `diff.py` | `rimkit find Type.Member --callers`, `rimkit diff mod OLD NEW` |
+| Read a game snapshot | `acceptance/RuntimeProbe` captures observations, `runtime.py` validates the file and compares scalars | `rimkit runtime FILE`, `--compare-runtime FILE` |
 | Select and adapt reusable templates | `lib/rimkit/template.py` and `templates/catalog.json` | routing report plus `rimkit find`/`rimkit check` commands |
 | Normalize paths and enforce workspace allowlists (optional strict layer) | `bin/rimallow.py` | policy schema, resolved paths, deny rules |
 | Validate typed and staged file-change plans (optional strict layer) | `bin/rimplan.py` | evidence IDs, 1.6 profile, XPath, ownership and check reports |

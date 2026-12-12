@@ -52,7 +52,9 @@ Expect seven passing checks and a call to `Reserve` in
 `JobDriver_Inspect.TryMakePreToilReservations`. With .NET SDK 8+,
 try `rimkit state templates pending`. It shows who sets and clears the
 request and the save key `inspectionPending`. These examples read the
-[starter code](templates/job_driver.cs).
+[starter code](templates/job_driver.cs). `rimkit explain reservations` also
+works as a reading guide. Without the game DLL its local metadata check
+reports `unchecked` and exits 1.
 
 **Start a mod** in a new directory beside RimKit, outside the game and
 Workshop. For an existing mod, go to the directory containing `About/`
@@ -102,6 +104,8 @@ of the released mod.
 | Question | From the root of your mod |
 |---|---|
 | Is the mod layout valid? | `rimkit check mod .` |
+| Where did one value come from? | `rimkit find -d Steel --field stackLimit --mod .` shows the declaring Def and related patches |
+| Can I draft an XML patch safely? | `rimkit blueprint Steel --patch --field stackLimit --mod .` prints a [starter](docs/effective.md#draft-xml) to review |
 | Which files did I change in this Git worktree? | `rimkit check` checks supported changes under the current directory |
 | Do XML and project source checks pass? | `rimkit check .` runs the deep mod check and checks C# folders with projects under `Source/` |
 | Did the patch select the intended nodes? | `rimkit check --json --history patch 1.6/Patches/MyPatch.xml` with a 1.6 profile, then [inspect inheritance](docs/effective.md) |
@@ -125,10 +129,18 @@ column lists older entry points for the underlying tools.
 | `rimkit decomp [--force]` | decompile `Assembly-CSharp.dll` into `decomp/` with its SHA-256 | — |
 | `rimkit env [KEY]` | print the resolved game, Workshop, data and scratch paths | `rwenv.py` |
 | `rimkit find …` | API, Def, XML-tag and source lookup; `--context`, `--in MOD -s`, `--signature`, `--dll` | `rwfind` |
+| `rimkit find -d NAME --field PATH` | [effective XML](docs/effective.md#inspect-one-value), also `--parents`, `--children` or `--references` | — |
+| `rimkit xpath EXPR` | select elements after supported patches and before inheritance | — |
+| `rimkit blueprint NAME` | print a reusable Def declaration, a minimal skeleton or a scalar patch | — |
+| `rimkit find Type.Member --callers` | [static call sites](docs/graph-and-rag.md), also `--callees`, `--overrides` or `--implementations` | — |
+| `rimkit diff KIND OLD NEW` | compare `api` DLLs, `def` XML files or `mod` trees and flag migration risks | — |
+| `rimkit check compatibility DIR` | simulate [load orders and dependency changes](docs/effective.md#compatibility-scenarios) without changing the game profile | — |
+| `rimkit check resources DIR` | [translation keys, placeholders and texture paths](docs/effective.md#check-mod-resources) | — |
+| `rimkit explain TOPIC` | read a mechanic overview, local metadata evidence and a suggested check | — |
 | `rimkit check [PATH…]` | check changed files or a mod folder (XML + C#); or `rimkit check cs\|csproj\|def\|patch\|mod PATH` | `rwcheck` |
 | `rimkit template TASK` | a template, its lookups and its checks ([list](docs/templates.md)) | `rwtemplates.py` |
 | `rimkit examples MECHANIC [--in DIR] [--uses ACTION]` | find [C# examples](docs/mechanics.md#find-source-examples) with callback and call sites | — |
-| `rimkit state MOD FIELD [--type TYPE]` | trace [field and property accesses](docs/mechanics.md#inspect-local-state), direct guards and Scribe keys | — |
+| `rimkit state MOD FIELD [--type TYPE]` | filter [local state](docs/state.md) with `--reads`, `--writes` or `--save-key [KEY]` | — |
 | `rimkit check mechanics MOD` | [review local risks](docs/mechanics.md#review-mechanics) in C# and XML without launching the game | — |
 | `rimkit trace MOD TERM` | trace local Def links, C# actions and indexed callers with [evidence limits](docs/mechanics.md) | `rimtrace.py` |
 | `rimkit note [--source FILE] "…"`, `rimkit notes [--brief]` | save mod notes and check whether sources changed | — |
@@ -136,16 +148,17 @@ column lists older entry points for the underlying tools.
 | `rimkit build MODFOLDER` | deterministic C# build; DLL into `1.6/Assemblies` | `rwbuild.py` |
 | `rimkit stage MODFOLDER --output DIR` | package the C# build with loadable mod files into a new directory | `rwstage.py` |
 | `rimkit test MODDIR` | isolated game start; `--pickle`/`--expect` for scenarios | `rwtest` |
-| `rimkit log [LOG]` | group Player.log errors with a category and next step | `rwlog` |
+| `rimkit log [LOG]` | group Player.log errors, inspect `--show G1 --occurrence 2` or search all repeats with `--grep TERM` | `rwlog` |
+| `rimkit runtime FILE` | inspect Def values, assemblies or Harmony registrations in a [RuntimeProbe snapshot](acceptance/README.md) | — |
 | `rimkit accept` | runtime acceptance evidence (load, Pickle, probe, save/reload) | `rwaccept.py` |
 | `rimkit release check DIR` | read-only release-candidate check and diff | `rimrelease.py check` |
-| `rimkit bench smoke`, `rimkit bench understand` | [offline tool checks and model reasoning exercises](bench/README.md) | — |
+| `rimkit bench smoke`, `rimkit bench understand`, `rimkit bench capture` | [offline tool checks and model reasoning exercises](bench/README.md) | — |
 | `rimkit evidence ID [--select FIELD]` | inspect a cached report by `report_id` or redirect `--full` to a file | — |
 | `rimkit index …` | exact metadata/IL index, graph query, Def links, context pack | `rimkit-index.py` |
 
 Two programs stay separate: `rimcode` starts OpenCode with the `rimmod`
-agent, `rimkit-mcp` is the MCP server. The code lives in `lib/rimkit/`, one
-file per command (`find.py`, `check.py`, …); `bin/` holds only entry points.
+agent, `rimkit-mcp` is the MCP server. The code lives in `lib/rimkit/`, with
+command routing in `cli.py`; `bin/` holds only entry points.
 
 ### Investigating a mod
 
@@ -277,7 +290,8 @@ endpoint, Windows shell and `rimcode patch`. The default agent can edit
 your mod. The default `lookup` toolset limits MCP tools only. Review
 [permissions and paths](docs/security-model.md) before granting access.
 
-For a small model start with the default `brief` replies. A trace may return
+For a small model start with `rimcode` defaults. It sets `RIMKIT_REPLY_STYLE=brief`
+and `RIMKIT_STRUCTURED=compact`. Standalone MCP clients can opt into both settings. A trace may return
 `unchecked` with useful locations. Compare declarations, inferred calls and
 the unknowns before acting. [Reading replies](docs/mcp.md#reading-a-lookup)
 explains byte limits, repeated queries and retrieving one field by report ID.
