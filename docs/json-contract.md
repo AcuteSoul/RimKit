@@ -35,7 +35,7 @@ available counts, truncation and unknowns. No semantic score is present.
 `result_count` counts returned records. `truncated` signals that a display cap
 omitted records or assembly output. Consumers should check the actual exit
 code, `status`, the reported observations and `unknowns` together. The
-phase 4 commands mirror their exit status in `command_exit_code`. The
+commands below mirror their exit status in `command_exit_code`. The
 `rwcheck` compiler's `exit_code` is the subprocess code and can differ from
 the CLI code.
 
@@ -70,6 +70,48 @@ JSON from `rimreceipt`. Global
 `--in`. Build manifests, `rwaccept` and existing policy reports retain their
 producer contracts. `rwaccept` uses `PASS` (0), `FAIL` (1) and `BLOCKED` (2)
 for its normal reports.
+
+## Local analysis
+
+Use the CLI from the mod root. These schema-1 operations have different
+units of evidence. A zero exit can still include warnings or skipped files.
+
+| Command with `--json` | `operation` | Interpretation |
+|---|---|---|
+| `rimkit check .` | `rimkit.check` | Each row is a path or grouped check. Inspect row `status`, `command`, `problems`, `unknowns` and any `evidence_levels`. Skipping all inputs fails the check. |
+| `rimkit examples jobs --in Source` | `rimkit.examples` | One row per matching class. Check `available`, `skipped_files`, `truncated` and per-class `actions_omitted`. The top-level `review` is advice. |
+| `rimkit state . pending` | `rimkit.state` | Inspect `owners`, `unresolved` and each site's `kind`. Select one owner with `--type` after `ambiguous`. |
+| `rimkit check mechanics .` | `rimkit.check.mechanics` | `checked` means no signals in the inspected scope. `unchecked` covers both findings and partial analysis. Inspect rows and warnings separately. |
+| `rimkit check harmony .` | `rimkit.check.harmony` | Directory scan. Review each finding's severity and any unknowns. |
+| `rimkit check saves . ../Previous` | `rimkit.check.saves` | The current directory comes first. `save_keys` records recognized literal keys. The previous directory is optional. |
+
+For examples, state and mechanics, success exits 0, missing evidence,
+ambiguous ownership, helper failures or partial results exit 1, and
+invalid arguments exit 2. State and mechanics include an `inputs` hash
+map on completed scans. Use `available` and `truncated` before assuming
+all sites are present. Harmony and saves can return `found` with review
+items and exit 0. Findings at error severity cause exit 1. A missing
+directory for these two commands exits 2.
+
+`rimkit find -d NAME --effective`, `--impact` and `rimkit check conflicts`
+produce text only. `rimkit template TASK` prints a template object with
+`content` and `required_checks`. Benchmark reports use their own formats.
+
+### Trace and cached evidence
+
+`rimkit trace . TERM --json` returns the producer report. Read
+`context.results[0]` for the selected mod, `scoped.results` for raw matches
+and `results[0].mechanics` for links and actions when present. A trace
+with useful locations can still exit 1. Preserve the output before
+handling the exit code in scripts.
+
+`rimkit trace . TERM --compact` returns a bounded view with a singular
+`result`, plus `report_id` for the cached producer bytes.
+Use `rimkit evidence ID --select results.0.mechanics.0` for the first
+mechanics group when present. The selector starts at the producer root.
+The report ID is a 64-character SHA-256 digest. An individual row's
+`evidence_id` identifies an observation and cannot retrieve that file.
+See [reply styles and incremental text](mcp.md#small-model-replies).
 
 ## Evidence levels
 
@@ -270,8 +312,11 @@ prove inspected package bytes only; they do not prove runtime or publication.
 ## MCP adapter envelope
 
 `bin/rimkit-mcp` negotiates MCP protocol `2025-11-25` (with the older local
-OpenCode-compatible versions accepted). A `tools/call` result contains the original
-RimKit report under `source_report`, plus `operation`, `status`, `ok`,
+OpenCode-compatible versions accepted). For a normal tool response,
+`structuredContent` can include the original RimKit report under
+`source_report`, plus `operation`, `status`, `ok`,
 `command_exit_code`, `evidence`, `unknowns`, `warnings`, `truncated`,
 `mutating`, and report hash/path fields. MCP `isError` is derived from the
-verified CLI exit code and envelope; it does not replace `status`.
+verified CLI exit code and envelope. Check `status` as well. The server
+substitutes a compact view above 128 KiB. Lookup text may be much smaller
+or incremental. Read the cached report by `report_id` for full producer data.

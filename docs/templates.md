@@ -2,11 +2,13 @@
 
 Templates are starter fragments for an existing mod. Start a mod
 with `rimkit new DIR --package author.mod [--csharp]`, then copy the closest
-fragment into it. `rimkit template TASK` prints the fragment with the
-lookups and checks it needs; `--set KEY=VALUE` renames its slots (for
-example `--set prefix=GlowLamps`). Inside a mod, C# templates use the lock
-that `rimkit build MODFOLDER` wrote; XML templates use the game's own
-ModsConfig.xml unless you pass `--mods-config`.
+fragment into it. `rimkit template TASK` prints JSON. Read the decoded
+`content` field for the fragment and `required_checks` for suggested lookups
+and checks. It does not write files or execute those checks.
+Use `--set KEY=VALUE` to rename a slot, for example `--set prefix=GlowLamps`.
+C# templates use the nearest mod's generated lock or `--references LOCK`.
+Def and patch templates use the configured profile or `--mods-config FILE`.
+Translation templates only require well-formed XML.
 
 Read `provides` for the supplied behavior, `must_implement` for remaining
 work and `adaptation_checks` for review. The MCP summary calls the latter
@@ -51,7 +53,11 @@ XML is checked. Static checks do not prove in-game loading or behavior.
 
 ## A job that runs once per request
 
-Use the same adaptations for both fragments.
+From the mod directory use the same adaptations for both fragments.
+Supply a [C# reference lock](setup.md#reference-lock-for-c-builds) and
+a 1.6 XML profile. For inspection without those prerequisites read
+[the driver](../templates/job_driver.cs) and
+[the Defs](../templates/def_job_workgiver.xml) directly.
 
 ```sh
 rimkit template job-driver --set prefix=Demo --set job=Service

@@ -5,7 +5,7 @@ by default, `work`, `full`; see [mcp.md](mcp.md#toolsets)). Lookup text uses the
 [compact response](mcp.md#reading-a-lookup). The compatibility fields in
 `structuredContent` can include the original producer report and evidence IDs.
 Use the cached report for detailed provenance. Paths are normalized and must remain
-inside approved RimKit/game/cache roots.
+inside [approved roots](security-model.md#paths-and-permissions).
 
 | Tool | Mode | CLI owner | Confirmation |
 |---|---|---|---|
@@ -20,6 +20,7 @@ inside approved RimKit/game/cache roots.
 | `rimkit.read_log` | read-only | `rimkit log --json` | no |
 | `rimkit.list_templates` | read-only | `rimkit template` | no |
 | `rimkit.inspect_patch_effect` | read-only | `rimkit check --history patch` | no |
+| `rimkit.run_workflow` | [bounded composition](code-mode.md) | registered calls in `full` | cannot approve apply or rollback |
 | `rimkit.get_receipt` | read-only | receipt file read | no |
 | `rimkit.build` | mutating artifact | `rimkit build` | host policy |
 | `rimkit.stage` | mutating artifact | `rimkit stage` | host policy |
@@ -31,6 +32,13 @@ inside approved RimKit/game/cache roots.
 | `rimkit.rollback` | mutating | `rimapply.py rollback` | `confirm: true` + host token |
 | `rimkit.collect_receipt` | receipt artifact | `rimreceipt.py` | no |
 
+The default `lookup` set contains the first eleven tools. The `work`
+set adds build, stage and test. For every other tool use `full`.
+`rimkit.check` accepts a single mode and path. Use the CLI for changed
+files, deep folder checks, mechanics, saves and Harmony review.
+`rimkit.examples` and `rimkit.state` are CLI report operations, with no
+dedicated MCP tools.
+
 `rimkit.test` exposes `ready`, `window`, `with`, `pickle`, `expect`, `keep`,
 `output`, `max` and `idle`. `rimkit.accept` exposes readiness, Pickle
 feature/scenario, probe, build manifest, save/reload report, isolated extras,
@@ -38,9 +46,11 @@ output and timing parameters. `rimkit.inspect_patch_effect` exposes
 `profile`, `package`, `expect_matches` and `history_limit`.
 `rimkit.stage` exposes `pickle_steps`, which maps to `rimkit stage
 --pickle-steps`. `rimkit.list_templates` exposes `references` (pinned DLL
-lock, required for C# tasks), `mods_config` (required for XML tasks) and
+lock for C# tasks), `mods_config` (profile for XML tasks) and
 `set` (`KEY=VALUE` template slots). `rimkit.test` always requests the JSON
-report from `rimkit test`.
+report from `rimkit test`. For C# templates supply the lock explicitly.
+The producer runs from the kit checkout. XML routing defaults to the
+configured game profile. Translation tasks can be previewed without either.
 
 Tool schemas are returned by `tools/list`. Every call preserves CLI failures
 such as `invalid_input`, `not_found`, `profile_missing`, `unchecked`,
@@ -54,7 +64,7 @@ Example:
 {"name":"rimkit.search_source","arguments":{"mod":"ExampleMod","term":"CompThing"}}
 ```
 
-## Index and graph tools (read-only)
+## Index, graph and release tools
 
 The adapter exposes these additional read-only tools:
 
@@ -70,7 +80,8 @@ The adapter exposes these additional read-only tools:
 | `rimkit.build_context_pack` | Build a deterministic byte-bounded evidence pack |
 | `rimkit.check_release` | Check a local 1.6 release candidate and hashes |
 
-All are read-only. Inputs are path-normalized by the existing MCP allowlist.
+These inspect inputs. An explicit index output creates a generated artifact.
+Use the [MCP paths](security-model.md#paths-and-permissions) for files.
 Outputs preserve schema-1 envelope compatibility and include bounded results,
 evidence IDs, provenance, stale status and unknowns. No tool performs semantic
 retrieval, embeddings, vector search or model execution.

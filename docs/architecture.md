@@ -17,6 +17,9 @@ Use the narrowest existing layer that owns the behavior before adding code.
 | Acceptance evidence and packaged DLL provenance | `lib/rimkit/accept.py` | observed version, selected DLL, retained log, exact Pickle result and linked save/reload report |
 | Game-state observations | `acceptance/RuntimeProbe`, validated by `lib/rimkit/accept.py` | process version, actual mod order, map, advancing ticks and Def sample |
 | Player.log grouping and next steps | `lib/rimkit/log.py` | `rimkit log [LOG]`, `--show`, `--diff` |
+| Find C# callbacks and observed actions | `lib/rimkit/examples.py` | `rimkit examples jobs --in templates --uses Reserve` |
+| Effective Defs, descendants and conflicts | `lib/rimkit/effective.py` | [Effective XML](effective.md) |
+| Compact and brief replies, cached reports | `lib/rimkit/compact.py`, `brief.py`, `evidence.py` | `rimkit trace MOD TERM --compact`, `rimkit evidence ID` |
 | Local field access, save bindings and mechanics review | `lib/rimkit/state.py`, `analysis/` | Roslyn in the selected SDK and hashed source snapshots |
 | Typed Def links and C# action sites | `lib/rimkit/trace.py`, `flow.py`, `mechanics.py` | [Mechanics](mechanics.md) |
 | Targeted XML and compiler feedback | `lib/rimkit/diagnostics.py`, `check.py` | raw Defs and cached compiler reference metadata |
@@ -49,7 +52,8 @@ runtime dependencies.
 `rimkit check` simulates supported patch mutations on one raw Def tree. Profile
 replay supplies operations in load order. History records the XPath selections
 and changes observed on that tree. Hotspots use the selected nodes and their
-values. Inheritance and unsupported operations remain outside static evidence.
+values. Use the separate effective lookup for a supported inheritance pass after
+patch replay. Unsupported operations leave the resulting values uncertain.
 
 `rimkit stage --pickle-steps` publishes the single DLL to an enabled
 `Pickle/Assemblies` folder for Pickle suite discovery. Acceptance checks the
@@ -61,7 +65,7 @@ observations to that run's log. Save/reload uses a separate report linked
 to those run artifacts and its retained save. The receipt pins reports,
 rechecks linked artifacts and records unestablished evidence levels.
 
-## Required trace before a mod change
+## Tracing a mod change
 
 Record the definition, caller, owner, nearest working analogue, and invariant.
 Then trace the path from definition to object creation, availability, execution,
@@ -81,5 +85,4 @@ static IL and raw XML replay do not establish runtime execution or complete
 game-loader behavior. Static exact evidence comes from hashed selected inputs;
 inferred evidence records the inference; unchecked evidence records missing
 coverage; runtime evidence requires an observed process. Local source evidence
-is preferred to descriptive Workshop material. Workshop is not part of the
-current workflow.
+is preferred to descriptive Workshop material. Workshop content can be read locally. Publication stays outside RimKit.

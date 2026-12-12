@@ -16,6 +16,10 @@
 `Prisoners: no access`. После перезагрузки `rimkit-door-locked.rws`
 заключённый по-прежнему получает отказ, а колонист проходит.
 
+Для простой проверки загрузки своего мода достаточно
+[изолированного запуска](../docs/first-run.ru.md#5-проверить-запуск).
+Следующие команды относятся к тестовым модам этого репозитория.
+
 ## Запуск в тестовой установке
 
 Проверь состав изолированной установки до запуска. В её `Mods/` или
@@ -32,9 +36,12 @@ Steam-дерево должно иметь структуру `steamapps/common/
 Steam-библиотеку, и доступным графическим дисплеем:
 
 ```sh
-test_game="$RIMWORLD_STEAMAPPS/common/RimWorld"
-"$HOME/.dotnet/dotnet" build acceptance/DoorStartup/Source/DoorStartup.csproj \
-  -c Release -p:PickleAssembly="$test_game/Mods/Pickle/1.6/Assemblies/RimWorks.Pickle.dll"
+export RIMWORLD_GAME="$RIMWORLD_STEAMAPPS/common/RimWorld"
+test_game="$(rimkit env game)"
+rimkit doctor
+dotnet build acceptance/DoorStartup/Source/DoorStartup.csproj \
+  -c Release -p:Steam="$RIMWORLD_STEAMAPPS" -p:Managed="$(rimkit env managed_dir)" \
+  -p:PickleAssembly="$test_game/Mods/Pickle/1.6/Assemblies/RimWorks.Pickle.dll"
 
 rimkit test acceptance/DoorStartup --pickle door-startup.feature \
   --expect 'Door patch is loaded' --max 120 --keep
@@ -44,6 +51,11 @@ fixture_dlcs=ludeon.rimworld.royalty,ludeon.rimworld.ideology,ludeon.rimworld.bi
 rimkit test acceptance/DoorStartup --with "$fixture_dlcs" \
   --pickle door-access.feature --expect 'Prisoner door access survives save and reload' --max 160 --keep
 ```
+
+В `DoorStartup.csproj` ссылка на Prisoner Work Manager задана через
+`$(Steam)/common/RimWorld/Mods/PrisonerWorkManager/1.6/Assemblies/PrisonerWorkManager.dll`.
+Для сборки проверь этот локальный путь. Одной подписки в Workshop
+для такой ссылки недостаточно.
 
 Если Pickle установлен в другом каталоге, передай фактический путь к
 `1.6/Assemblies/RimWorks.Pickle.dll`. Шаг для RimWorld 1.6 собирается под
@@ -61,14 +73,23 @@ rimkit test acceptance/DoorStartup --with "$fixture_dlcs" \
 `RimWorks.Pickle.dll` под 1.6. Для этих сценариев нужны пять DLC из профиля
 совместимости `test-colony`, RimLogging и Pickle 6.7.5. В выбранном дереве
 должна быть отдельная папка `Mods` для временных ссылок.
+Для создания файла ссылок активируй Harmony и Pickle в тестовом профиле.
+Выбери новый каталог для результатов за пределами репозитория.
+Сверь пути `doctor`, в том числе Workshop, перед запуском.
 
 ```sh
 export RIMWORLD_STEAMAPPS=/path/to/test/steamapps
+export RIMWORLD_GAME="$RIMWORLD_STEAMAPPS/common/RimWorld"
 export XDG_CACHE_HOME=/path/to/test/cache
 artifacts=/path/to/test/reports
 profile=/path/to/test/ModsConfig.xml
 dlcs=ludeon.rimworld.royalty,ludeon.rimworld.ideology,ludeon.rimworld.biotech,ludeon.rimworld.anomaly,ludeon.rimworld.odyssey
 
+export RIMWORLD_MODSCONFIG="$profile"
+mkdir -p "$artifacts"
+rimkit doctor
+rimkit lock --profile "$profile" --mod rimworks.pickle=RimWorks.Pickle.dll \
+  --output "$artifacts/references-1.6.json"
 rimkit build acceptance/RuntimeProbe/Source/RuntimeProbe.csproj \
   --version 1.6 --references "$artifacts/references-1.6.json" --stage "$artifacts/build"
 rimkit stage "$artifacts/build" --source-mod acceptance/RuntimeProbe \

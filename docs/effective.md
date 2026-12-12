@@ -1,5 +1,10 @@
 # Effective Defs, impact and patch conflicts
 
+These three commands return human-readable text. Read warnings and
+operation statuses even after exit 0. To save structured operation history,
+use [patch history](json-contract.md#static-xml-history). See the
+[worked Steel example](first-run.ru.md#пример-с-xml) for an inherited value.
+
 RimKit can replay the supported XML patch operations against the selected raw Def corpus, then show ParentName inheritance and the XML nodes' source parent:
 
 ```text

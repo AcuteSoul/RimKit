@@ -1,14 +1,11 @@
 # RimKit strict layer (optional)
 
-RimKit is a toolkit for RimWorld modding; the usual way to work with it is in
-[AGENTS.md](../AGENTS.md) and is the only place it is written down. This
-document describes a separate, optional layer on top of the tools: typed
-plans, an allowlist, ownership manifests, dry-run, confirmed apply with
-backup and rollback, and receipts (`rimplan.py`, `rimallow.py`,
-`rimapply.py`, `rimreceipt.py`). Nothing else in RimKit depends on it. It is
-reached through the agent `rimmod-strict`, which cannot edit files directly,
-and through the MCP toolset `full`. Use it when someone needs that control,
-for example for changes outside your own mod or evidence handed to others.
+The default workflow is in [AGENTS.md](../AGENTS.md). Use this optional
+Linux workflow for typed plans, an allowlist, ownership manifests, dry-run,
+confirmed apply with backup and rollback, and receipts. Its CLI entry points
+are `rimplan.py`, `rimallow.py`, `rimapply.py` and `rimreceipt.py`. The
+`rimmod-strict` agent has direct edits disabled. To expose the strict MCP
+tools, select the `full` toolset separately.
 
 The local game, selected profile, DLLs and decompilation remain the source of
 truth. Prompts and JSON reports describe evidence; they do not replace it.
@@ -234,9 +231,9 @@ claim an evidence level for a command that was not run.
 `initialize` and `tools/list` before using it. It offers only the read-only
 lookup tools unless `RIMKIT_MCP_TOOLSET=work` (adds build, stage, test) or
 `full` (adds plan, dry-run, apply, rollback, receipts, index and workflow) is
-set; see [mcp.md](mcp.md). Read-only calls preserve the
-CLI report and evidence IDs. Trace and typed plan remain required before an
-edit; apply is a separate confirmed call, and receipt collection follows
+set. See [MCP](mcp.md) for bounded responses and cached reports. In this
+strict workflow trace and typed plan remain required before an edit.
+Apply is a separate confirmed call, and receipt collection follows
 apply or rollback. The CLI workflow remains the fallback.
 
 ## Supported profile

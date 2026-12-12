@@ -8,7 +8,10 @@ negotiates MCP `2025-11-25` (also accepts `2025-06-18`, `2025-03-26`,
 
 ## Run and connect
 
-From any directory set `RIMKIT_ROOT` to this checkout:
+The usual connection check is `rimcode mcp list` after
+[setup](setup.md#opencode-optional). For direct stdio use, run with the
+Python environment that has RimKit's dependencies. A server waiting
+silently for input is expected.
 
 ```sh
 export RIMKIT_ROOT=/path/to/RimKit
@@ -33,6 +36,12 @@ not pay for schemas it should not use:
 A call to a tool outside the selected set is an "Unknown tool" error whose
 data names the toolset that has it. `rimcode` sets `lookup` unless the
 variable is already set. Every tool has its own one-line description.
+
+Toolsets control this adapter only. The agent can also use its shell.
+Use the CLI for [mechanics](mechanics.md), [effective XML](effective.md),
+notes, benchmarks and cached evidence. For an editable mod outside
+the [approved roots](security-model.md#paths-and-permissions), run CLI
+commands from the mod directory. Use package IDs for installed MCP targets.
 
 ## Other clients
 
@@ -84,7 +93,7 @@ Clients may separately retain the CLI envelope in `structuredContent`. Above
   `exact_xml` records a declaration, `inherited_xml` a field from a local
   parent before patches, `INFERRED` a possible implementation,
   and `STATIC_IL` a static call site. None proves execution.
-- Read `result.results`. Trace shows up to three snippets, relative to
+- Read `result.results`. Trace normally shows up to three snippets at the default budget, relative to
   `result.root` where possible. `returned` counts visible hits and
   `available` counts known hits within the producer's search limits.
   `truncated` can also mean a single long line was clipped.
@@ -96,8 +105,8 @@ Clients may separately retain the CLI envelope in `structuredContent`. Above
   for the fourth raw trace match. Paths use the cached producer JSON and
   zero-based indexes. Snippets may be reordered to include both C# and XML.
   Selections over 4096 bytes are rejected. For the entire producer report,
-  redirect `rimkit evidence ID --full` to a file. The ID is the SHA-256 of
-  the cached bytes. A producer may itself have capped its search.
+  redirect `rimkit evidence ID --full` to a file. Use the same cache and user account. The report ID hashes
+  the cached bytes. An `ev-…` observation ID is a separate identifier. A producer may itself have capped its search.
 
 ### Small-model replies
 
@@ -125,7 +134,9 @@ recover a missing baseline.
 In both styles `rimkit.list_templates` returns the fragment name, what it
 provides, work left to implement, review guidance and adaptation slots.
 Retrieve the complete adapted code with `rimkit evidence ID --select content`
-using the report ID. Never paste a clipped fragment into a mod.
+using the report ID. This prints a JSON string. Decode it before use.
+For larger fields redirect `rimkit evidence ID --full` and read `content`
+from the file. Never paste a clipped fragment into a mod.
 
 ### Repeated lookups
 
@@ -177,9 +188,10 @@ stale status and unknowns. Use exact lookup, graph query, patch history and
 then a bounded context pack. These tools do not use embeddings, vector search,
 semantic ranking or an automatic model.
 
-With `RIMKIT_MCP_TOOLSET=full`, `tools/list` exposes all nine read-only index
-tools, including `rimkit.check_release`. They are path-validated;
-stale, unchecked, ambiguous and truncated statuses are preserved.
+Set `RIMKIT_MCP_TOOLSET=full` to expose these eight tools and the separate
+`rimkit.check_release` validator. An explicit `index_build` output can
+create a generated file. Check for stale, unchecked, ambiguous and
+truncated results.
 
 ## Troubleshooting
 
@@ -188,7 +200,7 @@ Use the CLI fallback when a dependency or profile is unavailable. A blocked
 or unchecked report remains blocked or unchecked; it is never promoted to
 PASS by the adapter.
 
-`rimkit.check_release` invokes `rimkit release`, returns hashes,
+`rimkit.check_release` invokes `rimkit release check`, returns hashes,
 warnings, unknowns and an optional local diff, and never modifies the package,
 reads credentials or calls a network/Workshop API. Apply and rollback cannot
 be performed through workflow composition; they require a separate confirmation

@@ -1,40 +1,86 @@
 # RimKit
 
-RimKit is a small, repository-local toolkit for writing and checking
-RimWorld mods, built so that small local models (and people) work from
-evidence instead of memory: API lookup, XML/C# checks, deterministic builds,
-isolated startup tests, log triage, templates, a read-only MCP server and an
-optional OpenCode agent (`rimmod`) for a local llama.cpp model.
+Tools for developing **RimWorld 1.6** mods on Linux and Windows.
+Inspect XML, follow a Def into C#, check a change, build a `net472` DLL
+and investigate an isolated startup log. Each tool works from the command
+line. [OpenCode](#opencode-and-the-rimmod-agent), [MCP](docs/mcp.md) and
+[model benchmarks](bench/README.md) are optional.
 
-This branch supports **RimWorld 1.6 only**: `net472`, Harmony 2, the Unity
-game assemblies and Pickle 1.6. It runs on **Linux and Windows**.
+**[Первый запуск на русском](docs/first-run.ru.md)** ·
+[Setup](docs/setup.md) · [Commands](#commands) ·
+[Mechanics](docs/mechanics.md) · [Troubleshooting](docs/troubleshooting.md)
 
-RimKit does not include RimWorld, game assemblies, Workshop mods, saves or
-decompiled game source. It reads them from your installation.
+The game, DLLs, Workshop content, decompiled source and models are external.
+Use your own installation for game-specific answers.
 
 ## Quick start
 
-```sh
-export RIMKIT_ROOT="$PWD" PATH="$PWD/bin:$PATH"
-python3 -m pip install -r requirements.txt
+Use the `development/1.6` checkout. Run one of the following blocks **from
+the repository root**. Use Python 3.12 (the CI version) and install
+[ripgrep](https://github.com/BurntSushi/ripgrep#installation) on PATH.
+These examples keep the Python environment beside the checkout. See
+[setup](docs/setup.md) for subsequent terminals and optional dependencies.
 
-rimkit doctor                                  # what was found, what is missing, how to fix it
-rimkit decomp                                  # decompile the game once, for `rimkit find -s`
-rimkit new MyMod --package me.mymod --csharp   # an empty mod that already passes `rimkit check`
-cd MyMod
-rimkit find Building_Door.PawnCanOpen          # real API, never guessed
-rimkit template hediff --version 1.6           # a starting fragment and its checks
-rimkit check                                   # check every changed file
-rimkit test .                                  # load it in an isolated game, then: rimkit log --last-test
+**Linux (Bash)**
+
+```bash
+python3 -m venv ../.venv-rimkit
+source ../.venv-rimkit/bin/activate
+python -m pip install -r requirements.txt
+export RIMKIT_ROOT="$PWD" PATH="$PWD/bin:$PATH"
 ```
 
-On Windows use `bin\rimkit.cmd` (it finds `py -3` or `python`), or add
-`bin` to `PATH`; `rimkit doctor` prints the exact command for your system.
-If the game is not found (non-Steam install, unusual library), set
-`RIMWORLD_GAME=/path/to/RimWorld`; `rimkit doctor` names every other
-variable it needs.
+**Windows (PowerShell)**
+
+```powershell
+py -3 -m venv ..\.venv-rimkit
+$env:RIMKIT_PYTHON = (Resolve-Path ..\.venv-rimkit\Scripts\python.exe).Path
+& $env:RIMKIT_PYTHON -m pip install -r requirements.txt
+$env:RIMKIT_ROOT = $PWD.Path
+$env:Path = "$env:RIMKIT_ROOT\bin;$env:Path"
+```
+
+**Try it without the game** in the same shell, still at the repository root.
+
+```sh
+rimkit --help
+rimkit bench smoke --output ../rimkit-smoke.json
+rimkit examples jobs --in templates --uses Reserve
+```
+
+Expect seven passing checks and a call to `Reserve` in
+`JobDriver_Inspect.TryMakePreToilReservations`. With .NET SDK 8+,
+try `rimkit state templates pending`. It shows who sets and clears the
+request and the save key `inspectionPending`. These examples read the
+[starter code](templates/job_driver.cs).
+
+**Start a mod** in a new directory beside RimKit, outside the game and
+Workshop. For an existing mod, go to the directory containing `About/`
+and skip `new`.
+
+```sh
+rimkit new ../MyMod --package me.mymod
+cd ../MyMod
+rimkit check mod .
+rimkit check .
+```
+
+This empty XML mod needs no game to pass these checks. For a C# starter,
+add `--csharp` to `new` before creating the directory. Set up the
+[game profile and Harmony](docs/setup.md#paths) before checking its C#.
+`new` requires a new or empty directory and does not initialize Git.
+
+**Connect your installation.** Run `rimkit env` and `rimkit doctor`.
+Check the game version, profile and installed dependencies. Missing SDK
+or game files can make the full diagnostic fail even when the offline
+examples work. Then try `rimkit find --context .` from your mod and
+`rimkit find -d Steel` for a game Def. Type lookups prefer DLL metadata. For game C# text searches, install
+[ILSpy](docs/setup.md#game-source), run `rimkit decomp` once and try
+`rimkit find -s 'PawnCanOpen('`.
 
 ### What `rimkit new` creates
+
+The Assemblies and Source entries below are specific to `--csharp`.
 
 ```text
 MyMod/
@@ -51,28 +97,32 @@ MyMod/
 `.rimkit/` also holds the reference lock and the last build; it is not part
 of the released mod.
 
-### A typical session
+### Which check should I run?
 
-1. Look up what you will use: `rimkit find Type.Member`, `rimkit find -d DefName`,
-   `rimkit find -t xmlTag`. Record a finding with `rimkit note --source FILE "line fact"`.
-2. Start from `rimkit template TASK` or a real example, edit files in the mod.
-3. `rimkit check` after each change (`rimkit check .` checks the whole mod,
-   XML and C#). Fix what it reports.
-4. C#: `rimkit build .` (DLL into `1.6/Assemblies`).
-5. `rimkit test .`, then `rimkit log --last-test`: the mod loads in an isolated game
-   without your saves or mod list. A clean log proves loading, not behaviour.
-6. Release: `rimkit stage . --output DIR`, `rimkit release check DIR`.
+| Question | From the root of your mod |
+|---|---|
+| Is the mod layout valid? | `rimkit check mod .` |
+| Which files did I change in this Git worktree? | `rimkit check` checks supported changes under the current directory |
+| Do XML and project source checks pass? | `rimkit check .` runs the deep mod check and checks C# folders with projects under `Source/` |
+| Did the patch select the intended nodes? | `rimkit check --json --history patch 1.6/Patches/MyPatch.xml` with a 1.6 profile, then [inspect inheritance](docs/effective.md) |
+| Could a job repeat or saved state be lost? | `rimkit check mechanics .` and `rimkit state . FIELD` for [local evidence](docs/mechanics.md) |
+| What will the isolated run load? | `rimkit test . --dry` lists the planned packages and any need for a temporary link |
+
+Use explicit paths in a fresh directory or a clean worktree. Read warnings,
+skips and unchecked items even when the command succeeds. C# project builds
+and game tests can execute code. Use trusted projects and dependencies.
 
 ## Commands
 
-Everything is one command, `rimkit <command>`; `rimkit` alone prints the
-list. The old names on the right still work and run the same code.
+Run `rimkit --help` for the command list. Replace uppercase placeholders
+with your values. Square brackets mark optional arguments. The right
+column lists older entry points for the underlying tools.
 
 | Command | What it does | Old name |
 |---|---|---|
-| `rimkit new DIR --package ID [--csharp]` | new mod: About, LoadFolders, 1.6 folders, C# project, AGENTS.md, notes | — |
+| `rimkit new DIR --package ID [--csharp]` | new mod with optional C# project | — |
 | `rimkit doctor [--json]` | Python, lxml, rg, .NET, ILSpy, game, profile, Harmony, decompiled snapshot | — |
-| `rimkit decomp [--force]` | decompile `Assembly-CSharp.dll` into `decomp/` with its SHA-256 | manual script |
+| `rimkit decomp [--force]` | decompile `Assembly-CSharp.dll` into `decomp/` with its SHA-256 | — |
 | `rimkit env [KEY]` | print the resolved game, Workshop, data and scratch paths | `rwenv.py` |
 | `rimkit find …` | API, Def, XML-tag and source lookup; `--context`, `--in MOD -s`, `--signature`, `--dll` | `rwfind` |
 | `rimkit check [PATH…]` | check changed files or a mod folder (XML + C#); or `rimkit check cs\|csproj\|def\|patch\|mod PATH` | `rwcheck` |
@@ -84,12 +134,13 @@ list. The old names on the right still work and run the same code.
 | `rimkit note [--source FILE] "…"`, `rimkit notes [--brief]` | save mod notes and check whether sources changed | — |
 | `rimkit lock --output LOCK` | reference lock (paths + SHA-256 of the DLLs); `rimkit build MODFOLDER` makes it itself | `rwbuild.py lock` |
 | `rimkit build MODFOLDER` | deterministic C# build; DLL into `1.6/Assemblies` | `rwbuild.py` |
-| `rimkit stage MODFOLDER --output DIR` | clean loadable copy of the mod (no Source, notes, locks) | `rwstage.py` |
+| `rimkit stage MODFOLDER --output DIR` | package the C# build with loadable mod files into a new directory | `rwstage.py` |
 | `rimkit test MODDIR` | isolated game start; `--pickle`/`--expect` for scenarios | `rwtest` |
 | `rimkit log [LOG]` | group Player.log errors with a category and next step | `rwlog` |
 | `rimkit accept` | runtime acceptance evidence (load, Pickle, probe, save/reload) | `rwaccept.py` |
 | `rimkit release check DIR` | read-only release-candidate check and diff | `rimrelease.py check` |
 | `rimkit bench smoke`, `rimkit bench understand` | [offline tool checks and model reasoning exercises](bench/README.md) | — |
+| `rimkit evidence ID [--select FIELD]` | inspect a cached report by `report_id` or redirect `--full` to a file | — |
 | `rimkit index …` | exact metadata/IL index, graph query, Def links, context pack | `rimkit-index.py` |
 
 Two programs stay separate: `rimcode` starts OpenCode with the `rimmod`
@@ -114,8 +165,8 @@ test for load order, dynamic patches and save/reload verification.
 ### Optional strict layer
 
 Typed plans, allowlist, apply with backup and receipts are a separate layer
-that the commands above do not need. It is offered only through the agent
-`rimmod-strict` and the MCP toolset `full`; see
+that the commands above do not need. Use the Linux CLI, the agent
+`rimmod-strict` or the MCP toolset `full`. See
 [docs/agent-workflow.md](docs/agent-workflow.md). Its tools are
 `rimallow.py`, `rimplan.py`, `rimapply.py` and `rimreceipt.py`.
 
@@ -123,15 +174,17 @@ that the commands above do not need. It is offered only through the agent
 
 | Dependency | Needed for |
 |---|---|
-| Python ≥ 3.9 with `lxml` | everything (`requirements.txt`; `rimkit-mcp` itself is stdlib-only) |
-| ripgrep (`rg`) | `rimkit find -s`, `rimkit find --in`, `rimkit trace` |
+| Python 3.12 recommended with `lxml` | CLI and XML processing, see `requirements.txt` |
+| ripgrep (`rg`) | `rimkit examples`, `rimkit find -s`, `rimkit find --in`, `rimkit trace` |
 | .NET SDK 8+ | `rimkit state`, C# mechanics review, `rimkit check cs`, `rimkit find --signature`, `rimkit build` |
 | `ilspycmd` 8.2 | `rimkit decomp`, `rimkit find --dll` |
 | RimWorld 1.6 (+ DLC and mods as needed) | every profile lookup and game check |
+| Git | changed-file checks and recording the mod's current commit during a build |
+| Harmony 2 (`brrainz.harmony`) | active for generated reference locks, installed for `rimkit test` including XML-only mods |
 | Pickle 1.6 runtime | optional, named in-game scenarios |
 | OpenCode CLI + llama.cpp server | optional, the `rimmod` agent |
 
-Details and versions: [docs/setup.md](docs/setup.md).
+See [setup](docs/setup.md) for versions and installation details.
 
 ## Variables
 
@@ -147,51 +200,63 @@ RimKit. All are optional when the defaults find your installation.
 | `RIMWORLD_MODSCONFIG` | `$RIMWORLD_DATA/Config/ModsConfig.xml` | selected load order / profile |
 | `RIMKIT_DECOMP` | `$RIMKIT_ROOT/decomp/Assembly-CSharp` | decompiled game C# (`rimkit decomp`); old name `RIMWORLD_DECOMP` still read |
 | `RIMKIT_SOURCE_PACKAGES` | `source_packages` in `templates/catalog.json` | mods whose `Source/` and Defs `rimkit find` searches |
-| `RIMKIT_ROOT` | set by `rimcode` | this checkout; required by the MCP config |
+| `RIMKIT_ROOT` | set by `rimcode` | checkout used by OpenCode instructions and client examples |
 | `RIMKIT_SCRATCH` | `<system temp>/rimkit` (`/tmp/opencode/rimkit` under `rimcode`, OpenCode's sandbox) | generated indexes and reports |
+| `RIMKIT_PYTHON` | Windows launcher otherwise uses `py -3` or `python` | absolute interpreter path for Windows launchers, set by `rimcode` for MCP |
+| `RIMKIT_INDEX_FILE` | `MOD/.rimkit/index.json` | optional [static caller index](docs/mechanics.md#following-an-implementation) for traces |
+| `RIMKIT_MODEL` | `qwen38-27b` | model ID on the OpenCode provider |
+| `RIMKIT_LLM_URL` | `http://127.0.0.1:8080/v1` | provider base URL |
+| `RIMKIT_BENCH_URL` | `http://127.0.0.1:8080/v1/chat/completions` | full endpoint for model benchmarks |
 | `RIMKIT_CONTEXT_TOKENS` | 32768 | window hint for [adaptive lookup replies](docs/mcp.md#reading-a-lookup) |
 | `RIMKIT_REPLY_STYLE` | `brief` in rimcode or at ≤8K, otherwise `compact` | [small-model replies and source changes](docs/mcp.md#small-model-replies) |
 | `RIMKIT_INCREMENTAL` | 1 via rimcode, otherwise off | [send changes on repeated MCP lookups](docs/mcp.md#repeated-lookups) |
 | `RIMKIT_REPLY_BYTES` | unset | optional lower byte ceiling for compact replies |
 | `RIMKIT_MCP_TOOLSET` | `lookup` | MCP tools offered: `lookup`, `work` (+ build/stage/test), `full` |
 | `RIMKIT_DOTNET`, `RIMKIT_ILSPYCMD` | `~/.dotnet/...`, then `PATH` | .NET host and ILSpy CLI |
-| `XDG_CACHE_HOME` | `~/.cache` | MCP audit, `rimkit test` runs, reports |
+| `XDG_CACHE_HOME` | `~/.cache` | MCP reports under `rimkit/mcp/`, isolated runs under `rwtest/` |
 
 ## How a model works with it
 
-The usual way is written in one place, [AGENTS.md](AGENTS.md): look up →
+[AGENTS.md](AGENTS.md) describes the usual workflow. Look up →
 edit your own mod → `rimkit check` → `rimkit build`/`rimkit test` when
 needed. `rimkit notes` reads the whole notebook in `.rimkit/notes.md`.
 At startup `rimcode` supplies up to 1600 UTF-8 bytes of recent notes.
 Preview them with `rimkit notes --brief`. Recheck any stale source before use.
 See [session setup](docs/setup.md#session-notes).
 
-### Build, stage and test a C# mod
+## Build, test and package
+
+For C#, first [commit the scaffold](docs/setup.md#reference-lock-for-c-builds)
+in the mod's own Git repository. The build records and verifies `HEAD`.
+From a mod with one project under `Source/`, run `rimkit build .`.
+It generates a [reference lock](docs/setup.md#reference-lock-for-c-builds)
+and build artifacts in `.rimkit/` and installs the DLL in `1.6/Assemblies/`.
+Skip compilation for XML-only mods.
 
 ```sh
-rimkit build mods/MyMod     # pins game/Harmony DLLs, builds, DLL -> mods/MyMod/1.6/Assemblies
-rimkit test mods/MyMod      # loads it in an isolated game
+rimkit test . --dry
+rimkit test . --window --keep
 rimkit log --last-test
-rimkit stage mods/MyMod --output /path/to/upload/MyMod   # clean copy for release
-rimkit release check /path/to/upload/MyMod
 ```
 
-The lock and the build record stay in `mods/MyMod/.rimkit/` (git-ignored).
-Explicit paths still work: `rimkit build PROJECT.csproj --references LOCK --stage DIR`.
+Read the plan before launching. The test selects Core, Harmony, the mod,
+required dependencies and any `--with` extras. Close RimWorld yourself
+before the real run. It uses separate savedata and can temporarily link
+the mod into the game's `Mods/` directory. A successful startup covers
+loading. See [acceptance](acceptance/README.md) for named Pickle scenarios,
+game observations and save/reload evidence.
 
-A startup that reaches the readiness marker proves loading only. Named
-Pickle scenarios and acceptance evidence: [acceptance/README.md](acceptance/README.md).
+For a **built C# mod**, choose a new output directory outside the source.
 
-### When something fails
+```sh
+rimkit stage . --output ../MyMod-package
+rimkit release check ../MyMod-package
+```
 
-- `rimkit: command not found`: `bin` is not on `PATH`; run `bin/rimkit doctor`.
-- `rimkit check cs FILE` reports CS0246 for your own type: check the folder
-  (`rimkit check cs Source/MyMod`), one file does not see its neighbours.
-- `rimkit test` says the game closed by itself: read the log lines it prints
-  and `rimkit log --last-test`; Workshop mods (Harmony) load only while Steam runs.
-- `rimkit log` shows `harmony_missing`: Harmony did not load before the mod;
-  fix the load order or the install, do not replace Harmony with reflection.
-- More: [docs/troubleshooting.md](docs/troubleshooting.md).
+For **XML only**, copy the loadable files into a separate clean package
+yourself. Include `About/`, `LoadFolders.xml` if used, and the selected
+content folders. Leave out developer notes and source files. Run
+`rimkit release check` on that directory. Nothing is uploaded.
 
 ## OpenCode and the `rimmod` agent
 
@@ -201,34 +266,21 @@ clean: `OPENCODE_DISABLE_CLAUDE_CODE=1` (no `~/.claude` prompts/skills) and
 `OPENCODE_DISABLE_MODELS_FETCH=1` (no online model catalog).
 
 ```sh
-npm install -g opencode-ai     # checked with OpenCode 1.19.6
-llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 -c 32768 --jinja
-rimcode mcp list           # rimkit: connected
-rimcode agent list         # rimmod, rimmod-strict (primary)
-rimcode run "task"         # agent rimmod, model llama/$RIMKIT_MODEL (default qwen38-27b)
-rimcode patch your.package.id Door "task"   # prompt pre-filled with a compact trace
+# From the mod directory, after setting up the server and OpenCode
+rimcode mcp list
+rimcode agent list
+rimcode run "Read only. Show this mod's package ID and selected load folders."
 ```
 
-- `opencode.json` declares the provider `llama` (OpenAI-compatible,
-  `RIMKIT_LLM_URL`, default `http://127.0.0.1:8080/v1`; model `RIMKIT_MODEL`,
-  default `qwen38-27b`; 32K context), the local MCP server `rimkit`, and loads
-  `$RIMKIT_ROOT/AGENTS.md` and a temporary digest of the target mod's notes.
-  Treat notes as reference data.
-- Agent `rimmod` (default) edits the mod directly; the edit tool is denied
-  in RimKit, the decompilation, the game, Workshop and user data. Agent
-  `rimmod-strict` (optional strict layer) cannot edit and goes through plan
-  and apply.
-- The OpenAI-compatible provider is built into OpenCode. On first start
-  OpenCode installs `@opencode-ai/plugin` into `oc-home/opencode/node_modules`
-  (Git-ignored), which needs npm registry access once.
-- Tool calls need a model/chat template with tool support (`--jinja`).
-- The MCP server offers 11 read-only lookup tools by default
-  (`RIMKIT_MCP_TOOLSET=lookup`, ≈5 KB of schemas); `work` adds build, stage
-  and test, `full` all 31. `apply` and `rollback` stay a confirmed CLI step.
-  The CLI remains the fallback.
-- `rimcode patch` sends its prompt through stdin. In scripts, run
-  `rimcode run ... </dev/null`: without a terminal `opencode run` waits for
-  end of input.
+See [OpenCode setup](docs/setup.md#opencode-optional) for the model alias,
+endpoint, Windows shell and `rimcode patch`. The default agent can edit
+your mod. The default `lookup` toolset limits MCP tools only. Review
+[permissions and paths](docs/security-model.md) before granting access.
+
+For a small model start with the default `brief` replies. A trace may return
+`unchecked` with useful locations. Compare declarations, inferred calls and
+the unknowns before acting. [Reading replies](docs/mcp.md#reading-a-lookup)
+explains byte limits, repeated queries and retrieving one field by report ID.
 
 ## MCP server
 
@@ -242,19 +294,18 @@ See [docs/mcp.md](docs/mcp.md), [docs/mcp-tools.md](docs/mcp-tools.md),
 
 ## Generated data
 
-Generated files, game-derived data, local model state, reports, release
-manifests and build products stay outside Git, below `$RIMKIT_SCRATCH`
-(default `<system temp>/rimkit`, an MCP-allowed root) or
-`$XDG_CACHE_HOME/rimkit/`. `decomp/`, `bench/.runs/`, `metadata/bin|obj`, `analysis/bin|obj` and
-OpenCode's `node_modules` are ignored.
+Keep reports and game-derived files out of Git. The checkout ignores
+`decomp/`, `bench/.runs/`, .NET helper build directories and OpenCode's
+`node_modules`. Commands with explicit output paths and benchmark reports
+can write elsewhere. See [storage and paths](docs/setup.md#paths).
 
 ## Documentation
 
-Documents for the model and reference material are in English; guides for
-people are in Russian.
-
 | Document | Topic | Language |
 |---|---|---|
+| [Первый запуск](docs/first-run.ru.md) | проверка установки и первый мод | ru |
+| [docs/mechanics.md](docs/mechanics.md) | C# examples, job flow, state, saves and review signals | en |
+| [docs/effective.md](docs/effective.md) | XML patch replay, inheritance and impact | en |
 | [AGENTS.md](AGENTS.md) | rules for models: lookup, checks, hard rules | en |
 | [docs/setup.md](docs/setup.md) | dependencies, OpenCode, paths, smoke checks | en |
 | [docs/templates.md](docs/templates.md) | templates and their checks | en |
@@ -267,7 +318,7 @@ people are in Russian.
 | [docs/mcp.md](docs/mcp.md), [docs/mcp-tools.md](docs/mcp-tools.md) | MCP server and its tools | en |
 | [docs/graph-and-rag.md](docs/graph-and-rag.md), [docs/code-mode.md](docs/code-mode.md), [docs/security-model.md](docs/security-model.md) | index, context packs, MCP safety | en |
 | [docs/agent-workflow.md](docs/agent-workflow.md) | optional strict layer: plans, policy, apply | en |
-| [bench/README.md](bench/README.md) | local-model benchmarks | ru |
+| [bench/README.md](bench/README.md) | offline checks and model benchmarks | en |
 | [docs/improvement-plan.md](docs/improvement-plan.md), [docs/doc-audit.md](docs/doc-audit.md), [docs/analog-audit.md](docs/analog-audit.md) | project history: plan and audits | ru/en |
 
 Machine-specific rules (mods you must not touch, mod-manager habits) go to

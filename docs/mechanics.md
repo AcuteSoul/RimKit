@@ -96,10 +96,16 @@ virtual dispatch and runtime Harmony patches need separate verification.
 
 ## From a Def to a job
 
-Start with `rimkit trace MOD WorkGiverDefName --compact`. Read
-`result.xml_class_links` for the giver and driver bindings. In
-`result.mechanics`, follow a recognized `JobMaker.MakeJob` argument
+Start with `rimkit trace MOD WorkGiverDefName --compact`. A trace can
+return exit 1 and `unchecked` while showing useful locations. In `brief`
+style look for `result.declared_xml`, `references` and `inferred`. In
+`compact` style look for `result.xml_class_links` and `result.mechanics`.
+Groups may be omitted to fit the budget. The [producer JSON](json-contract.md#trace-and-cached-evidence)
+uses `results[0].xml_class_links` and `results[0].mechanics`.
+
+Follow a recognized `JobMaker.MakeJob` argument
 (`DefDatabase<JobDef>.GetNamed("...")` or a DefOf field) to the local JobDef.
+
 Check each action's `in` method and source line. A scanner can check
 `CanReserve` in `HasJobOnThing` and create the job in `JobOnThing`.
 The driver's `TryMakePreToilReservations` can attempt the reservation.

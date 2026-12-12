@@ -1,5 +1,16 @@
 # RimKit benchmarks
 
+Choose a writable results directory outside the checkout after
+[setup](../docs/setup.md). These commands write files in the current
+directory by default. They do not require OpenCode.
+
+| Goal | Command | External inputs |
+|---|---|---|
+| Verify the CLI and compact MCP responses | `rimkit bench smoke` | Python dependencies and ripgrep, seven checks |
+| Include the mechanics case used in CI | `rimkit bench smoke --mechanics` | also .NET SDK 8+, eight checks total |
+| Inspect the mechanics exercise offline | `rimkit bench understand --scenario mechanics --export task.txt` | no model until you submit the exported prompt |
+| Evaluate a model directly | `rimkit bench model --model MODEL` or `rimkit bench understand --model MODEL` | a running compatible endpoint |
+
 `rimkit bench smoke` runs deterministic, offline regression checks. It exercises
 RimKit's static patch validator on both matching and nonmatching XML, profile
 metadata parsing, C# lookup line parsing, doctor diagnostics, and the MCP lookup
@@ -34,10 +45,16 @@ When evidence is provided, the command runs every task twice: with and without
 the evidence, using the same semantic oracles.
 
 ```sh
-rimkit bench model --model llama/qwen38-27b \
+rimkit bench model --model qwen38-27b \
   --url http://127.0.0.1:8080/v1/chat/completions --output model.json
-rimkit bench model --model llama/qwen38-27b --evidence-file lookup.txt --output model-with-evidence.json
+rimkit bench model --model qwen38-27b --evidence-file lookup.txt --output model-with-evidence.json
 ```
+
+Use the server's actual model ID. The example uses the alias in
+[OpenCode setup](../docs/setup.md#opencode-optional). Omit the OpenCode
+provider prefix unless it is part of that ID. Both direct benchmarks
+expect a full chat completions URL. `RIMKIT_LLM_URL` configures the
+OpenCode provider separately.
 
 Without `--url`, `RIMKIT_BENCH_URL` is used, then the default local endpoint
 `http://127.0.0.1:8080/v1/chat/completions`. The `--model` value is sent through
