@@ -77,6 +77,7 @@ list. The old names on the right still work and run the same code.
 | `rimkit find …` | API, Def, XML-tag and source lookup; `--context`, `--in MOD -s`, `--signature`, `--dll` | `rwfind` |
 | `rimkit check [PATH…]` | check changed files or a mod folder (XML + C#); or `rimkit check cs\|csproj\|def\|patch\|mod PATH` | `rwcheck` |
 | `rimkit template TASK` | a template, its lookups and its checks ([list](docs/templates.md)) | `rwtemplates.py` |
+| `rimkit examples MECHANIC [--in DIR] [--uses ACTION]` | find [C# examples](docs/mechanics.md#find-source-examples) with callback and call sites | — |
 | `rimkit trace MOD TERM` | trace local Def links, C# actions and indexed callers with [evidence limits](docs/mechanics.md) | `rimtrace.py` |
 | `rimkit note [--source FILE] "…"`, `rimkit notes [--brief]` | save mod notes and check whether sources changed | — |
 | `rimkit lock --output LOCK` | reference lock (paths + SHA-256 of the DLLs); `rimkit build MODFOLDER` makes it itself | `rwbuild.py lock` |

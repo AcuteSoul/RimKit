@@ -1,5 +1,44 @@
 # Mechanics checks
 
+## Find source examples
+
+```sh
+rimkit examples workgiver --uses CanReserve
+rimkit examples jobs --uses Reserve --limit 2
+rimkit examples scribe --in ./MyMod/Source --json
+```
+
+Search the local decompilation (`rimkit decomp`, or `RIMKIT_DECOMP`).
+Use `--in DIR` to search one source directory instead. These commands
+work offline. They read files and leave the mod, profile and game untouched.
+
+| Mechanic | Evidence used for inclusion |
+|---|---|
+| `workgiver` | WorkGiver or WorkGiver_Scanner callback |
+| `jobs` | JobDriver reservation or toil callback |
+| `thing-comp` | ThingComp spawn, tick or save callback |
+| `hediff` | Hediff, HediffWithComps or HediffComp callback |
+| `stats` | StatPart or StatWorker callback |
+| `defs` | C# Def subclass with PostLoad, ResolveReferences or ConfigErrors. For XML use `rimkit find -d NAME`. |
+| `ticks` | Recognized tick callback on a supported base class |
+| `scribe` | Scribe_*.Look call within a recognized save callback |
+
+`--uses` filters by an exact recognized call inside the relevant callback.
+Examples include `CanReserve`, `CanReserveAndReach`, `Reserve`, `JobMaker.MakeJob`, `Toils_General.Wait`
+and `Scribe_Values.Look`. Candidates with more distinct callbacks come first,
+then more distinct (callback, action) pairs. File, line and class break ties.
+The default is three classes, configurable from one to ten. Each shows up to
+six distinct pairs. Repeated calls do not raise a class's rank.
+
+`--json` records source paths, SHA-256 hashes, lines and evidence IDs. Check
+`status`, `skipped_files` and `truncated` before using a negative result.
+`found` means a source pattern matched. The scanner uses direct base names
+and recognizable method bodies. Indirect inheritance, aliases, helpers and
+conditional code can obscure or misrepresent a match. Read the method body
+and verify the installed assembly before relying on behavior. Review text
+is a suggestion, separate from source evidence. A brief trace can show one
+such suggestion without running another search.
+
 `rimkit check harmony DIR` scans C# source for explicit Harmony targets and
 checks patch arguments against unique indexed overloads when metadata is
 available, including parameter types and Harmony special arguments. It reports

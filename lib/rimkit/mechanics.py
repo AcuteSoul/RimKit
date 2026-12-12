@@ -11,6 +11,8 @@ from rimkit.report import emit, envelope, error
 
 
 LIFECYCLE = {
+    "Def": ("PostLoad", "ResolveReferences", "ConfigErrors"),
+    "MapComponent": ("MapComponentTick", "ExposeData", "FinalizeInit"),
     "JobDriver": ("TryMakePreToilReservations", "MakeNewToils"),
     "WorkGiver": ("ShouldSkip", "NonScanJob", "HasJobOnThing", "JobOnThing", "PotentialWorkThingsGlobal"),
     "WorkGiver_Scanner": ("ShouldSkip", "PotentialWorkThingsGlobal", "HasJobOnThing",
@@ -25,10 +27,10 @@ LIFECYCLE = {
     "HediffWithComps": ("PostAdd", "Tick", "PostRemoved", "ExposeData"),
     "HediffCompProperties": (),
     "CompProperties": (),
-    "HediffComp": ("CompPostTick", "CompExposeData", "CompShouldRemove"),
-    "ThingWithComps": ("SpawnSetup", "Tick", "ExposeData", "PostMake"),
-    "Building": ("SpawnSetup", "Tick", "ExposeData", "DeSpawn"),
-    "ThingComp": ("CompTick", "CompTickRare", "PostExposeData"),
+    "HediffComp": ("CompPostTick", "CompExposeData", "CompShouldRemove", "CompPostPostAdd", "CompPostPostRemoved"),
+    "ThingWithComps": ("SpawnSetup", "Tick", "TickRare", "TickLong", "ExposeData", "PostMake"),
+    "Building": ("SpawnSetup", "Tick", "TickRare", "TickLong", "ExposeData", "DeSpawn"),
+    "ThingComp": ("CompTick", "CompTickRare", "CompTickLong", "PostExposeData", "PostSpawnSetup"),
     "GameComponent": ("GameComponentTick", "GameComponentOnGUI", "ExposeData"),
     "IncidentWorker": ("CanFireNowSub", "TryExecuteWorker"),
     "ModSettings": ("ExposeData", "DoSettingsWindowContents"),

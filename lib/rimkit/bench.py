@@ -72,8 +72,18 @@ class G : WorkGiver_Scanner {
 
         change = action_change(observed("Bench"), observed("Survey")) or {}
         members["job_change"] = [change.get("previous"), change.get("current")]
+        from rimkit.examples import examples
+        with tempfile.TemporaryDirectory(prefix="rimkit-examples-") as source:
+            root = Path(source)
+            (root / "Work.cs").write_text(body + """
+class Decoy : WorkGiver_Scanner {
+    bool HasJobOnThing() => pawn.CanReserveAndReach(t); // CanReserve(t)
+    void Unrelated() { pawn.CanReserve(t); }
+}""", encoding="utf-8")
+            report = examples(root, "workgiver", uses="CanReserve")
+            members["examples"] = [r["name"] for r in report["results"]]
         actual = {"lookup": any("Read(int id)" in x[1] for x in hits), **members}
-        expected = {"lookup": True, "Demo.A": ["Tick"], "Demo.B": ["ExposeData"],
+        expected = {"lookup": True, "examples": ["Demo.G"], "Demo.A": ["Tick"], "Demo.B": ["ExposeData"],
                     "Demo.G": ["HasJobOnThing", "JobOnThing"],
                     "job_change": ["JobMaker.MakeJob job=Bench", "JobMaker.MakeJob job=Survey"],
                     "actions": [["HasJobOnThing", "CanReserve", None], ["JobOnThing", "JobMaker.MakeJob", "Bench"]]}

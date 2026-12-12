@@ -12,7 +12,7 @@ LISTS = {"abilities": "AbilityDef", "genes": "GeneDef", "recipes": "RecipeDef",
          "recipeUsers": "ThingDef", "requiredCapacities": "PawnCapacityDef",
          "prerequisites": "ResearchProjectDef", "researchPrerequisites": "ResearchProjectDef"}
 STATS = {"statBases", "statOffsets", "statFactors", "equippedStatOffsets"}
-CALL = re.compile(r"\b(JobMaker\s*\.\s*MakeJob|CanReserve|Reserve|FailOn\w*|"
+CALL = re.compile(r"\b(JobMaker\s*\.\s*MakeJob|CanReserveAndReach|CanReserve|Reserve|FailOn\w*|"
                   r"Toils_\w+\.\w+|EndJobWith|EndCurrentJob|AddHediff|RemoveHediff|"
                   r"GetStatValue|GainAbility|RemoveAbility|AddGene|Scribe_\w+\.Look)\s*\(")
 JOB = re.compile(r'\s*(?:DefDatabase\s*<\s*JobDef\s*>\s*\.\s*GetNamed\s*\(\s*"([\w.]+)"\s*[,)]'

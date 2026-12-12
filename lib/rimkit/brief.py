@@ -31,9 +31,9 @@ def next_step(payload, report, record):
         return None
     if payload["operation"] != "rimkit.trace" or not record:
         return None
-    for group in record.get("mechanics", []):
-        if any(a.get("in") in ("HasJobOnThing", "JobOnThing", "MakeNewToils") for a in group.get("actions", [])):
-            return "Check eligibility, cancellation and the success effect in the giver and driver."
+    from rimkit.examples import trace_hint
+    if hint := trace_hint(record):
+        return hint
     if record.get("xml_class_links"):
         return "Check the effective Def in the selected profile."
     return "Inspect the closest source hit and its caller." if record.get("nearest_example") else None
