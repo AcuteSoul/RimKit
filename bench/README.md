@@ -42,6 +42,56 @@ to the endpoint as supplied. The model benchmark measures completion time and
 reported token counts; it does not claim the XML is compatible with every mod
 or the installed game's full Def schema.
 
+## Understanding compact replies
+
+`rimkit bench understand` gives a model one fixed, closed-book exercise with
+synthetic RimWorld XML and compact trace/check excerpts. Its ten checks cover
+raw versus inherited fields, the two complete XML patches, sibling effects,
+class declaration, activation, evidence limits, truncation and a Harmony
+overload. Both patches must match the intended raw node and produce the
+expected tree in RimKit's static patch engine.
+
+To compare instructions, keep the same model and exercise. The local endpoint
+receives the **entire instructions file** (default `AGENTS.md`) plus the
+exercise. Choose a file without private data.
+
+```sh
+rimkit bench understand --model MODEL --instructions old.md --output old.json
+rimkit bench understand --model MODEL --output new.json
+rimkit bench compare old.json new.json --output comparison.json
+rimkit bench report new.json --output results.md
+```
+
+For offline evaluation export the prompt, give it to a fresh session and save
+the answer as one JSON object. Use the same instructions file for both steps.
+
+```sh
+rimkit bench understand --export task.txt
+rimkit bench understand --answers reply.json --output score.json
+```
+
+A score below 10 exits with code 1 and still writes the report. The SHA-256
+hashes identify the exercise and the supplied base prompt. The grader expects
+the requested keys and JSON types. A model that writes `active` instead of
+`profile` loses that point even if the boolean is correct. The cases share one
+response and its elapsed time. The CI smoke run checks the XML grader and
+source callback extraction locally without calling any model.
+
+### Luna pilot
+
+[Recorded answers and failed checks](results/luna-understanding.json) from
+GPT-6 Luna at low reasoning effort, with one first response per prompt.
+
+| Instructions | Passed | Misses |
+|---|---:|---|
+| e7245c7 | 8/10 | Profile key and inherited field |
+| 9d10649 | 8/10 | Both XML patches |
+| Separate Add and Replace examples | 9/10 | Inherited field |
+| Same session after one validator diagnostic | 10/10 | None |
+
+The final row measures repair. This small pilot identifies failure modes and
+cannot establish a general accuracy improvement or predict another model.
+
 ## Existing research scripts
 
 `bench/bench.py`, `bench/agent_bench.py`, and `bench/architecture_bench.py`

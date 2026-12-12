@@ -430,4 +430,5 @@ def inherited_hint(tree, xpath):
     others = [name for name in owners if name != parent]
     return (f"after ParentName inheritance it matches {len(nodes)} node(s) inherited from "
             f"{parent!r}{' (also ' + ', '.join(map(repr, others)) + ')' if others else ''}; "
-            f"patch the parent ({target}) or add the field to the child")
+            f"for one child use PatchOperationAdd on the raw child with the named field inside value. "
+            f"Only patch the parent ({target}) if all affected children should change")

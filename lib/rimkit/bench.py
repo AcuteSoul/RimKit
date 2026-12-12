@@ -1,6 +1,6 @@
 """Offline regression smoke and optional local model benchmark.
 
-Usage: rimkit bench smoke|model|compare|report ...
+Usage: rimkit bench smoke|model|understand|compare|report ...
 """
 from __future__ import annotations
 
@@ -49,7 +49,16 @@ def _smoke_cases():
     def lookup_case():
         lines = ["public class BenchType", "{", "\tpublic int Read(int id)", "\t{", "\t}", "}"]
         hits = member_lines("fixture.cs", 0, lines)
-        return {"expected": True, "actual": any("Read(int id)" in x[1] for x in hits), "ok": any("Read(int id)" in x[1] for x in hits)}
+        from rimkit.mechanics import source_classes
+        body = """namespace Demo {
+class A : Building { public void Tick() { ExposeData(); } }
+class B : Building { public void ExposeData() {} }
+}"""
+        members = {cls["qualified"]: [cb["member"] for cb in cls["callbacks"]]
+                   for cls in source_classes(body)}
+        actual = {"lookup": any("Read(int id)" in x[1] for x in hits), **members}
+        expected = {"lookup": True, "Demo.A": ["Tick"], "Demo.B": ["ExposeData"]}
+        return {"expected": expected, "actual": actual, "ok": actual == expected}
 
     def profile_case():
         with tempfile.TemporaryDirectory(prefix="rimkit-bench-") as temp:
@@ -61,9 +70,12 @@ def _smoke_cases():
             return {"expected": "bench.author", "actual": parsed.id, "ok": ok}
 
     def patch_case():
-        root = etree.fromstring(b'<Patch><Operation Class="PatchOperationReplace"><xpath>/Defs/ThingDef[defName="Steel"]/stackLimit</xpath><value><stackLimit>150</stackLimit></value></Operation></Patch>')
-        ops = check.patch_operations(root)
-        ok = len(ops) == 1 and ops[0].get("Class") == "PatchOperationReplace" and "Steel" in ops[0].findtext("xpath", "")
+        from rimkit.understanding import patch_matches
+        xml = ('<Patch><Operation Class="PatchOperationAdd">'
+               '<xpath>/Defs/ThingDef[defName="Test_Fiber"]</xpath>'
+               '<value><stackLimit>110</stackLimit></value></Operation></Patch>')
+        wrong = xml.replace("Add", "Replace").replace("]</xpath>", "]/stackLimit</xpath>")
+        ok = patch_matches(xml, "Fiber", 110) and not patch_matches(wrong, "Fiber", 110)
         return {"expected": True, "actual": ok, "ok": ok}
 
     def diagnostic_case():
@@ -84,7 +96,8 @@ def _smoke_cases():
             f"<ThingDef><defName>Demo_{n}</defName></ThingDef>" for n in range(30)) + "\n</Defs>")
         config = game / "ModsConfig.xml"
         config.write_text("<ModsConfigData><version>1.6</version><activeMods><li>bench.example</li></activeMods></ModsConfigData>")
-        env.update(RIMWORLD_GAME=str(game), RIMWORLD_MODSCONFIG=str(config),
+        env.update(RIMKIT_CONTEXT_TOKENS="32768", RIMKIT_REPLY_BYTES="16384",
+                   RIMWORLD_GAME=str(game), RIMWORLD_MODSCONFIG=str(config),
                    RIMWORLD_WORKSHOP=str(game / "Empty"), RIMKIT_INDEX_FILE=str(game / "absent"))
         requests = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}},
                     {"jsonrpc":"2.0","method":"notifications/initialized"},
@@ -215,6 +228,8 @@ def _load(path):
 
 def compare(args):
     before, after = _load(args.before), _load(args.after)
+    if before.get("exercise_sha256") != after.get("exercise_sha256"):
+        raise ValueError("different exercises cannot be compared")
     if before.get("kind") != after.get("kind"):
         raise ValueError("benchmark kinds differ")
     old = {c["name"]:c for c in before.get("cases",[])}
@@ -223,7 +238,7 @@ def compare(args):
         prior=old.get(case["name"])
         rows.append({"name":case["name"],"before_ok":prior.get("ok") if prior else None,"after_ok":case.get("ok"),
                      "before_ms":prior.get("elapsed_ms") if prior else None,"after_ms":case.get("elapsed_ms"),
-                     "latency_ratio":round(case["elapsed_ms"]/prior["elapsed_ms"],3) if prior and prior.get("elapsed_ms") else None})
+                     "latency_ratio":round(case["elapsed_ms"]/prior["elapsed_ms"],3) if prior and prior.get("elapsed_ms") and case.get("elapsed_ms") is not None else None})
     for missing in old.keys() - {r["name"] for r in rows}:
         rows.append(dict(name=missing,before_ok=old[missing]["ok"],after_ok=False,latency_ratio=None))
     for row in rows:
@@ -243,12 +258,18 @@ def _write(data, path):
 def report(args):
     data=_load(args.input)
     rows=data.get("cases",[])
+    def elapsed(row):
+        if row.get("elapsed_ms") is not None:
+            return f"{row['elapsed_ms']} ms"
+        if row.get("elapsed_s") is not None:
+            return f"{row['elapsed_s']} s"
+        return "—"
     if args.format == "json": out=json.dumps(data,indent=2,ensure_ascii=False)+"\n"
     elif args.format == "markdown":
         out="# RimKit benchmark\n\n| Case | Category | Pass | Elapsed |\n|---|---|---:|---:|\n"
-        out += "".join(f"| {c.get('name','')} | {c.get('category','')} | {'yes' if c.get('ok') else 'no'} | {c.get('elapsed_ms', c.get('elapsed_s', ''))} {'ms' if 'elapsed_ms' in c else 's'} |\n" for c in rows)
+        out += "".join(f"| {c.get('name','')} | {c.get('category','')} | {'yes' if c.get('ok') else 'no'} | {elapsed(c)} |\n" for c in rows)
     else:
-        body="".join(f"<tr><td>{html.escape(str(c.get('name','')))}</td><td>{html.escape(str(c.get('category','')))}</td><td>{'PASS' if c.get('ok') else 'FAIL'}</td><td>{html.escape(str(c.get('elapsed_ms',c.get('elapsed_s',''))))} {'ms' if 'elapsed_ms' in c else 's'}</td></tr>" for c in rows)
+        body="".join(f"<tr><td>{html.escape(str(c.get('name','')))}</td><td>{html.escape(str(c.get('category','')))}</td><td>{'PASS' if c.get('ok') else 'FAIL'}</td><td>{html.escape(elapsed(c))}</td></tr>" for c in rows)
         out=f"<!doctype html><meta charset=utf-8><title>RimKit benchmark</title><h1>RimKit benchmark</h1><table><thead><tr><th>Case</th><th>Category</th><th>Pass</th><th>Elapsed</th></tr></thead><tbody>{body}</tbody></table>\n"
     Path(args.output).parent.mkdir(parents=True,exist_ok=True)
     Path(args.output).write_text(out,encoding="utf-8")
@@ -259,6 +280,8 @@ def report(args):
 def main(argv=None):
     parser=argparse.ArgumentParser(prog="rimkit bench",description=__doc__)
     subs=parser.add_subparsers(dest="command",required=True)
+    from rimkit.understanding import register
+    register(subs)
     p=subs.add_parser("smoke",aliases=["tools"],help="deterministic offline regression checks"); p.add_argument("--output",default="bench-results.json"); p.set_defaults(run=smoke)
     p=subs.add_parser("model",help="optional local semantic task"); p.add_argument("--model",required=True); p.add_argument("--url"); p.add_argument("--evidence-file",help="RimKit lookup evidence text included in prompts"); p.add_argument("--timeout",type=float,default=120); p.add_argument("--output",default="bench-model.json"); p.set_defaults(run=model)
     p=subs.add_parser("compare",help="compare two benchmark JSON files"); p.add_argument("before"); p.add_argument("after"); p.add_argument("--max-ratio",type=float,default=1.5); p.add_argument("--output",default="bench-compare.json"); p.set_defaults(run=compare)

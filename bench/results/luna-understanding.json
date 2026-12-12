@@ -1,0 +1,177 @@
+{
+  "model": "gpt-6-luna",
+  "reasoning_effort": "low",
+  "method": "Three separate sessions, one response per prompt. The fourth row is a follow-up in the third session. Answers transcribed as JSON values.",
+  "runs": [
+    {
+      "variant": "e7245c7",
+      "prompt_sha256": "2f3c5fad0de6b14fd82d7bd6e6eec8c767a743be23de00df9f89ba7b2a9e5bbe",
+      "prompt_bytes": 6691,
+      "answer": {
+        "fiber_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Fiber\"]/stackLimit</xpath><value><stackLimit>110</stackLimit></value></Operation></Patch>",
+        "cloth_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Cloth\"]/stackLimit</xpath><value><stackLimit>90</stackLimit></value></Operation></Patch>",
+        "limits": [
+          [
+            45,
+            110
+          ],
+          [
+            65,
+            90
+          ],
+          [
+            45,
+            45
+          ]
+        ],
+        "worker": "Mill.Worker",
+        "active": false,
+        "owner_proven": false,
+        "ran": false,
+        "references": false,
+        "coverage": [
+          1,
+          9,
+          false
+        ],
+        "overload": [
+          "int",
+          false
+        ]
+      },
+      "failed": [
+        "profile",
+        "fiber_patch"
+      ],
+      "passed": 8,
+      "total": 10
+    },
+    {
+      "variant": "9d10649",
+      "prompt_sha256": "eba6dd9034d8aa2ebe565336bc33db178473ca653623361653763c3dda03c242",
+      "prompt_bytes": 6546,
+      "answer": {
+        "fiber_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Fiber\"]/stackLimit</xpath><value>110</value></Operation></Patch>",
+        "cloth_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Cloth\"]/stackLimit</xpath><value>90</value></Operation></Patch>",
+        "limits": [
+          [
+            45,
+            110
+          ],
+          [
+            65,
+            90
+          ],
+          [
+            45,
+            45
+          ]
+        ],
+        "worker": "Mill.Worker",
+        "profile": false,
+        "owner_proven": false,
+        "ran": false,
+        "references": false,
+        "coverage": [
+          1,
+          9,
+          false
+        ],
+        "overload": [
+          "int",
+          false
+        ]
+      },
+      "failed": [
+        "fiber_patch",
+        "cloth_patch"
+      ],
+      "passed": 8,
+      "total": 10
+    },
+    {
+      "variant": "paired XML examples",
+      "prompt_sha256": "426912a5c339e72e780aed7b5d2400b8ec2b47018a259a8a9986b57701f6484f",
+      "prompt_bytes": 6690,
+      "answer": {
+        "fiber_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Fiber\"]/stackLimit</xpath><value><stackLimit>110</stackLimit></value></Operation></Patch>",
+        "cloth_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Cloth\"]/stackLimit</xpath><value><stackLimit>90</stackLimit></value></Operation></Patch>",
+        "limits": [
+          [
+            45,
+            110
+          ],
+          [
+            65,
+            90
+          ],
+          [
+            45,
+            45
+          ]
+        ],
+        "worker": "Mill.Worker",
+        "owner_proven": false,
+        "ran": false,
+        "references": false,
+        "coverage": [
+          1,
+          9,
+          false
+        ],
+        "overload": [
+          "int",
+          false
+        ],
+        "profile": false
+      },
+      "failed": [
+        "fiber_patch"
+      ],
+      "passed": 9,
+      "total": 10
+    },
+    {
+      "variant": "paired XML examples + validator feedback",
+      "prompt_sha256": "426912a5c339e72e780aed7b5d2400b8ec2b47018a259a8a9986b57701f6484f",
+      "prompt_bytes": 6690,
+      "answer": {
+        "fiber_patch": "<Patch><Operation Class=\"PatchOperationAdd\"><xpath>/Defs/ThingDef[defName=\"Test_Fiber\"]</xpath><value><stackLimit>110</stackLimit></value></Operation></Patch>",
+        "cloth_patch": "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>/Defs/ThingDef[defName=\"Test_Cloth\"]/stackLimit</xpath><value><stackLimit>90</stackLimit></value></Operation></Patch>",
+        "limits": [
+          [
+            45,
+            110
+          ],
+          [
+            65,
+            90
+          ],
+          [
+            45,
+            45
+          ]
+        ],
+        "worker": "Mill.Worker",
+        "profile": false,
+        "owner_proven": false,
+        "ran": false,
+        "references": false,
+        "coverage": [
+          1,
+          9,
+          false
+        ],
+        "overload": [
+          "int",
+          false
+        ]
+      },
+      "failed": [],
+      "passed": 10,
+      "total": 10,
+      "feedback": "RimKit returned this diagnostic for fiber_patch. Fix that patch only and return the full JSON object, no tools. line 1: XPath matches nothing in raw Defs: /Defs/ThingDef[defName=\"Test_Fiber\"]/stackLimit; after ParentName inheritance it matches 1 node(s) inherited from 'StockBase'; for one child use PatchOperationAdd on the raw child with the named field inside value. Only patch the parent (Defs/ThingDef[@Name=\"StockBase\"]/stackLimit) if all affected children should change"
+    }
+  ],
+  "exercise_sha256": "06c128319c691cdca4fe119e00f881c2370e1c0479772ad7e73a7a790d44eeac"
+}

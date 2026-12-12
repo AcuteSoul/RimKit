@@ -20,9 +20,12 @@ Use installed evidence for API names, signatures, XML and game behavior. Run `ri
 - `rimkit find --context MOD` shows folders, DLLs and docs. `rimkit find --in MOD -s TERM` searches one mod. Check another mod's real 1.6 source and Defs before relying on its types.
 - `rimkit find -d NAME` gives raw XML. Scope with `rimkit find --in MOD -d NAME`. Use `rimkit find -t tag` for examples. Defs need a <Defs> root and unique prefixed defName.
 - Compare raw XML with effective values after supported patches and inheritance: `rimkit find -d NAME --effective --mod DIR`. Check shared parent changes with --impact. Inspect overlaps via `rimkit check conflicts --mod DIR`.
-- Asked for an XML patch? Return a complete <Patch> document. Never redeclare an existing ThingDef. Patches run BEFORE inheritance. For a field inherited but absent on the raw child use this shape:
-  <Patch><Operation Class="PatchOperationAdd"><xpath>/Defs/ThingDef[defName="X"]</xpath><value><field>VALUE</field></value></Operation></Patch>
-  Replace X, field and VALUE. For an existing field use PatchOperationReplace and append /field to the XPath. Change [@Name="Parent"] only if all affected children are intended. Verify with `rimkit check patch FILE`.
+- XML patch for one child: inspect the RAW child. Patches run BEFORE inheritance. Never redeclare the Def or change a shared parent for a single child. Choose by field presence, even if an effective value exists.
+  ABSENT or inherited only → Add to the child:
+  <Patch><Operation Class="PatchOperationAdd"><xpath>/Defs/ThingDef[defName="X"]</xpath><value><field>V</field></value></Operation></Patch>
+  PRESENT on child → Replace the field:
+  <Patch><Operation Class="PatchOperationReplace"><xpath>/Defs/ThingDef[defName="X"]/field</xpath><value><field>V</field></value></Operation></Patch>
+  Substitute X, field, V. Always nest the named element inside value. Verify with `rimkit check patch FILE`.
 - `rimkit find Type.Method` lists overloads (--all includes private). source_text is unverified. Confirm exact DLL signatures with `rimkit find --signature DLL TYPE MEMBER` using the full type. Read bodies via `rimkit find --dll DLL TYPE MEMBER`.
 - Harmony arguments must match the chosen overload. Use `rimkit check harmony DIR`. If Harmony fails to load, report it. Never work around it with reflection.
 - Keep Scribe keys stable in ExposeData/PostExposeData. Compare with `rimkit check saves DIR OLD_DIR`. Avoid global scans per tick. Prefer events or cached lists.
