@@ -157,7 +157,21 @@ def xml_risks(root, mod, release, active, report, hashes, issues):
                            f"{detail} Compare effective values before assuming all change.")
 
 
-def inspect(target, field=None, owner=None, limit=20):
+def state_filter(rows, writes, reads, save_key):
+    if not (writes or reads or save_key is not None):
+        return rows
+    kinds = {"ref", "read_write"} if writes or reads else set()
+    if writes:
+        kinds.update({"write", "out", "caller", "repeat_risk"})
+    if reads:
+        kinds.add("read")
+    return [r for r in rows if r.get("access", r["kind"]) in kinds
+            or (writes and r["kind"] == "declaration" and r.get("value") is not None)
+            or (save_key is not None and r["kind"] == "scribe" and
+                (save_key is True or r.get("value") == save_key))]
+
+
+def inspect(target, field=None, owner=None, limit=20, *, writes=False, reads=False, save_key=None):
     operation = "rimkit.state" if field is not None else "rimkit.check.mechanics"
     if field is not None and not field.isidentifier():
         return error(operation, "invalid_input", "Use a field or property name and qualify the owner with --type.")
@@ -196,9 +210,12 @@ def inspect(target, field=None, owner=None, limit=20):
     if field:
         owners = report["owners"]
         extra.update(field=field, owners=owners, unresolved=report["unresolved"])
+        if report["storage"]:
+            extra["storage"] = report["storage"]
         if report["unresolved"]:
             issues.append(f"{report['unresolved']} unbound same-name references omitted")
-        status = "ambiguous" if len(owners) > 1 else "found" if owners else "not_found"
+        rows = state_filter(rows, writes, reads, save_key)
+        status = "ambiguous" if len(owners) > 1 else "found" if rows else "not_found"
     else:
         try:
             rows.extend(xml_risks(root, mod, release, active, report, hashes, issues))
@@ -213,8 +230,9 @@ def inspect(target, field=None, owner=None, limit=20):
     for row in rows[:limit]:
         site = row["site"]
         path = site["file"]
-        if row.get("related"):
-            row["related"]["sha256"] = hashes[row["related"]["file"]]
+        for key in ("related", "guard_site"):
+            if row.get(key):
+                row[key]["sha256"] = hashes[row[key]["file"]]
         results.append(with_evidence({k: v for k, v in row.items() if v is not None},
             provenance(operation, "source_text" if path.lower().endswith(".cs") else "mod_xml",
                        root / path, hashes[path], line=site["line"])))
@@ -222,6 +240,24 @@ def inspect(target, field=None, owner=None, limit=20):
                     truncated=len(rows) > limit or len(issues) > 5, warnings=issues[:5],
                     evidence=[r["evidence_id"] for r in results], inputs=hashes, **extra,
                     unknowns=["Local source only. No game assemblies, project defines, patch replay or runtime verification."])
+
+
+def describe(row):
+    if row.get("message"):
+        return row["message"]
+    kind, member = row["kind"], row.get("member")
+    if kind == "property_backing":
+        verb = "reads" if row["access"] == "read" else "writes"
+        return f"{member} {verb} {row['backing_field']} ({row['storage']})"
+    if kind == "caller":
+        return f"{member} calls {row['transition']}"
+    if kind == "scribe":
+        key = json.dumps(row["value"], ensure_ascii=False) if "value" in row else "unresolved"
+        return f"Scribe key {key} in {member}"
+    if kind == "declaration":
+        return "declaration" + (f" = {row['value']}" if "value" in row else "")
+    access = row.get("transition") or kind
+    return f"{member}  {access}" if member else access
 
 
 def main():
@@ -232,25 +268,33 @@ def main():
     if state:
         parser.add_argument("field", help="field or property name")
         parser.add_argument("--type", dest="owner", help="fully qualified declaring type")
+        parser.add_argument("--writes", action="store_true", help="write sites and related local caller evidence")
+        parser.add_argument("--reads", action="store_true", help="read sites and related property evidence")
+        parser.add_argument("--save-key", nargs="?", const=True, metavar="KEY",
+                            help="Scribe bindings, optionally matching an exact key")
     parser.add_argument("--limit", type=int, choices=range(1, 101), default=20, metavar="1..100")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    report = inspect(args.mod, getattr(args, "field", None), getattr(args, "owner", None), args.limit)
+    filters = dict(writes=args.writes, reads=args.reads, save_key=args.save_key) if state else {}
+    report = inspect(args.mod, getattr(args, "field", None), getattr(args, "owner", None), args.limit, **filters)
     code = 2 if report["status"] == "invalid_input" else int(not report["ok"])
     if args.json:
         return emit(report, code)
     print(f"{report['status']} [local source only] {report.get('root', args.mod)}")
     if report.get("owners"):
-        print("Owner " + ", ".join(report["owners"]) + (" (select --type)" if report["status"] == "ambiguous" else ""))
+        suffix = " (select --type)" if report["status"] == "ambiguous" else f" [{report['storage']}]"
+        print("Owner " + ", ".join(report["owners"]) + suffix)
     for issue in report["warnings"]:
         print("? " + issue)
     for row in report["results"]:
         site = row["site"]
-        detail = row.get("message") or (row["kind"] + " " + row.get("member", "")).strip()
-        if "value" in row:
-            detail += " " + row["value"]
+        detail = describe(row)
         if row.get("guard"):
             detail += " [guard " + row["guard"] + "]"
+        lifecycle = " / ".join(row[k] for k in ("lifecycle", "phase") if k in row)
+        if lifecycle:
+            label = " / reset candidate" if row.get("reset_candidate") else ""
+            detail += f" [{lifecycle}{label}]"
         if row.get("related"):
             detail += f" (see {row['related']['file']}:{row['related']['line']})"
         print(f"{site['file']}:{site['line']}  {detail}")

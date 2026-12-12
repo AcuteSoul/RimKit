@@ -5,7 +5,8 @@
 ```sh
 rimkit examples workgiver --uses CanReserve
 rimkit examples jobs --uses Reserve --limit 2
-rimkit examples scribe --in ./MyMod/Source --json
+rimkit examples workgiver --uses CanReserve --uses JobMaker.MakeJob
+rimkit examples scribe --in ./MyMod/Source --interface IExposable --field pending --callback ExposeData --json
 ```
 
 Search the local decompilation (`rimkit decomp`, or `RIMKIT_DECOMP`).
@@ -16,28 +17,69 @@ work offline. They read files and leave the mod, profile and game untouched.
 |---|---|
 | `workgiver` | WorkGiver or WorkGiver_Scanner callback |
 | `jobs` | JobDriver reservation or toil callback |
+| `thinktree` | Think node job selection or condition callback |
 | `thing-comp` | ThingComp spawn, tick or save callback |
 | `hediff` | Hediff, HediffWithComps or HediffComp callback |
+| `need` | Need update, initialization or save callback |
 | `stats` | StatPart or StatWorker callback |
+| `recipe` | RecipeWorker or Recipe_Surgery callback |
+| `ability` | Ability or CompAbilityEffect callback |
+| `gene` | Gene add, removal, tick or save callback |
+| `incident` | IncidentWorker eligibility or execution callback |
+| `building` | Building or ThingWithComps lifecycle callback |
 | `defs` | C# Def subclass with PostLoad, ResolveReferences or ConfigErrors. For XML use `rimkit find -d NAME`. |
 | `ticks` | Recognized tick callback on a supported base class |
-| `scribe` | Scribe_*.Look call within a recognized save callback |
+| `scribe` | Scribe_*.Look call within a recognized save callback, including direct IExposable implementations |
+| `harmony` | A conventional callback in a class marked HarmonyPatch, or a method marked HarmonyPrefix, HarmonyPostfix, HarmonyFinalizer or HarmonyTranspiler |
 
-`--uses` filters by an exact recognized call inside the relevant callback.
-Examples include `CanReserve`, `CanReserveAndReach`, `Reserve`, `JobMaker.MakeJob`, `Toils_General.Wait`
-and `Scribe_Values.Look`. Candidates with more distinct callbacks come first,
-then more distinct (callback, action) pairs. File, line and class break ties.
+Repeat `--uses` to require all named actions in the same class's relevant
+callbacks. Examples include `CanReserve`, `CanReserveAndReach`, `Reserve`,
+`JobMaker.MakeJob`, `Toils_General.Wait` and `Scribe_Values.Look`.
+`--callback` (also `--lifecycle`) restricts the search to one named callback.
+`--interface` matches names in the directly declared base list, and `--field`
+matches an identifier inside the selected callbacks. A field match can also
+refer to a parameter, local or member on another object. Use `rimkit state MOD FIELD`
+to inspect bound reads and writes.
+
+Candidates with a wider range of action roles and relevant callbacks rank
+first, with caps on both counts. Shorter classes break ties before file order.
 The default is three classes, configurable from one to ten. Each shows up to
-six distinct pairs. Repeated calls do not raise a class's rank.
+six distinct callback/action pairs or one pair per requested action if you
+ask for more than six. Repeated calls do not raise a class's rank.
 
 `--json` records source paths, SHA-256 hashes, lines and evidence IDs. Check
 `status`, `skipped_files` and `truncated` before using a negative result.
-`found` means a source pattern matched. The scanner uses direct base names
+`found` means a source pattern matched. `callback_declarations` identifies
+declared methods, while `actions` identifies recognized expressions and their
+enclosing method. For example, `TryMakePreToilReservations` is a callback,
+`CanReserve` is a reservation probe and `Reserve` is a reservation attempt.
+Scribe actions record literal save labels with their field expression when
+recognizable. The scanner uses direct base names
 and recognizable method bodies. Indirect inheritance, aliases, helpers and
 conditional code can obscure or misrepresent a match. Read the method body
 and verify the installed assembly before relying on behavior. Review text
 is a suggestion, separate from source evidence. A brief trace can show one
 such suggestion without running another search.
+
+## Explain a mechanic
+
+```sh
+rimkit explain reservations
+rimkit explain job-lifecycle --json
+rimkit explain scribe --dll /path/to/Assembly-CSharp.dll
+```
+
+`rimkit explain` also covers `ticking`, `def-inheritance`, `thinktree` and
+`harmony`. It gives concise RimWorld 1.6 guidance with a command to follow
+up. It checks a short list of type, field or method anchors against the
+installed game or Harmony DLL, or the DLL selected with `--dll`. JSON
+reports the assembly path and hash for each confirmed declaration.
+`metadata_status` reports `complete`, `partial`, `not_found` or `unchecked`.
+The authored guidance still appears when the DLL is unavailable. In that case
+the command exits 1 with `unchecked`. Confirm actual callers, patch behavior
+and execution using source, static IL and game testing as appropriate.
+
+## Check Harmony patches and save keys
 
 `rimkit check harmony DIR` scans C# source for explicit Harmony targets and
 checks patch arguments against unique indexed overloads when metadata is

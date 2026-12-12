@@ -69,7 +69,7 @@ def declarations(node, name, tree, sources, inheritance, issues):
     from rimkit.flow import xml_steps
     links = []
     fields = {"class", "thingClass", "workerClass", "driverClass", "jobDriverClass",
-              "hediffClass", "compClass", "giverClass", "recipeWorkerClass", "geneClass", "abilityClass", "verbClass", "jobClass"}
+              "hediffClass", "compClass", "giverClass", "recipeWorkerClass", "geneClass", "needClass", "abilityClass", "verbClass", "jobClass"}
     common = {"defName": name, "def_type": node.tag}
     links.append(dict(common, file=sources[node], line=node.find("defName").sourceline, status="exact_xml"))
     try:
@@ -169,7 +169,7 @@ def trace_flow(context, term, issues):
                 issues.append(f"ambiguous short type {key}; use a namespace-qualified class")
                 continue
             for cls in matches:
-                if not cls["base"] and not selected:
+                if not cls["base"] and not cls["callbacks"] and not selected:
                     continue
                 binding = {k: v for k, v in cls.items() if k != "steps"}
                 if binding in bindings:
@@ -216,19 +216,34 @@ def call_edges(context, term, links, bindings, issues):
                 return (name, member) in callbacks
             return term in (member, name, f"{name}.{member}", f"{name.split('.')[-1]}.{member}")
 
+        # Resolve all matching methods in one pass. A virtual call to a base
+        # slot is evidence of a possible receiver, never a direct caller.
+        from rimkit.relations import RelationGraph, method_id
+        graph = RelationGraph(index)
+        targets = [method_id(row) for methods in graph.methods.values() for row in methods if matches(row)]
+        if targets:
+            records = graph.follow(targets, ("callers", "callees"))
+        else:
+            # API references can still be present when the target assembly is
+            # outside the index. Only expose explicit matching call sites.
+            records = (dict(edge, direction="incoming" if matches(edge["to"]) else "outgoing")
+                       for edge in graph.calls if matches(edge["to"]) or matches(edge["from"]))
         hits = []
-        for edge in index.get("records", []):
-            if (edge.get("source_kind") != "metadata_il" or edge.get("status") != "exact"
-                    or edge.get("kind") != "calls"):
-                continue
+        for edge in records:
             src, dst = edge["from"], edge["to"]
-            incoming = matches(dst)
-            if incoming or matches(src):
-                hits.append({"from": src["signature"], "to": dst["signature"],
-                             "type": (dst if incoming else src)["type"],
-                             "direction": "incoming" if incoming else "outgoing",
-                             "status": "STATIC_IL", "evidence_id": edge["evidence_id"]})
-        return hits
+            incoming = edge["direction"] == "incoming"
+            target = edge.get("dispatch_target")
+            hit = {"from": src["signature"], "to": dst["signature"],
+                   "type": (target or (dst if incoming else src))["type"],
+                   "direction": edge["direction"], "evidence_id": edge["evidence_id"],
+                   "status": {"exact": "STATIC_IL", "possible": "POSSIBLE_DISPATCH",
+                              "unresolved": "UNRESOLVED"}[edge["status"]]}
+            if target:
+                hit["dispatch_target"] = target["signature"]
+            hits.append(hit)
+        if any(hit["status"] != "STATIC_IL" for hit in hits):
+            issues.append("possible dispatch and unresolved calls require receiver or target verification")
+        return sorted(hits, key=lambda hit: (hit["status"] != "STATIC_IL", hit["direction"] != "incoming"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         issues.append("unreadable IL index; rebuild before tracing calls")
         return []
@@ -265,7 +280,7 @@ def main():
     unknowns = []
     links, bindings, steps = trace_flow(context, term, unknowns)
     edges = call_edges(context, term, links, bindings, unknowns)
-    callers = list(dict.fromkeys(edge["from"] for edge in edges if edge["direction"] == "incoming"))
+    callers = list(dict.fromkeys(edge["from"] for edge in edges if edge["direction"] == "incoming" and edge["status"] == "STATIC_IL"))
     if links:
         unknowns.append("local XML before patches; use --effective for profile replay")
     if edges:

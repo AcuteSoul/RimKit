@@ -10,12 +10,14 @@ using System.Text;
 // Usage: Index ASSEMBLY [--types-only]. --types-only skips IL edges (rwfind's type index).
 var typesOnly = args.Contains("--types-only");
 using var file = File.OpenRead(args[0]);
+var assemblyHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant();
+file.Position = 0;
 using var pe = new PEReader(file);
 var metadata = pe.GetMetadataReader();
 var names = new TypeNames();
+var assemblyName = metadata.IsAssembly ? metadata.GetString(metadata.GetAssemblyDefinition().Name) : null;
 var types = new List<object>();
 var edges = new List<object>();
-var assemblyHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(args[0]))).ToLowerInvariant();
 
 var one = new OpCode[0x100];
 var two = new OpCode[0x100];
@@ -132,7 +134,10 @@ foreach (var handle in metadata.TypeDefinitions)
             .Select(g => metadata.GetString(metadata.GetGenericParameter(g).Name)).ToArray(),
         interfaces = definition.GetInterfaceImplementations()
             .Select(i => names.GetType(metadata, metadata.GetInterfaceImplementation(i).Interface)).ToArray(),
+        interface_assemblies = definition.GetInterfaceImplementations()
+            .Select(i => AssemblyScope(metadata.GetInterfaceImplementation(i).Interface)).ToArray(),
         base_type = baseName,
+        base_assembly = AssemblyScope(definition.BaseType),
         metadata_token = MetadataTokens.GetToken(handle),
         methods,
         fields,
@@ -142,15 +147,16 @@ foreach (var handle in metadata.TypeDefinitions)
     if (typesOnly)
         continue;
     if (!definition.BaseType.IsNil)
-        edges.Add(Edge("inherits", TypeIdentity(typeName, null, MetadataTokens.GetToken(handle)),
-                       TypeIdentity(names.GetType(metadata, definition.BaseType), null, MetadataTokens.GetToken(definition.BaseType)),
+        edges.Add(Edge("inherits", TypeIdentity(typeName, null, MetadataTokens.GetToken(handle), scope: assemblyName),
+                       TypeIdentity(names.GetType(metadata, definition.BaseType), null, MetadataTokens.GetToken(definition.BaseType),
+                                    scope: AssemblyScope(definition.BaseType)),
                        null, new [] {"static metadata relationship"}));
     foreach (var iface in definition.GetInterfaceImplementations())
     {
         var implementation = metadata.GetInterfaceImplementation(iface);
-        edges.Add(Edge("implements", TypeIdentity(typeName, null, MetadataTokens.GetToken(handle)),
+        edges.Add(Edge("implements", TypeIdentity(typeName, null, MetadataTokens.GetToken(handle), scope: assemblyName),
                        TypeIdentity(names.GetType(metadata, implementation.Interface), null,
-                                    MetadataTokens.GetToken(implementation.Interface)),
+                                    MetadataTokens.GetToken(implementation.Interface), scope: AssemblyScope(implementation.Interface)),
                        null, new [] {"static metadata relationship"}));
     }
     foreach (var implementationHandle in definition.GetMethodImplementations())
@@ -166,6 +172,7 @@ foreach (var handle in metadata.TypeDefinitions)
         var method = metadata.GetMethodDefinition(methodHandle);
         if (method.RelativeVirtualAddress == 0)
             continue;
+        var source = ResolveTarget(metadata, names, methodHandle, "calls");
         var body = pe.GetMethodBody(method.RelativeVirtualAddress);
         var il = body.GetILContent();
         try
@@ -191,19 +198,16 @@ foreach (var handle in metadata.TypeDefinitions)
             if (kind is null)
                 continue;
             var destination = ResolveTarget(metadata, names, target, kind);
-            edges.Add(Edge(kind,
-                TypeIdentity(typeName, metadata.GetString(method.Name), MetadataTokens.GetToken(methodHandle)),
-                destination, instruction.Offset, new [] {"static IL metadata; runtime execution not established"}));
+            edges.Add(Edge(kind, source, destination, instruction.Offset,
+                new [] {"static IL metadata; runtime execution not established"}, op.Name));
             if (kind == "calls" && destination.member == ".ctor")
-                edges.Add(Edge("uses_constructor",
-                    TypeIdentity(typeName, metadata.GetString(method.Name), MetadataTokens.GetToken(methodHandle)),
-                    destination, instruction.Offset, new [] {"static IL metadata; runtime execution not established"}));
+                edges.Add(Edge("uses_constructor", source, destination, instruction.Offset,
+                    new [] {"static IL metadata; runtime execution not established"}, op.Name));
         }
         }
         catch (IndexOutOfRangeException)
         {
-            edges.Add(Edge("calls", TypeIdentity(typeName, metadata.GetString(method.Name),
-                         MetadataTokens.GetToken(methodHandle)),
+            edges.Add(Edge("calls", source,
                          TypeIdentity("<unresolved>", null, null), null,
                          new [] {"malformed or unsupported IL operand"}));
         }
@@ -212,36 +216,63 @@ foreach (var handle in metadata.TypeDefinitions)
 
 Console.WriteLine(JsonSerializer.Serialize(new {
     assembly = Path.GetFullPath(args[0]),
+    assembly_name = assemblyName,
     assembly_sha256 = assemblyHash,
     types,
     edges
 }));
 
-object Edge(string kind, (string type, string? member, int? token, string? signature) from,
-            (string type, string? member, int? token, string? signature) to, int? offset, string[] unknowns) =>
+object Edge(string kind, (string type, string? member, int? token, string? signature, string? assembly) from,
+            (string type, string? member, int? token, string? signature, string? assembly) to,
+            int? offset, string[] unknowns, string? opcode = null) =>
     new {
         kind,
         from = Identity(from),
         to = Identity(to),
         il_offset = offset?.ToString("X4"),
+        opcode,
         source_kind = "metadata_il",
-        status = to.type == "<unresolved>" ? "unresolved" : "exact",
+        status = to.type == "<unresolved>" || kind is "calls" or "uses_constructor" && to.signature is null
+            ? "unresolved" : "exact",
         unknowns,
         evidence_id = "ev-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { kind, from = Identity(from), to = Identity(to), offset, assemblyHash })))).ToLowerInvariant()
     };
 
-object Identity((string type, string? member, int? token, string? signature) value) => new {
-    assembly_sha256 = assemblyHash, type = value.type, member = value.member,
+object Identity((string type, string? member, int? token, string? signature, string? assembly) value) => new {
+    assembly_sha256 = value.assembly == assemblyName && (value.token >> 24) is 0x02 or 0x04 or 0x06
+        ? assemblyHash : null,
+    assembly_name = value.assembly, type = value.type, member = value.member,
     signature = value.signature ?? (value.member is null ? value.type : value.type + "." + value.member),
     metadata_token = value.token is null ? null : "0x" + value.token.Value.ToString("X8")
 };
 
-(string type, string? member, int? token, string? signature) TypeIdentity(
-    string type, string? member, int? token, string? signature = null) =>
-    (type, member, token, signature);
+(string type, string? member, int? token, string? signature, string? assembly) TypeIdentity(
+    string type, string? member, int? token, string? signature = null, string? scope = null) =>
+    (type, member, token, signature, scope);
 
-(string type, string? member, int? token, string? signature) ResolveTarget(
+string? AssemblyScope(EntityHandle handle)
+{
+    while (!handle.IsNil)
+    {
+        switch (handle.Kind)
+        {
+            case HandleKind.TypeReference:
+                handle = metadata.GetTypeReference((TypeReferenceHandle)handle).ResolutionScope;
+                break;
+            case HandleKind.AssemblyReference:
+                return metadata.GetString(metadata.GetAssemblyReference((AssemblyReferenceHandle)handle).Name);
+            case HandleKind.TypeDefinition:
+            case HandleKind.ModuleDefinition:
+                return assemblyName;
+            default:
+                return null;
+        }
+    }
+    return null;
+}
+
+(string type, string? member, int? token, string? signature, string? assembly) ResolveTarget(
     MetadataReader reader, TypeNames printer, EntityHandle handle, string kind)
 {
     try
@@ -254,13 +285,13 @@ object Identity((string type, string? member, int? token, string? signature) val
             var owner = printer.GetTypeFromDefinition(reader, method.GetDeclaringType(), 0);
             var signature = method.DecodeSignature(printer, null);
             return TypeIdentity(owner, reader.GetString(method.Name), MetadataTokens.GetToken(handle),
-                $"{signature.ReturnType} {owner}.{reader.GetString(method.Name)}({string.Join(", ", signature.ParameterTypes)})");
+                MethodSignature(signature, owner, reader.GetString(method.Name)), assemblyName);
         }
         if (handle.Kind == HandleKind.FieldDefinition)
         {
             var field = reader.GetFieldDefinition((FieldDefinitionHandle)handle);
             var owner = printer.GetTypeFromDefinition(reader, field.GetDeclaringType(), 0);
-            return TypeIdentity(owner, reader.GetString(field.Name), MetadataTokens.GetToken(handle));
+            return TypeIdentity(owner, reader.GetString(field.Name), MetadataTokens.GetToken(handle), scope: assemblyName);
         }
         if (handle.Kind == HandleKind.MemberReference)
         {
@@ -270,11 +301,12 @@ object Identity((string type, string? member, int? token, string? signature) val
             {
                 var signature = member.DecodeMethodSignature(printer, null);
                 return TypeIdentity(owner, reader.GetString(member.Name), MetadataTokens.GetToken(handle),
-                    $"{signature.ReturnType} {owner}.{reader.GetString(member.Name)}({string.Join(", ", signature.ParameterTypes)})");
+                    MethodSignature(signature, owner, reader.GetString(member.Name)), AssemblyScope(member.Parent));
             }
             catch
             {
-                return TypeIdentity(owner, reader.GetString(member.Name), MetadataTokens.GetToken(handle));
+                return TypeIdentity(owner, reader.GetString(member.Name), MetadataTokens.GetToken(handle),
+                    scope: AssemblyScope(member.Parent));
             }
         }
         if (handle.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification)
@@ -284,6 +316,11 @@ object Identity((string type, string? member, int? token, string? signature) val
     catch { }
     return TypeIdentity("<unresolved>", null, MetadataTokens.GetToken(handle));
 }
+
+static string MethodSignature(MethodSignature<string> signature, string type, string member) =>
+    $"{signature.ReturnType} {type}.{member}" +
+    (signature.GenericParameterCount == 0 ? "" : "`" + signature.GenericParameterCount) +
+    $"({string.Join(", ", signature.ParameterTypes)})";
 
 IEnumerable<(int Offset, OpCode OpCode, object? Operand)> ReadInstructions(ImmutableArray<byte> bytes)
 {
@@ -329,6 +366,7 @@ static string Access(TypeAttributes attributes) => (attributes & TypeAttributes.
     TypeAttributes.NotPublic or TypeAttributes.NestedAssembly => "internal",
     TypeAttributes.NestedPrivate => "private",
     TypeAttributes.NestedFamily => "protected",
+    TypeAttributes.NestedFamANDAssem => "private protected",
     _ => "protected internal"
 };
 

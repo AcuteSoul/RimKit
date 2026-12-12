@@ -16,9 +16,11 @@ COMMANDS = {
     "env": ("env", (), "print a resolved path: rimkit env game|managed_dir|data|…"),
     "state": ("state", (), "show field reads, writes and Scribe bindings: rimkit state MOD FIELD [--type TYPE]"),
     "examples": ("examples", (), "source examples by mechanic: rimkit examples jobs [--in DIR] [--uses Reserve]"),
-    "find": ("find", (), "API, XML, -d NAME --field PATH|--parents|--children|--references|--effective|--impact"),
+    "find": ("find", (), "API, --callers, XML, -d NAME --field PATH|--parents|--children|--references|--effective|--impact"),
     "xpath": ("queries", (), "select nodes from patched XML before inheritance: rimkit xpath EXPR [--mod DIR]"),
     "blueprint": ("queries", (), "print a Def or patch starter: rimkit blueprint NAME [--minimal|--patch --field PATH]"),
+    "explain": ("explain", (), "look up a mechanic and verification steps: rimkit explain TOPIC"),
+    "diff": ("diff", (), "compare api, def or mod inputs: rimkit diff KIND OLD NEW"),
     "runtime": ("runtime", (), "inspect a captured game snapshot: rimkit runtime FILE"),
     "check": ("check", (), "check changed files, or: rimkit check cs|csproj|def|patch|mod FILE, conflicts, harmony|saves|mechanics|compatibility|resources DIR"),
     "template": ("template", (), "a starter fragment and its checks: rimkit template TASK --version 1.6"),
@@ -79,6 +81,8 @@ def main(argv=None):
         flags = {arg.partition("=")[0] for arg in rest if arg.startswith("--")}
         if flags & {"--effective", "--impact"}:
             module = "effective"
+        elif flags & {"--callers", "--callees", "--overrides", "--implementations"}:
+            module = "relations"
         elif flags & {"--field", "--parents", "--children", "--references", "--compare-runtime"}:
             module = "queries"
     if name == "check":

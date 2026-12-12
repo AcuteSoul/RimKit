@@ -9,14 +9,15 @@ chain across assemblies and the declaring assembly; decompiled text is not
 consulted.
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 from rimkit import env as rwenv
+from rimkit.report import file_hash as file_sha256
 
 KIT = Path(__file__).resolve().parents[2]
 PROJECT = KIT / "metadata/Index.csproj"
@@ -41,14 +42,6 @@ def cache_dir():
     return base / "rimkit/type-index"
 
 
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _helper():
     """Path of the compiled index helper, building it when sources are newer."""
     dotnet = rwenv.dotnet()
@@ -66,6 +59,37 @@ def _helper():
     return dotnet
 
 
+def extract_metadata(dll, digest, *, types_only=False):
+    """Run the PE reader and check its input hash before exposing results."""
+    argv = [_helper(), str(BINARY), str(dll)]
+    if types_only:
+        argv.append("--types-only")
+    probe = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+    if probe.returncode:
+        raise IndexUnavailable(f"indexing {dll.name} failed: " + (probe.stderr or probe.stdout).strip()[-500:])
+    try:
+        body = json.loads(probe.stdout)
+    except ValueError as exc:
+        raise IndexUnavailable(f"index helper returned invalid JSON for {dll.name}") from exc
+    if body.get("assembly_sha256") != digest or file_sha256(dll) != digest:
+        raise IndexUnavailable(f"assembly changed while indexing: {dll}")
+    return body
+
+
+def write_index(path, data):
+    """Publish a complete index in a single replacement."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(data, stream, ensure_ascii=False, separators=(",", ":"))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def load(dll):
     """Index dict for DLL (cached by SHA-256); raises IndexUnavailable."""
     dll = Path(dll).resolve()
@@ -76,29 +100,20 @@ def load(dll):
     if cached.is_file():
         try:
             index = json.loads(cached.read_text(encoding="utf-8"))
-            if index.get("type_schema") == TYPE_SCHEMA and index.get("assembly_sha256") == digest:
+            if (isinstance(index, dict) and index.get("type_schema") == TYPE_SCHEMA
+                    and index.get("assembly_sha256") == digest and isinstance(index.get("types"), list)):
                 index["assembly"] = str(dll)
                 index["index_path"] = str(cached)
                 return index
         except (OSError, ValueError):
             pass
-    dotnet = _helper()
-    probe = subprocess.run([dotnet, str(BINARY), str(dll), "--types-only"],
-                           capture_output=True, text=True, timeout=300)
-    if probe.returncode:
-        raise IndexUnavailable(f"indexing {dll.name} failed: " + (probe.stderr or probe.stdout).strip()[-500:])
-    try:
-        body = json.loads(probe.stdout)
-    except ValueError as exc:
-        raise IndexUnavailable(f"index helper returned invalid JSON for {dll.name}") from exc
-    if file_sha256(dll) != digest:
-        raise IndexUnavailable(f"assembly changed while indexing: {dll}")
+    body = extract_metadata(dll, digest, types_only=True)
     index = {"type_schema": TYPE_SCHEMA, "assembly_sha256": digest, "assembly": str(dll),
              "types": body.get("types", [])}
-    cached.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cached.with_suffix(f".{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, cached)
+    try:
+        write_index(cached, index)
+    except OSError:
+        return index
     index["index_path"] = str(cached)
     return index
 

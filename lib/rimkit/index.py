@@ -11,11 +11,11 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-from rimkit.report import envelope, error, file_hash, provenance, with_evidence
-from rimkit import env as rwenv
+from rimkit.report import envelope, error, file_hash, is_sha256, provenance, with_evidence
+from rimkit import peindex
+from rimkit.typeindex import write_index
 
 SCHEMA = 1
 INDEX_SCHEMA = 1
@@ -41,21 +41,38 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def manifest(paths):
+def input_status(index, paths=()):
+    if not isinstance(index, dict) or index.get("schema") != INDEX_SCHEMA:
+        return "stale_index", []
+    expected = index.get("manifest")
+    if (not isinstance(expected, list) or not expected or any(
+            not isinstance(row, dict) or not isinstance(row.get("path"), str)
+            or not is_sha256(row.get("sha256")) for row in expected)):
+        return "stale_index", []
+    hashes = {row["path"]: row["sha256"] for row in expected}
+    selected = {str(Path(path).expanduser().resolve()) for path in paths} or set(hashes)
     rows = []
-    for value in paths:
-        path = Path(value).expanduser().resolve()
-        if path.is_file():
-            rows.append({"path": str(path), "sha256": file_hash(path)})
-    return rows
+    for path in sorted(selected | hashes.keys()):
+        actual = None
+        if path not in hashes:
+            state = "added"
+        elif path not in selected:
+            state = "removed"
+        else:
+            try:
+                actual = file_hash(path)
+                state = "current" if actual == hashes[path] else "changed"
+            except FileNotFoundError:
+                state = "missing"
+            except OSError:
+                state = "unreadable"
+        rows.append({"path": path, "state": state, "expected_sha256": hashes.get(path),
+                     "current_sha256": actual})
+    return ("found" if all(row["state"] == "current" for row in rows) else "stale_index"), rows
 
 
 def freshness(index, paths=()):
-    if not isinstance(index, dict) or index.get("schema") != INDEX_SCHEMA:
-        return "stale_index"
-    expected = {row["path"]: row["sha256"] for row in index.get("manifest", [])}
-    current = {row["path"]: row["sha256"] for row in manifest(paths or expected)}
-    return "found" if current == expected else "stale_index"
+    return input_status(index, paths)[0]
 
 
 def method_signature(type_name, row):
@@ -70,176 +87,147 @@ def method_signature(type_name, row):
     )
 
 
-def exact_index(request):
-    paths = list(request.get("assemblies", []))
-    dependencies = []
-    records = []
-    unknowns = []
-    for value in paths:
-        path = Path(value).expanduser().resolve()
-        if not path.is_file():
-            unknowns.append("assembly missing: " + str(path))
+def metadata_records(data, path, digest):
+    assembly = data.get("assembly")
+    assembly_hash = data.get("assembly_sha256")
+    assembly_name = data.get("assembly_name")
+    origin = provenance("rimkit.index_build", "pe_metadata", path, digest,
+                        assembly_path=assembly, assembly_sha256=assembly_hash)
+    location = {"assembly_path": assembly, "assembly_sha256": assembly_hash,
+                "assembly_name": assembly_name}
+    if not assembly_hash:
+        location.update(status="unchecked", unknowns=["metadata import has no matching DLL"])
+    for typ in data["types"]:
+        if not isinstance(typ, dict) or not (type_name := typ.get("name", typ.get("type"))):
             continue
-        raw = path.read_bytes()
-        digest = digest_bytes(raw)
+        yield with_evidence({
+            key: value for key, value in typ.items()
+            if key not in {"methods", "fields", "properties", "events"}
+        } | location | {"type": type_name, "member_kind": "type"}, origin)
+        for kind, field in (("method", "methods"), ("field", "fields")):
+            for member in typ.get(field, []):
+                if not isinstance(member, dict):
+                    continue
+                yield with_evidence(member | location | {
+                    "type": type_name, "member_kind": kind,
+                    "member": member.get("name", member.get("member")),
+                    "signature": method_signature(type_name, member)
+                    if kind == "method" else member.get("name"),
+                }, origin)
+    for edge in data.get("edges", []):
+        if not isinstance(edge, dict):
+            continue
+        row = dict(edge)
+        row.update({key: value for key, value in location.items() if key.startswith("assembly_")})
+        row.setdefault("unknowns", ["static IL does not establish runtime execution"])
+        if row.get("source_kind") != "metadata_il" or not assembly_hash:
+            row["status"] = "unchecked"
+            row["unknowns"] = [*row["unknowns"], "edge is missing hash-bound metadata IL provenance"]
+        if not row.get("evidence_id"):
+            row["evidence_id"] = "ev-" + digest_bytes(json.dumps(row, sort_keys=True).encode())
+        row["provenance"] = {**origin, "source_kind": row.get("source_kind", "pe_metadata")}
+        yield row
+
+
+def exact_index(request, *, allow_partial=False):
+    paths = {Path(value).expanduser().resolve() for value in request.get("assemblies", [])}
+    imports = {Path(value).expanduser().resolve() for value in request.get("metadata_indexes", [])}
+    records, unknowns = [], []
+    inputs, inputs_used = {}, []
+    profile = Path(request["profile"]).expanduser().resolve() if request.get("profile") else None
+
+    for path in sorted(paths | imports | ({profile} if profile else set())):
+        if path.is_file():
+            inputs[str(path)] = file_hash(path)
+        else:
+            unknowns.append("index input missing: " + str(path))
+
+    for path in sorted(paths):
+        if str(path) not in inputs:
+            continue
+        digest = inputs[str(path)]
         try:
-            scratch = rwenv.scratch_root(create=True)
-            with tempfile.NamedTemporaryFile(
-                    prefix="rimkit-pe-", suffix=".json",
-                    dir=str(scratch),
-                    delete=False) as stream:
-                temporary = stream.name
-            proc = subprocess.run(
-                [sys.executable, str((Path(__file__).resolve().parents[2] / "bin" / "rwpeindex.py")),
-                 "build", str(path), "--output", temporary],
-                capture_output=True, text=True, timeout=120)
-            if proc.returncode == 0:
-                imported = read_json(temporary)
-                if imported.get("assembly_sha256") != digest or file_hash(path) != digest:
-                    return error("rimkit.index_build", "stale_index", "assembly changed during indexing")
-                records.extend(imported.get("edges", []))
-                for typ in imported.get("types", []):
-                    for kind, field in (("method", "methods"), ("field", "fields")):
-                        for member in typ.get(field, []):
-                            if not isinstance(member, dict):
-                                continue
-                            row = dict(member)
-                            row.update({
-                                "type": typ.get("name"),
-                                "member_kind": kind,
-                                "assembly_path": str(path),
-                                "assembly_sha256": digest,
-                                "signature": method_signature(typ.get("name"), member)
-                                if kind == "method" else member.get("name"),
-                            })
-                            row["provenance"] = {
-                                "operation": "rimkit.index_build",
-                                "source_kind": "pe_metadata",
-                                "assembly_path": str(path),
-                                "assembly_sha256": digest,
-                            }
-                            row["evidence_id"] = "ev-" + digest_bytes(
-                                json.dumps(row, sort_keys=True).encode())
-                            records.append(row)
-            else:
-                unknowns.append("rwpeindex failed for " + str(path))
-        finally:
-            if "temporary" in locals():
-                Path(temporary).unlink(missing_ok=True)
+            data, reused = peindex.load(path, digest=digest)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            unknowns.append(str(exc))
+            continue
+        records.extend(metadata_records(data, path, digest))
+        inputs_used.append({"path": str(path), "state": "reused" if reused else "indexed"})
+
     # A supplied metadata JSON is a deterministic fixture/import boundary.
-    for value in request.get("metadata_indexes", []):
-        path = Path(value).expanduser().resolve()
-        if not path.is_file():
-            unknowns.append("metadata index missing: " + str(path))
+    for path in sorted(imports):
+        if str(path) not in inputs:
             continue
         raw = path.read_bytes()
         data = json.loads(raw)
-        input_hash = digest_bytes(raw)
+        if digest_bytes(raw) != inputs[str(path)]:
+            return error("rimkit.index_build", "stale_index", f"metadata index changed while reading: {path}")
         if not isinstance(data, dict) or not isinstance(data.get("types"), list):
             unknowns.append("malformed metadata index: " + str(path))
             continue
-        assembly = Path(data.get("assembly", "")).resolve()
-        assembly_hash = data.get("assembly_sha256")
-        if data.get("assembly") and (not assembly.is_file() or file_hash(assembly) != assembly_hash):
-            return error("rimkit.index_build", "stale_index",
-                         "metadata index assembly hash no longer matches",
-                         unknowns=["rebuild the metadata index"])
-        if assembly.is_file():
-            dependencies.append(str(assembly))
-        for typ in data["types"]:
-            if not isinstance(typ, dict):
-                continue
-            type_name = typ.get("name", typ.get("type"))
-            if not type_name:
-                continue
-            for kind, field in (("method", "methods"), ("field", "fields")):
-                for member in typ.get(field, []):
-                    if not isinstance(member, dict):
-                        continue
-                    row = {
-                        "type": type_name, "member_kind": kind,
-                        "member": member.get("name", member.get("member")),
-                        "signature": method_signature(type_name, member)
-                        if kind == "method" else member.get("name"),
-                        "parameter_types": member.get("parameter_types",
-                                                       member.get("parameters", [])),
-                        "return_type": member.get("return_type"),
-                        "generic_arity": member.get("generic_arity", 0),
-                        "visibility": member.get("visibility", member.get("access")),
-                        "metadata_token": member.get("metadata_token"),
-                        "assembly_sha256": assembly_hash,
-                        "assembly_path": str(assembly) if assembly else None,
-                    }
-                    row["evidence_id"] = "ev-" + digest_bytes(
-                        json.dumps(row, sort_keys=True).encode())
-                    row["provenance"] = {
-                        "operation": "rimkit.index_build",
-                        "source_kind": "pe_metadata",
-                        "assembly_path": str(assembly) if assembly else None,
-                        "assembly_sha256": assembly_hash,
-                        "input_path": str(path),
-                        "input_sha256": input_hash,
-                    }
-                    records.append(row)
-        for edge in data.get("edges", []):
-            if isinstance(edge, dict):
-                row = dict(edge)
-                row.setdefault("assembly_sha256", assembly_hash)
-                if row.get("source_kind") != "metadata_il":
-                    row["status"] = "unchecked"
-                    row.setdefault("unknowns", []).append(
-                        "edge was imported without verified metadata IL extraction")
-                row.setdefault("unknowns", ["static IL does not establish runtime execution"])
-                row.setdefault("evidence_id", "ev-" + digest_bytes(
-                    json.dumps(row, sort_keys=True).encode()))
-                records.append(row)
+        if data.get("assembly"):
+            assembly = Path(data["assembly"]).expanduser().resolve()
+            if not assembly.is_file() or file_hash(assembly) != data.get("assembly_sha256"):
+                return error("rimkit.index_build", "stale_index",
+                             "metadata index assembly hash no longer matches",
+                             unknowns=["rebuild the metadata index"])
+            if inputs.setdefault(str(assembly), data["assembly_sha256"]) != data["assembly_sha256"]:
+                return error("rimkit.index_build", "stale_index", "assembly changed during indexing")
+            data["assembly"] = str(assembly)
+        else:
+            data["assembly_sha256"] = None
+        records.extend(metadata_records(data, path, inputs[str(path)]))
+        inputs_used.append({"path": str(path), "state": "imported"})
+
     if not records and not unknowns:
         unknowns.append("no exact metadata input was supplied")
-    destination = request.get("output")
+    if unknowns and allow_partial:
+        inputs = {path: digest for path, digest in inputs.items()
+                  if Path(path) not in paths or path in {item["path"] for item in inputs_used}}
     result = {
         "schema": INDEX_SCHEMA, "kind": "exact",
-        "game_version": "1.6", "tool_schema_version": INDEX_SCHEMA,
-        "manifest": manifest(paths + dependencies + request.get("metadata_indexes", [])),
-        "records": records,
-        "unknowns": unknowns,
+        "game_version": "1.6", "tool_schema_version": peindex.PE_SCHEMA,
+        "manifest": [{"path": path, "sha256": digest} for path, digest in sorted(inputs.items())],
+        "records": records, "unknowns": unknowns,
+        **({"profile_path": str(profile), "profile_hash": inputs.get(str(profile))} if profile else {}),
     }
+    if records and freshness(result) != "found":
+        return error("rimkit.index_build", "stale_index", "input changed during indexing")
+    destination = request.get("output")
     if destination:
         if not records or unknowns:
             return error("rimkit.index_build", "tool_failure" if records else "not_found",
                          "incomplete build; existing index left unchanged", unknowns=unknowns)
-        if str(Path(destination).resolve()) in {item["path"] for item in result["manifest"]}:
+        if str(Path(destination).expanduser().resolve()) in inputs:
             return error("rimkit.index_build", "invalid_input", "output must differ from index inputs")
-        Path(destination).parent.mkdir(parents=True, exist_ok=True)
-        stream = tempfile.NamedTemporaryFile(mode="w", dir=Path(destination).parent,
-                                             encoding="utf-8", delete=False)
-        temporary = Path(stream.name)
-        try:
-            with stream:
-                json.dump(result, stream, separators=(",", ":"))
-            temporary.replace(destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+        write_index(Path(destination).expanduser(), result)
     visible = records[:4 if destination else MAX_MATCHES]
     return envelope("rimkit.index_build", "found" if records else "not_found",
                     results=visible,
                     evidence=[row["evidence_id"] for row in visible if "evidence_id" in row],
                     available=len(records), truncated=len(records) > len(visible),
-                    unknowns=unknowns, **({"index_path": str(destination)} if destination else {"index": result}))
+                    unknowns=unknowns, inputs=inputs_used,
+                    **({"index_path": str(destination)} if destination else {"index": result}))
 
 
 def load_index(request):
     path = Path(request["index"]).expanduser().resolve()
     if not path.is_file():
         return None, error("rimkit.index_status", "not_found", str(path))
-    data = read_json(path)
-    if not isinstance(data, dict) or not isinstance(data.get("records"), list):
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return None, error("rimkit.index_status", "stale_index", "unreadable index; rebuild required")
+    if (not isinstance(data, dict) or not isinstance(data.get("records"), list)
+            or any(not isinstance(row, dict) for row in data["records"])):
         return None, error("rimkit.index_status", "stale_index", "invalid index structure")
-    status = freshness(data, request.get("inputs", []))
+    status, inputs = input_status(data, request.get("inputs", []))
     return data, envelope("rimkit.index_status", status, results=[{
         "index": str(path), "schema": data.get("schema"),
         "records": len(data.get("records", [])),
         "profile_hash": data.get("profile_hash"),
-    }], unknowns=[] if status == "found" else ["trusted results are unavailable until rebuild"])
+        "tool_schema_version": data.get("tool_schema_version"),
+    }], inputs=inputs, unknowns=[] if status == "found" else ["trusted results are unavailable until rebuild"])
 
 
 def query_records(request, operation="rimkit.graph_query"):

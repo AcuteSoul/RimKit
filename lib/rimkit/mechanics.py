@@ -13,79 +13,171 @@ from rimkit.report import emit, envelope, error
 LIFECYCLE = {
     "Def": ("PostLoad", "ResolveReferences", "ConfigErrors"),
     "MapComponent": ("MapComponentTick", "ExposeData", "FinalizeInit"),
-    "JobDriver": ("TryMakePreToilReservations", "MakeNewToils"),
+    "JobDriver": ("TryMakePreToilReservations", "MakeNewToils", "Notify_Starting", "Notify_Ended"),
     "WorkGiver": ("ShouldSkip", "NonScanJob", "HasJobOnThing", "JobOnThing", "PotentialWorkThingsGlobal"),
     "WorkGiver_Scanner": ("ShouldSkip", "PotentialWorkThingsGlobal", "HasJobOnThing",
                           "HasJobOnCell", "JobOnThing", "JobOnCell"),
     "ThinkNode_JobGiver": ("TryGiveJob",),
     "ThinkNode_Conditional": ("Satisfied",),
-    "StatWorker": ("GetValueUnfinalized", "FinalizeValue", "ShouldShowFor"),
+    "StatWorker": ("GetValueUnfinalized", "FinalizeValue", "ShouldShowFor", "GetExplanationUnfinalized"),
     "StatPart": ("TransformValue", "ExplanationPart"),
-    "Gene": ("PostAdd", "PostRemove", "Tick", "ExposeData"),
+    "Gene": ("PostAdd", "PostRemove", "Tick", "TickInterval", "ExposeData"),
     "Ability": ("Activate", "AbilityTick", "ExposeData"),
     "CompAbilityEffect": ("Apply", "Valid", "CanApplyOn"),
-    "HediffWithComps": ("PostAdd", "Tick", "PostRemoved", "ExposeData"),
+    "HediffWithComps": ("PostAdd", "Tick", "TickInterval", "PostRemoved", "ExposeData"),
     "HediffCompProperties": (),
     "CompProperties": (),
-    "HediffComp": ("CompPostTick", "CompExposeData", "CompShouldRemove", "CompPostPostAdd", "CompPostPostRemoved"),
-    "ThingWithComps": ("SpawnSetup", "Tick", "TickRare", "TickLong", "ExposeData", "PostMake"),
-    "Building": ("SpawnSetup", "Tick", "TickRare", "TickLong", "ExposeData", "DeSpawn"),
-    "ThingComp": ("CompTick", "CompTickRare", "CompTickLong", "PostExposeData", "PostSpawnSetup"),
+    "HediffComp": ("CompPostTick", "CompPostTickInterval", "CompExposeData", "CompShouldRemove", "CompPostPostAdd", "CompPostPostRemoved"),
+    "ThingWithComps": ("SpawnSetup", "Tick", "TickInterval", "TickRare", "TickLong", "ExposeData", "PostMake", "DeSpawn", "Destroy"),
+    "Building": ("SpawnSetup", "Tick", "TickInterval", "TickRare", "TickLong", "ExposeData", "DeSpawn", "Destroy", "GetGizmos"),
+    "ThingComp": ("CompTick", "CompTickInterval", "CompTickRare", "CompTickLong", "PostExposeData", "PostSpawnSetup",
+                  "PostDeSpawn", "PostDestroy", "PostPostMake", "CompGetGizmosExtra"),
     "GameComponent": ("GameComponentTick", "GameComponentOnGUI", "ExposeData"),
     "IncidentWorker": ("CanFireNowSub", "TryExecuteWorker"),
     "ModSettings": ("ExposeData", "DoSettingsWindowContents"),
     "ThinkNode": ("TryIssueJobPackage",),
-    "Hediff": ("Tick", "ExposeData"),
-    "RecipeWorker": ("ApplyOnPawn",),
+    "Hediff": ("Tick", "TickInterval", "ExposeData", "PostAdd", "PostRemoved", "ShouldRemove"),
+    "Need": ("NeedInterval", "ExposeData", "SetInitialLevel", "DrawOnGUI"),
+    "RecipeWorker": ("ApplyOnPawn", "AvailableOnNow", "GetPartsToApplyOn", "ConsumeIngredient"),
+    "Recipe_Surgery": ("ApplyOnPawn", "AvailableOnNow", "GetPartsToApplyOn", "ConsumeIngredient"),
     "ThinkTree": ("TryGiveJob", "TryIssueJobPackage"),
 }
 
-_DECL = re.compile(r"\bclass\s+(\w+)\s*(?:<[^>{}]+>)?\s*(?::\s*([^{};]+))?\s*\{")
+CALLBACK_GROUPS = {
+    "save_callback": ("ExposeData", "PostExposeData", "CompExposeData"),
+    "reservation_callback": ("TryMakePreToilReservations",),
+    "toil_callback": ("MakeNewToils",),
+    "work_filter_callback": ("ShouldSkip", "HasJobOnThing", "HasJobOnCell", "PotentialWorkThingsGlobal"),
+    "job_selection_callback": ("NonScanJob", "JobOnThing", "JobOnCell", "TryGiveJob", "TryIssueJobPackage"),
+    "think_condition_callback": ("Satisfied",),
+    "tick_callback": ("Tick", "TickInterval", "TickRare", "TickLong", "CompTick", "CompTickInterval",
+                      "CompTickRare", "CompTickLong", "GameComponentTick", "MapComponentTick",
+                      "CompPostTick", "CompPostTickInterval", "AbilityTick", "NeedInterval"),
+    "spawn_callback": ("SpawnSetup", "PostSpawnSetup"),
+    "cleanup_callback": ("DeSpawn", "Destroy", "PostDeSpawn", "PostDestroy", "Notify_Ended",
+                         "PostRemoved", "PostRemove", "CompPostPostRemoved"),
+    "stat_value_callback": ("TransformValue", "GetValueUnfinalized", "FinalizeValue"),
+    "stat_explanation_callback": ("ExplanationPart", "GetExplanationUnfinalized"),
+    "ability_effect_callback": ("Activate", "Apply"),
+    "recipe_effect_callback": ("ApplyOnPawn", "ConsumeIngredient"),
+    "incident_check_callback": ("CanFireNowSub",),
+    "incident_execution_callback": ("TryExecuteWorker",),
+}
+CALLBACK_ROLES = {name: role for role, names in CALLBACK_GROUPS.items() for name in names}
+INTERFACE_CALLBACKS = {"IExposable": ("ExposeData",)}
+HARMONY_CALLBACKS = ("Prefix", "Postfix", "Finalizer", "Transpiler", "Prepare", "Cleanup", "TargetMethod", "TargetMethods")
+_MODIFIERS = r"(?:(?:public|private|internal|protected|partial|new|sealed|abstract|static|override|virtual|unsafe|async|extern)\s+)*"
+_DECL = re.compile(r"\b" + _MODIFIERS + r"class\s+(\w+)\s*(?:<[^>{}]+>)?\s*(?::\s*([^{};]+))?\s*\{")
 _NAMESPACE = re.compile(r"\bnamespace\s+([\w.]+)\s*([;{])")
-_MEMBER = re.compile(r"\b[\w.<>,?\[\]]+\s+(\w+)\s*\([^;{}]*?\)\s*(?:;|\{|=>)")
+_MEMBER = re.compile(r"\b" + _MODIFIERS + r"[\w.<>,?\[\]]+\s+(?:IExposable\.)?(\w+)\s*\([^;{}]*?\)\s*(?:;|\{|=>)")
+_PROPERTY = re.compile(r"\b" + _MODIFIERS + r"[\w.<>,?\[\]]+\s+(CompShouldRemove|ShouldRemove)\s*(?:\{|=>)")
+_HARMONY_MARKER = re.compile(r"(?:\[|,)\s*(?:HarmonyLib\s*\.\s*)?Harmony(Patch|Prefix|Postfix|Finalizer|Transpiler)\b")
 
 
-def source_classes(body, *, signals=False):
+def _declared_bases(clause):
+    """Split at the commas between base types, including qualified generic types."""
+    clause = re.split(r"\bwhere\b", clause or "", maxsplit=1)[0]
+    parts, depth, start = [], 0, 0
+    for token in re.finditer(r"[<>,]", clause):
+        if token[0] == "<":
+            depth += 1
+        elif token[0] == ">":
+            depth -= 1
+        elif depth == 0:
+            parts.append(clause[start:token.start()].strip())
+            start = token.end()
+    parts.append(clause[start:].strip())
+    return [re.sub(r"\s+", "", name.split("<", 1)[0]).removeprefix("global::") for name in parts if name]
+
+
+def _harmony_markers(code, start, brackets):
+    markers = set()
+    while start:
+        start -= 1
+        if code[start].isspace():
+            continue
+        if start not in brackets:
+            break
+        opening = brackets[start]
+        markers.update(_HARMONY_MARKER.findall(code, opening, start + 1))
+        start = opening
+    return markers
+
+
+def source_classes(body, *, signals=False, field=None):
     """Match class-level declarations only. Offsets refer to the unmasked source."""
     code = _TOKENS.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), body)
-    stack, ends = [], {}
-    for brace in re.finditer(r"[{}]", code):
-        if brace[0] == "{":
-            stack.append(brace.start())
-        elif stack:
-            ends[stack.pop()] = brace.start()
+    stack, ends, squares, brackets = [], {}, [], {}
+    for token in re.finditer(r"[{}\[\]]", code):
+        if token[0] == "{":
+            stack.append(token.start())
+        elif token[0] == "}" and stack:
+            ends[stack.pop()] = token.start()
+        elif token[0] == "[":
+            squares.append(token.start())
+        elif token[0] == "]" and squares:
+            brackets[token.start()] = squares.pop()
     namespaces = [(m.end(), len(code) if m[2] == ";" else ends.get(m.end()-1, 0), m[1])
                   for m in _NAMESPACE.finditer(code)]
+    class_stack = []
     for decl in _DECL.finditer(code):
         end = ends.get(decl.end()-1)
         if end is None:
             continue
         name = decl[1]
-        base = re.split(r"[,<\s]", (decl[2] or "").strip())[0].split(".")[-1]
-        qualified = ".".join([ns for a, b, ns in namespaces if a <= decl.start() < b] + [name])
-        review = LIFECYCLE.get(base, ())
-        callbacks, scopes = [], []
+        while class_stack and class_stack[-1][0] <= decl.start():
+            class_stack.pop()
+        qualified = ".".join([ns for a, b, ns in namespaces if a <= decl.start() < b]
+                             + [owner for _, owner in class_stack] + [name])
+        class_stack.append((end, name))
+        bases = _declared_bases(decl[2])
+        base = bases[0].split(".")[-1] if bases else ""
+        review = dict.fromkeys(LIFECYCLE.get(base, ()))
+        for item in bases:
+            review.update(dict.fromkeys(INTERFACE_CALLBACKS.get(item.split(".")[-1], ())))
+        harmony = bool(_harmony_markers(code, decl.start(), brackets))
+        if harmony:
+            review.update(dict.fromkeys(HARMONY_CALLBACKS))
+        callbacks, scopes, fields = [], [], []
         # Skip method bodies, properties and nested types in one jump.
         pos = decl.end()
-        while review and pos < end:
+        inspect_members = signals or review or code.find("Harmony", pos, end) >= 0
+        while inspect_members and pos < end:
             brace = code.find("{", pos, end)
             stop = end if brace < 0 else brace + 1
-            for member in _MEMBER.finditer(code, pos, stop):
-                if member[1] in review and not member[0].startswith(("new ", "return ")):
-                    if signals:
-                        opening = member.end() - 1
-                        if code[opening] == "{":
-                            scopes.append((opening, ends.get(opening, opening), member[1]))
-                        elif code[opening] == ">":
-                            scopes.append((opening, code.find(";", opening, end), member[1]))
-                    callbacks.append({"member": member[1], "line": code.count("\n", 0, member.start(1)) + 1})
+            for member in sorted([*_MEMBER.finditer(code, pos, stop), *_PROPERTY.finditer(code, pos, stop)],
+                                 key=lambda entry: entry.start()):
+                if member[0].startswith(("new ", "return ")):
+                    continue
+                opening = member.end() - 1
+                closing = ends.get(opening, opening) if code[opening] == "{" else (
+                    code.find(";", opening, end) if code[opening] == ">" else opening)
+                method = member[1]
+                if signals and closing > opening:
+                    scopes.append((opening, closing, method))
+                markers = _harmony_markers(code, member.start(), brackets)
+                patch_role = next((role for role in HARMONY_CALLBACKS if role in markers), None)
+                if not patch_role and (harmony or "Patch" in markers) and method in HARMONY_CALLBACKS:
+                    patch_role = method
+                if not patch_role and method not in review:
+                    continue
+                role = "harmony_" + patch_role.lower() if patch_role else CALLBACK_ROLES.get(method, "lifecycle_callback")
+                callbacks.append({"member": method, "line": code.count("\n", 0, member.start(1)) + 1,
+                                  "kind": "callback", "role": role})
+                if field and closing > opening:
+                    match = field.search(code, opening + 1, closing)
+                    if match:
+                        fields.append({"in": method, "line": code.count("\n", 0, match.start()) + 1})
             pos = ends.get(brace, end) + 1
         extra = {}
         if signals:
             from rimkit.flow import source_steps
             extra["steps"] = source_steps(body, code, decl.end(), end, scopes)
         yield {"type": name, "qualified": qualified, "base": base, **extra,
+               **({"base_types": bases} if bases else {}),
+               **({"field_sites": fields} if field else {}),
                "line": code.count("\n", 0, decl.start()) + 1,
+               "end_line": code.count("\n", 0, end) + 1,
                "review": list(review), "callbacks": callbacks}
 
 
@@ -116,7 +208,7 @@ def mechanic_clues(root):
         body = text(path)
         for cls in source_classes(body):
             name, base = cls["type"], cls["base"]
-            if base not in LIFECYCLE:
+            if base not in LIFECYCLE and not cls["callbacks"]:
                 continue
             rows.append({"severity": "info", "code": "mechanic_lifecycle", "file": str(path),
                          "line": cls["line"],
@@ -124,7 +216,7 @@ def mechanic_clues(root):
                          "callbacks_found": [item["member"] for item in cls["callbacks"]],
                          "callback_declarations": cls["callbacks"],
                          "review_callbacks": cls["review"],
-                         "message": f"{name} extends {base}; review the listed lifecycle methods against its intended behavior."})
+                         "message": f"Review the listed lifecycle methods on {name} against its intended behavior."})
     return rows
 
 
